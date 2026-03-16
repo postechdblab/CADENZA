@@ -33,7 +33,7 @@ services:
   dev-gpu:
     build:
       context: ..
-      dockerfile: docker/Dockerfile
+      dockerfile: docker/Dockerfile.gpu
     container_name: cadenza-dev-gpu
     volumes:
       - ..:/app

@@ -18,7 +18,7 @@ ENV UV_LINK_MODE=copy \
 WORKDIR /app
 
 # Install dependencies first (cached unless pyproject.toml changes)
-COPY pyproject.toml ./
+COPY pyproject.toml README.md ./
 RUN uv pip install --system -e ".[dev]" 2>/dev/null || \
     uv pip install --system -e ".[all]" 2>/dev/null || \
     uv pip install --system -e "."
