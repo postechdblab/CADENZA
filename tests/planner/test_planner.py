@@ -1,0 +1,221 @@
+"""
+T-LP-*: LogicalPlanner control-flow tests (mock LM).
+T-BH-*: Behavioral tests (real LM, marked slow — skipped by default).
+"""
+from __future__ import annotations
+
+import json
+from typing import List
+from unittest.mock import MagicMock
+
+import pytest
+
+from cadenza.catalog.catalog import CadenzaCatalog, ColumnSpec, LogicalOpSpec
+from cadenza.common.logical import Plan
+from cadenza.execution.plan_validator import ValidationError
+from cadenza.planner.logical.logical_planner import LMAdapter, LogicalPlanner, PlanningError
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _minimal_plan(table: str = "docs") -> str:
+    return json.dumps({
+        "version": "cadenza_plan_v1",
+        "nodes": [{"id": "n0", "op": "SCAN", "table": table}],
+        "output": "n0",
+    })
+
+
+def _filter_plan() -> str:
+    return json.dumps({
+        "version": "cadenza_plan_v1",
+        "nodes": [
+            {"id": "n0", "op": "SCAN", "table": "docs"},
+            {"id": "n1", "op": "FILTER", "input": "n0", "where": "score > 0.5"},
+        ],
+        "output": "n1",
+    })
+
+
+def _bad_project_plan() -> str:
+    """Plan referencing a column that doesn't exist → MISSING_COLUMN."""
+    return json.dumps({
+        "version": "cadenza_plan_v1",
+        "nodes": [
+            {"id": "n0", "op": "SCAN", "table": "docs"},
+            {"id": "n1", "op": "PROJECT", "input": "n0", "keep": ["ghost"]},
+        ],
+        "output": "n1",
+    })
+
+
+def _mock_lm(*responses: str) -> MagicMock:
+    """LM mock that returns responses in order."""
+    lm = MagicMock()
+    lm.complete.side_effect = list(responses)
+    return lm
+
+
+def _planner(lm, catalog=None, max_retries=3) -> LogicalPlanner:
+    return LogicalPlanner(
+        catalog=catalog or CadenzaCatalog(),
+        lm=lm,
+        max_retries=max_retries,
+    )
+
+
+_SCHEMAS = {"docs": ["id", "text", "score"]}
+
+
+# ── T-LP-01: valid plan on first try ─────────────────────────────────────────
+
+def test_returns_plan_on_first_try():
+    lm = _mock_lm(_minimal_plan())
+    result = _planner(lm).plan("scan docs", _SCHEMAS)
+    assert isinstance(result, Plan)
+    assert lm.complete.call_count == 1
+
+
+# ── T-LP-02: invalid JSON first, valid second → retries once ─────────────────
+
+def test_retries_on_invalid_json():
+    lm = _mock_lm("not json at all", _minimal_plan())
+    result = _planner(lm).plan("scan docs", _SCHEMAS)
+    assert isinstance(result, Plan)
+    assert lm.complete.call_count == 2
+
+
+# ── T-LP-03: MISSING_COLUMN on first try, fixed on second ────────────────────
+
+def test_retries_on_validation_error():
+    lm = _mock_lm(_bad_project_plan(), _minimal_plan())
+    result = _planner(lm).plan("scan docs", _SCHEMAS)
+    assert isinstance(result, Plan)
+    assert lm.complete.call_count == 2
+
+
+def test_retry_prompt_contains_error_detail():
+    """Error detail from ValidationError must appear in the retry user prompt."""
+    lm = _mock_lm(_bad_project_plan(), _minimal_plan())
+    _planner(lm).plan("scan docs", _SCHEMAS)
+    # second call's user prompt should mention the missing column
+    second_user_prompt = lm.complete.call_args_list[1][0][1]  # positional arg 1
+    assert "ghost" in second_user_prompt
+
+
+# ── T-LP-04: consistently invalid → PlanningError ────────────────────────────
+
+def test_raises_planning_error_after_max_retries():
+    lm = _mock_lm(*["not json"] * 3)
+    with pytest.raises(PlanningError):
+        _planner(lm, max_retries=3).plan("scan docs", _SCHEMAS)
+    assert lm.complete.call_count == 3
+
+
+def test_planning_error_max_retries_respected():
+    lm = _mock_lm(*["not json"] * 5)
+    with pytest.raises(PlanningError):
+        _planner(lm, max_retries=2).plan("scan docs", _SCHEMAS)
+    assert lm.complete.call_count == 2
+
+
+# ── T-LP-05: PlanningError carries last_errors and last_raw ──────────────────
+
+def test_planning_error_last_errors_populated():
+    lm = _mock_lm(*[_bad_project_plan()] * 3)
+    with pytest.raises(PlanningError) as exc:
+        _planner(lm, max_retries=3).plan("scan docs", _SCHEMAS)
+    assert len(exc.value.last_errors) > 0
+    assert exc.value.last_errors[0].error_code == "MISSING_COLUMN"
+
+
+def test_planning_error_last_raw_populated():
+    lm = _mock_lm(*["not json at all"] * 2)
+    with pytest.raises(PlanningError) as exc:
+        _planner(lm, max_retries=2).plan("scan docs", _SCHEMAS)
+    assert "not json" in exc.value.last_raw
+
+
+# ── T-LP-06: returned Plan passes PlanValidator ───────────────────────────────
+
+def test_returned_plan_is_valid():
+    from cadenza.execution.plan_validator import PlanValidator
+    lm = _mock_lm(_filter_plan())
+    cat = CadenzaCatalog()
+    result = _planner(lm, catalog=cat).plan("filter by score", _SCHEMAS)
+    errors = PlanValidator(cat).validate(result, _SCHEMAS)
+    assert errors == []
+
+
+# ── LMAdapter Protocol check ──────────────────────────────────────────────────
+
+def test_lm_adapter_protocol_satisfied_by_mock():
+    lm = _mock_lm(_minimal_plan())
+    assert isinstance(lm, LMAdapter)
+
+
+# ── T-BH-*: Behavioral tests (real LM) ───────────────────────────────────────
+
+pytestmark_slow = pytest.mark.slow
+
+
+@pytest.mark.slow
+def test_bh_tier1_filter_intent(real_lm, real_catalog):
+    """Tier 1: filter intent → plan contains FILTER node."""
+    planner = LogicalPlanner(catalog=real_catalog, lm=real_lm)
+    plan = planner.plan(
+        "Find all documents with score greater than 0.8",
+        {"docs": ["id", "text", "score"]},
+    )
+    ops = {n.op for n in plan.nodes}
+    assert "FILTER" in ops
+
+
+@pytest.mark.slow
+def test_bh_tier1_topk_intent(real_lm, real_catalog):
+    """Tier 1: top-k intent → plan contains TOPK node."""
+    planner = LogicalPlanner(catalog=real_catalog, lm=real_lm)
+    plan = planner.plan(
+        "Return the top 5 documents ranked by score",
+        {"docs": ["id", "text", "score"]},
+    )
+    ops = {n.op for n in plan.nodes}
+    assert "TOPK" in ops or "SORT" in ops
+
+
+@pytest.mark.slow
+def test_bh_tier1_aggregate_intent(real_lm, real_catalog):
+    """Tier 1: aggregate intent → plan contains REDUCE node."""
+    planner = LogicalPlanner(catalog=real_catalog, lm=real_lm)
+    plan = planner.plan(
+        "Count how many documents there are per category",
+        {"docs": ["id", "text", "category"]},
+    )
+    ops = {n.op for n in plan.nodes}
+    assert "REDUCE" in ops
+
+
+@pytest.mark.slow
+def test_bh_no_hallucinated_columns(real_lm, real_catalog):
+    """Columns referenced in plan must exist in the provided schema."""
+    from cadenza.execution.plan_validator import PlanValidator
+    planner = LogicalPlanner(catalog=real_catalog, lm=real_lm)
+    schemas = {"docs": ["id", "text", "score"]}
+    plan = planner.plan("Filter relevant docs and return id and score", schemas)
+    errors = PlanValidator(real_catalog).validate(plan, schemas)
+    column_errors = [e for e in errors if e.error_code == "MISSING_COLUMN"]
+    assert column_errors == [], f"Hallucinated columns: {column_errors}"
+
+
+@pytest.mark.slow
+def test_bh_tier2_enrich_then_filter(real_lm, catalog_with_cls):
+    """Tier 2: classify then filter → CATALOG node appears before FILTER."""
+    planner = LogicalPlanner(catalog=catalog_with_cls, lm=real_lm)
+    plan = planner.plan(
+        "Classify documents by sentiment and keep only the positive ones",
+        {"docs": ["id", "text"]},
+    )
+    ops = [n.op for n in plan.nodes]
+    assert "CATALOG" in ops
+    assert "FILTER" in ops
+    assert ops.index("CATALOG") < ops.index("FILTER")

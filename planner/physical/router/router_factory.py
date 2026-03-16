@@ -1,0 +1,569 @@
+"""
+planner/physical/router/router_factory.py
+───────────────────────────────────────────────────────
+RouterFactory — synthesizes a data-aware router_fn for a PhysicalOperator.
+
+router_fn signature: (df: pd.DataFrame) -> np.ndarray   (float[0,1] per row)
+
+Higher score → row is "easy" → routed to an earlier (cheaper/specialized) stage.
+Lower score  → row is "hard" → routed to the last (most expensive) stage.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import traceback
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import numpy as np
+import pandas as pd
+
+from cadenza.common.llm_utils import generate_structure_with_retry
+
+logger = logging.getLogger(__name__)
+
+
+_ROUTER_SYSTEM_PROMPT = """\
+You write vectorized pandas/numpy code for a Latent Scalar Router.
+
+Goal
+
+* We have N strategy functions, already ordered from cheapest -> most expensive.
+* Generate:
+  (1) extract_features(df): cheap, stable, vectorized features
+  (2) score(features): scalar per row in [0,1]
+* score is ONLY for ranking rows by "need for more expensive semantic capability".
+* Downstream will cut by percentile/thresholds. Your job is to create a smooth, tie-light ordering with visible variance.
+
+Core principle: Capability-Gap, not Syntax
+* Do NOT treat syntactic proxies (raw length, punctuation, markup noise) as the main signal.
+* Instead, infer the semantic task and the capability gap between strategies:
+  * Read the operator's data contract (schema/types) and inspect strategy behavior.
+  * Identify where cheaper strategies are systematically wrong but more expensive ones recover.
+  * Design cheap proxy signals for "likelihood cheaper strategy is wrong".
+* Think in terms of: "When does strategy i+1 add meaning that strategy i cannot?"
+
+Critical design targets (prevent routing collapse)
+* Variance first: the score must NOT collapse to near-constant values on typical batches.
+  * Avoid overly tight scores that make routing impossible.
+  * Avoid saturation near 0 or 1 for most rows.
+* Tie minimization: reduce ties by using multiple continuous features (not booleans).
+* Strategy-relative signal: features must correlate with failure modes of cheaper strategies, not generic "weird-looking text".
+
+Feature guidelines (stable, cheap, variance-preserving)
+* Use <= 5 features total; <= 2 regex-based features (Series.str.count/contains).
+* Use >= 2 continuous magnitude features; avoid brittle flags and stepwise rules.
+* Normalization must preserve spread:
+  * Avoid over-normalization that drives most values to ~0.
+  * Prefer word-based normalization for semantic cues:
+    * word_count = s.str.count(r"\\w+").clip(lower=1)
+    * use count / (1 + word_count) for negation/contrast/clause mixing
+  * Use char-length only as a size feature with gentle scaling:
+    * norm_len = log1p(char_len) / constant, then clip to [0,1]
+* Approximate rare-token/entity reliance without token loops:
+  * NO split into Python lists or per-row token iteration.
+  * Use vectorized proxies via .str.count/.str.contains (e.g., long-token patterns, digit-mix, non-ascii mix, casing density) only when relevant.
+
+Soft semantic cues (only when task/gap-relevant)
+* mixed evidence / hedging / clause mixing
+* negation / contrast
+* pragmatics markers (if relevant)
+* multilingual/code-switching (if relevant)
+* entity/rare-token reliance (if relevant)
+* Avoid "looks complex" cues that don't track semantic correctness.
+
+Score shaping (gentle, monotone, anti-saturation)
+* Compute raw >= 0 as a smooth combination of features (no bins, no if/else ladders).
+* Use ONLY gentle monotone squashing to (0,1):
+  * score = raw / (raw + k) with k in {1.0, 2.0} (preferred)
+  * OR score = 1 - exp(-raw) only if raw stays small enough to avoid rapid saturation
+* Preserve spread:
+  * Scale/clip features so raw spans a useful range (not all tiny, not all huge).
+  * Avoid transforms that push most rows near 0 or near 1.
+* NO batch-quantile scaling. NO rank()/sort() in score().
+* No global rescaling dependent on row order or indices.
+* Optional: tiny deterministic jitter from stable row IDs (hash of an ID column), magnitude <= 1e-12, only to break residual ties.
+
+Hard constraints (code)
+* Vectorized only: NO for/while, NO df.apply(...), NO iterrows/itertuples
+* Self-contained: only pandas/numpy/re
+* Robust: handle NaNs and division-by-zero safely (fillna, clip, np.nan_to_num)
+
+Forbidden patterns (common failure modes)
+* NO per-row Python token processing:
+  * NO s.str.split(...).apply(...)
+  * NO list/loop token counting per row
+* NO over-normalization for semantic markers:
+  * Avoid dividing small counts by large char lengths; prefer word_count normalization.
+
+I/O contract (MUST follow exactly)
+* extract_features(df) -> Dict[str, vector]
+  * non-empty dict
+  * each value is pd.Series (preferred) or array/list convertible to Series
+  * len(value) == len(df) for all keys (row-aligned)
+  * do NOT return DataFrame / single Series / scalar / tuple
+* score(features) -> pd.Series (preferred) or array/list
+  * length == len(df)
+  * MUST be finite; then clipped to [0,1] (no NaN/inf)
+
+Schema & dtype safety (MUST)
+* Assume each column has a stable dtype across rows.
+* Infer which columns you read from via:
+  (a) operator data contract and (b) strategy code usage.
+
+ABSOLUTE RULE (Pandas .str)
+- NEVER write: is_str & col.str.startswith(...)
+  `.str` accessor is evaluated before masking and can crash on mixed/non-string dtypes.
+- If you need string features, first prove the Series is string-dtype, then operate on a safe string series `s`.
+
+SAFE STRING TEMPLATE (ONLY for declared text columns)
+    from pandas.api.types import is_string_dtype
+    col = df["<text_col>"]
+    if not (is_string_dtype(col) or str(col.dtype) == "string"):
+        # DO NOT touch .str at all
+        return zeros_for_all_string_features
+    s = col.astype("string")  # only inside this guarded branch
+    # now you may use s.str.contains / s.str.len / etc.
+
+IMAGE COLUMN RULE
+If the operator contract includes an image column (dtype "image" or non-text payload),
+you MUST NOT use `.str` at all. Use only missingness/type-presence proxies.
+If you need variance, use deterministic jitter from an ID column (e.g., _cadenza_track_id).
+
+Non-text / Extension dtypes
+* Columns may contain non-text payloads (PIL.Image, bytes/bytearray, np.ndarray, base64/path strings mixed with others, None) or ExtensionDtype (e.g., "image").
+* Treat "unsure" as non-string. Prefer safety over cleverness.
+
+Cost rule
+* Router features must be cheap: never fetch/load images (no network/disk IO).
+* Only use missingness/type-presence proxies for non-text columns.
+
+Output format (MUST be EXACTLY 4 fenced blocks; nothing else)
+
+1. router_name block:
+```text
+ROUTER_NAME=<a short descriptive name>
+```
+
+2. feature_extractor_code block:
+
+```python
+# FEATURE_EXTRACTOR_CODE
+def extract_features(df):
+    ...
+```
+
+3. scoring_fn_code block:
+
+```python
+# SCORING_FN_CODE
+def score(features):
+    ...
+```
+
+4. mock_data_code block:
+
+```python
+# MOCK_DATA_CODE
+import pandas as pd
+import numpy as np
+import re
+df = ...
+```
+
+Output length limits (avoid truncation)
+* Keep total output under ~120 lines.
+* mock_data_code: <= 10 rows, <= 2 cols, no literal > 120 chars
+  * long text via code: "z"*800, etc.
+  * include short edge cases: "", None, non-ascii, url/email, html-like, control chars
+* Do NOT include extra triple backticks inside code (even in strings/comments).
+"""
+
+_ROUTER_USER_PROMPT_TEMPLATE = """\
+Synthesize a Latent Scalar Router for routing among ordered strategies.
+Strategy 0 is cheapest/weakest; Strategy N is most expensive/strongest.
+
+[Operator Data Contract]
+{data_contract}
+
+[Target Strategies] (strictly ordered)
+{strategies_block}
+
+Output format MUST follow the 4-block rule described in the system prompt.
+"""
+
+
+class RouterFactory:
+    """Synthesizes a data-aware router_fn callable for a PhysicalOperator.
+
+    The returned router_fn has signature: (df: pd.DataFrame) -> np.ndarray
+    where the array contains float values in [0, 1], one per row.
+    """
+
+    @staticmethod
+    def create_random(op_name: str = "") -> Callable:
+        """Return a random router_fn (uniform random in [0,1] per row)."""
+        def router_fn(df: pd.DataFrame) -> np.ndarray:
+            return np.random.random(len(df))
+        return router_fn
+
+    @staticmethod
+    def create_generative(
+        lm: Any,
+        data_contract: str,
+        *,
+        stage_names: Optional[List[str]] = None,
+        max_outer_retries: int = 5,
+        max_parse_retries: int = 3,
+    ) -> Callable:
+        """Synthesize a data-aware router_fn via LLM.
+
+        The LLM generates ``extract_features(df)`` and ``score(features)``
+        functions. After verification, they are compiled and returned as a
+        closure: ``lambda df: score(extract_features(df))``.
+
+        Falls back to ``create_random()`` if synthesis fails after all retries.
+
+        Args:
+            lm            : Any object with ``complete(system: str, user: str) -> str``.
+            data_contract : Human-readable description of the operator (name,
+                            modality, bindings, outputs).
+            stage_names   : Optional ordered list of stage role names
+                            (e.g. ["specialized", "general_purpose"]).
+                            Used to build the strategies block in the prompt.
+        """
+        try:
+            router_name, feat_code, score_code = RouterFactory._synthesize_logic(
+                lm=lm,
+                data_contract=data_contract,
+                stage_names=stage_names or [],
+                max_outer_retries=max_outer_retries,
+                max_parse_retries=max_parse_retries,
+            )
+            scope: Dict[str, Any] = {"pd": pd, "np": np, "re": re}
+            exec(feat_code, scope)   # noqa: S102
+            exec(score_code, scope)  # noqa: S102
+            extract_features = scope["extract_features"]
+            score_fn = scope["score"]
+
+            def router_fn(df: pd.DataFrame) -> np.ndarray:
+                return np.asarray(score_fn(extract_features(df)), dtype=float).clip(0.0, 1.0)
+
+            return router_fn
+
+        except Exception as e:
+            logger.error(
+                "[RouterFactory] Generative creation failed (%s). Falling back to Random Router.",
+                e, exc_info=True,
+            )
+            return RouterFactory.create_random()
+
+    # ── Synthesis loop ────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _synthesize_logic(
+        lm: Any,
+        data_contract: str,
+        stage_names: List[str],
+        *,
+        max_outer_retries: int,
+        max_parse_retries: int,
+    ) -> Tuple[str, str, str]:
+        strategies_block = RouterFactory._format_strategies_block(stage_names)
+
+        user_prompt = _ROUTER_USER_PROMPT_TEMPLATE.format(
+            data_contract=data_contract,
+            strategies_block=strategies_block,
+        )
+
+        messages: List[Dict[str, str]] = [
+            {"role": "system", "content": _ROUTER_SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt},
+        ]
+
+        last_response_text: Optional[str] = None
+
+        for attempt in range(max_outer_retries):
+            try:
+                parsed, response_text = generate_structure_with_retry(
+                    lm=lm,
+                    messages=[m.copy() for m in messages],
+                    parser_func=RouterFactory._parse_router_blocks,
+                    max_retries=max_parse_retries,
+                )
+                last_response_text = response_text
+
+                router_name = str(parsed.get("router_name") or "GenerativeLatentScalarRouter")
+                feat_code = str(parsed.get("feature_extractor_code") or "")
+                score_code = str(parsed.get("scoring_fn_code") or "")
+                mock_code = str(parsed.get("mock_data_code") or "")
+
+                if not feat_code or not score_code or not mock_code:
+                    raise ValueError(
+                        "Missing required blocks: "
+                        "feature_extractor_code/scoring_fn_code/mock_data_code"
+                    )
+
+                logger.info(
+                    "[RouterFactory] Verifying router code (Attempt %d/%d)...",
+                    attempt + 1, max_outer_retries,
+                )
+                ok, report = RouterFactory._verify_router_code(
+                    feat_code=feat_code,
+                    score_code=score_code,
+                    mock_code=mock_code,
+                )
+
+                if ok:
+                    logger.info("[RouterFactory] Verification successful.")
+                    return router_name, feat_code, score_code
+
+                logger.warning("[RouterFactory] Verification failed.\n%s", report)
+                feedback = (
+                    "Your generated output failed verification.\n\n"
+                    f"[Error Report]\n{report}\n\n"
+                    "Fix the code and STRICTLY follow the 4-block output format:\n"
+                    "(1) ```text ROUTER_NAME=...```\n"
+                    "(2) ```python def extract_features(df): ...```\n"
+                    "(3) ```python def score(features): ...```\n"
+                    "(4) ```python df = ...```\n"
+                    "Return EXACTLY those 4 blocks and nothing else."
+                )
+
+            except Exception as e:
+                logger.error(
+                    "[RouterFactory] Synthesis attempt crashed: %s", e, exc_info=True,
+                )
+                feedback = (
+                    "An exception occurred while parsing/verifying your output.\n\n"
+                    f"[Exception]\n{type(e).__name__}: {e}\n\n"
+                    "Return EXACTLY 4 fenced code blocks and nothing else, "
+                    "in the required order."
+                )
+
+            if last_response_text is not None:
+                messages.append({"role": "assistant", "content": last_response_text})
+            messages.append({"role": "user", "content": feedback})
+
+        raise RuntimeError("Router synthesis failed after max retries.")
+
+    # ── Prompt helpers ────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _format_strategies_block(stage_names: List[str]) -> str:
+        if not stage_names:
+            return "[No strategies provided — generate generic capability-gap features]"
+        lines: List[str] = []
+        for i, name in enumerate(stage_names):
+            lines.append(f"[Strategy {i}] {name}")
+        return "\n".join(lines)
+
+    # ── Parsing: 4 fenced blocks ──────────────────────────────────────────────
+
+    @staticmethod
+    def _parse_router_blocks(text: str) -> Dict[str, Any]:
+        blocks = RouterFactory._extract_fenced_blocks(text)
+
+        if len(blocks) != 4:
+            raise ValueError(
+                f"Expected EXACTLY 4 fenced code blocks, got {len(blocks)}."
+            )
+
+        (lang0, b0), (lang1, b1), (lang2, b2), (lang3, b3) = blocks
+        lang0 = (lang0 or "").lower()
+        lang1 = (lang1 or "").lower()
+        lang2 = (lang2 or "").lower()
+        lang3 = (lang3 or "").lower()
+
+        if lang0 not in ("text", ""):
+            raise ValueError(
+                "Block #1 must be ```text ...``` containing ROUTER_NAME=..."
+            )
+
+        m = re.search(r"(?m)^\s*ROUTER_NAME\s*=\s*(.+?)\s*$", b0.strip())
+        if not m:
+            raise ValueError("Block #1 must contain a line: ROUTER_NAME=<name>")
+
+        router_name = m.group(1).strip()
+        if not router_name:
+            raise ValueError("ROUTER_NAME is empty.")
+
+        if lang1 not in ("python", "py", ""):
+            raise ValueError("Block #2 must be ```python ...``` for extract_features(df).")
+        if lang2 not in ("python", "py", ""):
+            raise ValueError("Block #3 must be ```python ...``` for score(features).")
+        if lang3 not in ("python", "py", ""):
+            raise ValueError("Block #4 must be ```python ...``` for mock df construction.")
+
+        feat_code = b1.strip()
+        score_code = b2.strip()
+        mock_code = b3.strip()
+
+        if "def extract_features" not in feat_code:
+            raise ValueError("Block #2 must define `def extract_features(df):`")
+        if "def score" not in score_code:
+            raise ValueError("Block #3 must define `def score(features):`")
+        if re.search(r"(?m)^\s*df\s*=", mock_code) is None:
+            raise ValueError(
+                "Block #4 must assign a pandas DataFrame to a variable named `df`."
+            )
+
+        return {
+            "router_name": router_name,
+            "feature_extractor_code": feat_code,
+            "scoring_fn_code": score_code,
+            "mock_data_code": mock_code,
+        }
+
+    @staticmethod
+    def _extract_fenced_blocks(text: str) -> List[Tuple[Optional[str], str]]:
+        if not text:
+            return []
+        pattern = r"```([a-zA-Z0-9_+-]*)\s*\r?\n(.*?)(?:\r?\n)?```[ \t]*"
+        matches = re.findall(pattern, text, flags=re.DOTALL)
+        out: List[Tuple[Optional[str], str]] = []
+        for lang, body in matches:
+            out.append((lang.strip() or None, body))
+        return out
+
+    # ── Verification ──────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _verify_router_code(
+        feat_code: str,
+        score_code: str,
+        mock_code: str,
+    ) -> Tuple[bool, str]:
+        scope: Dict[str, Any] = {"pd": pd, "np": np, "re": re}
+
+        static_ok, static_report = RouterFactory._static_safety_checks(
+            feat_code, score_code, mock_code
+        )
+        if not static_ok:
+            return False, static_report
+
+        def _run_once(df_test: pd.DataFrame, label: str) -> Tuple[bool, str]:
+            try:
+                n_rows = len(df_test)
+
+                features = scope["extract_features"](df_test)
+                if not isinstance(features, dict):
+                    return False, (
+                        f"[{label}] extract_features must return dict; "
+                        f"got {type(features)}."
+                    )
+                if not features:
+                    return False, (
+                        f"[{label}] extract_features returned empty dict; "
+                        "must return at least 1 feature."
+                    )
+
+                for k, v in features.items():
+                    if isinstance(v, (pd.Series, np.ndarray, list)):
+                        vv = pd.Series(v) if not isinstance(v, pd.Series) else v
+                    else:
+                        return False, (
+                            f"[{label}] Feature '{k}' must be pd.Series/np.ndarray/list; "
+                            f"got {type(v)}."
+                        )
+                    if len(vv) != n_rows:
+                        return False, (
+                            f"[{label}] Feature '{k}' length ({len(vv)}) "
+                            f"!= len(df) ({n_rows})."
+                        )
+
+                scores = scope["score"](features)
+                if isinstance(scores, pd.Series):
+                    scores_arr = scores.to_numpy()
+                elif isinstance(scores, np.ndarray):
+                    scores_arr = scores
+                elif isinstance(scores, list):
+                    scores_arr = np.array(scores)
+                else:
+                    return False, (
+                        f"[{label}] score(features) must return pd.Series/np.ndarray/list; "
+                        f"got {type(scores)}."
+                    )
+
+                if len(scores_arr) != n_rows:
+                    return False, (
+                        f"[{label}] Score length ({len(scores_arr)}) "
+                        f"!= len(df) ({n_rows})."
+                    )
+
+                if np.isnan(scores_arr).any():
+                    return False, (
+                        f"[{label}] Scores contain NaN; fill/guard missing values."
+                    )
+
+                mn = float(np.min(scores_arr))
+                mx = float(np.max(scores_arr))
+                if (scores_arr < -1e-3).any() or (scores_arr > 1.0 + 1e-3).any():
+                    return False, (
+                        f"[{label}] Scores must be in [0,1]. "
+                        f"Observed range: [{mn}, {mx}]"
+                    )
+
+                return True, "Success"
+
+            except Exception:
+                return False, f"[{label}] Runtime crash:\n" + traceback.format_exc()
+
+        try:
+            exec(mock_code, scope)   # noqa: S102
+            if "df" not in scope or not isinstance(scope["df"], pd.DataFrame):
+                return False, "mock_data_code must define a pandas DataFrame named 'df'."
+            df = scope["df"]
+            if df.empty:
+                return False, "Mock DataFrame 'df' is empty; generate a non-empty df."
+
+            exec(feat_code, scope)   # noqa: S102
+            if "extract_features" not in scope or not callable(scope["extract_features"]):
+                return False, "feature_extractor_code must define callable extract_features(df)."
+
+            exec(score_code, scope)  # noqa: S102
+            if "score" not in scope or not callable(scope["score"]):
+                return False, "scoring_fn_code must define callable score(features)."
+
+            ok, msg = _run_once(df, "mock_df")
+            if not ok:
+                return False, msg
+
+            return True, "Success"
+
+        except Exception:
+            return False, "Runtime crash:\n" + traceback.format_exc()
+
+    @staticmethod
+    def _static_safety_checks(
+        feat_code: str, score_code: str, mock_code: str
+    ) -> Tuple[bool, str]:
+        combined = "\n".join([feat_code, score_code])
+
+        banned_patterns = [
+            (r"\.iterrows\s*\(", "Use of iterrows() is not allowed."),
+            (r"\.itertuples\s*\(", "Use of itertuples() is not allowed."),
+            (r"axis\s*=\s*1", "Row-wise operations (axis=1) are not allowed."),
+        ]
+
+        hits: List[str] = []
+        for pat, msg in banned_patterns:
+            if re.search(pat, combined):
+                hits.append(msg)
+
+        if "def extract_features" not in feat_code:
+            hits.append("feature_extractor_code must contain `def extract_features(df):`.")
+        if "def score" not in score_code:
+            hits.append("scoring_fn_code must contain `def score(features):`.")
+        if re.search(r"(?m)^\s*df\s*=", mock_code) is None:
+            hits.append("mock_data_code must assign a DataFrame to `df`.")
+        if re.search(r"\.str\.", feat_code):
+            return False, (
+                "Static checks: `.str` usage is forbidden for routers "
+                "(too crash-prone on mixed/image dtypes)."
+            )
+
+        if hits:
+            return False, "Static checks failed:\n- " + "\n- ".join(hits)
+
+        return True, "OK"

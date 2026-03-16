@@ -1,0 +1,124 @@
+"""
+OpImagePairScore — Image–Query Relevance Scoring operator.
+
+Bindings:  {"left": "image (URL, path, or PIL Image)", "right": "text query (string)"}
+Outputs:   [score (float)]
+op_type:   MAP
+
+Computes a relevance / similarity score between an image and a text description
+using CLIP zero-shot image–text matching (cosine similarity in embedding space).
+
+Stages:
+  ScoreStage   (specialized)    : ZeroShotImageClassification.default — CLIP image-text score
+  AlwaysStage  (general_purpose): VisionLanguage.default — multimodal LLM numeric score
+"""
+from __future__ import annotations
+
+import json
+import re
+
+import pandas as pd
+
+from cadenza.catalog.physical_operator import (
+    AlwaysStage,
+    PhysicalOperator,
+    ResourceBackend,
+    ScoreStage,
+)
+from cadenza.resource.tasks import VisionLanguage, ZeroShotImageClassification
+
+
+# ── specialized prepare / post-process ───────────────────────────────────────
+
+def _spec_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+    """Wrap the 'right' text query as a single-element candidate_labels list for CLIP."""
+    df = df.copy()
+    df["candidate_labels"] = [[str(r)] for r in df["right"]]
+    return df
+
+
+def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+    """Extract the top (and only) prediction score from CLIP predictions."""
+    scores = []
+    for preds in raw.get("predictions", pd.Series(dtype=object)):
+        if isinstance(preds, list) and preds:
+            top = preds[0]
+            if hasattr(top, "score"):
+                scores.append(max(0.0, min(1.0, float(top.score))))
+            elif isinstance(top, dict):
+                scores.append(max(0.0, min(1.0, float(top.get("score", 0.5)))))
+            else:
+                scores.append(0.5)
+        else:
+            scores.append(0.0)
+    result["score"] = scores
+    return result
+
+
+# ── GP prepare / post-process ─────────────────────────────────────────────────
+
+def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+    """Build VisionLanguage prompt for image–query relevance scoring."""
+    df = df.copy()
+
+    def _build(row):
+        query = str(row.get("right", ""))
+        return (
+            f'On a scale from 0.0 to 1.0, how relevant is this image to the query: "{query}"? '
+            "1.0 = perfectly relevant, 0.0 = completely irrelevant. "
+            'Respond ONLY with JSON: {"score": <0.0-1.0>}'
+        )
+
+    df["prompt"] = df.apply(_build, axis=1)
+    df["system_message"] = (
+        "You are a precise image relevance scorer. Return only valid JSON with a score field."
+    )
+    return df
+
+
+def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+    """Parse VisionLanguage JSON response into a relevance score."""
+    scores = []
+    for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
+        try:
+            m = re.search(r"\{.*\}", str(resp), re.DOTALL)
+            obj = json.loads(m.group(0)) if m else {}
+            sc = float(obj.get("score", 0.5))
+            scores.append(max(0.0, min(1.0, sc)))
+        except Exception:
+            # Last-resort: try to parse a bare float from the response
+            nums = re.findall(r"\d+(?:\.\d+)?", str(resp))
+            sc = float(nums[0]) if nums else 0.5
+            scores.append(max(0.0, min(1.0, sc)))
+    result["score"] = scores
+    return result
+
+
+# ── factory ───────────────────────────────────────────────────────────────────
+
+def make_op_image_pair_score() -> PhysicalOperator:
+    """Image–Query Pair Score: (left: image, right: text) → relevance score [0, 1].
+
+    ScoreStage quality: CLIP cosine similarity score between image and text.
+    Falls back to VisionLanguage LLM for numeric relevance estimation.
+    """
+    return PhysicalOperator(
+        stages=[
+            ScoreStage(
+                role="specialized",
+                backend=ResourceBackend(spec=ZeroShotImageClassification.default),
+                input_col_map={"left": "image"},
+                prepare_input_fn=_spec_prepare,
+                post_process_fn=_spec_post,
+                score_col="score",
+            ),
+            AlwaysStage(
+                role="general_purpose",
+                backend=ResourceBackend(spec=VisionLanguage.default),
+                input_col_map={"left": "image"},
+                prepare_input_fn=_gp_prepare,
+                post_process_fn=_gp_post,
+            ),
+        ],
+        op_type="MAP",
+    )

@@ -1,0 +1,181 @@
+"""
+planner/logical/prompt.py
+──────────────────────────────
+PromptBuilder — builds system and user prompts for the Logical Planner.
+
+All content is derived from:
+  - ENGINE_CAPABILITY  → node type reference (syntax_rules + examples)
+  - CadenzaCatalog     → available operator descriptions (llm_dict)
+  - table_schemas      → column context
+  - ValidationErrors   → retry feedback
+
+No hardcoded capability text — adding a node type or operator automatically
+appears in the prompt.
+
+Exported:
+    PromptBuilder
+"""
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING, Dict, List, Optional
+
+from cadenza.catalog.catalog import CadenzaCatalog
+from cadenza.execution.capability import ENGINE_CAPABILITY, EngineCapabilitySpec
+from cadenza.execution.plan_validator import ValidationError
+
+if TYPE_CHECKING:
+    from cadenza.planner.logical.examples import ExamplePlan
+
+
+# ── Plan schema stub (shown to LLM for structural reference) ──────────────────
+
+_PLAN_SCHEMA = """\
+{
+  "version": "cadenza_plan_v1",
+  "nodes": [
+    {"id": "n0", "op": "SCAN", "table": "<table_name>"},
+    ...
+  ],
+  "output": "<last_node_id>"
+}"""
+
+
+# ── PromptBuilder ─────────────────────────────────────────────────────────────
+
+class PromptBuilder:
+    """Builds system and user prompts for the LogicalPlanner.
+
+    Args:
+        catalog    : CadenzaCatalog — provides operator descriptions.
+        capability : EngineCapabilitySpec — provides node type rules/examples.
+                     Defaults to ENGINE_CAPABILITY singleton.
+    """
+
+    def __init__(
+        self,
+        catalog: CadenzaCatalog,
+        capability: EngineCapabilitySpec = ENGINE_CAPABILITY,
+        example_library: Optional[List["ExamplePlan"]] = None,
+    ) -> None:
+        self._catalog = catalog
+        self._capability = capability
+        self._example_library = example_library or []
+
+    # ── Public API ────────────────────────────────────────────────────────────
+
+    def system_prompt(self) -> str:
+        """Build the static system prompt (node types + operators)."""
+        parts = [
+            "You are a data pipeline planner for a tabular data processing engine.",
+            "Given a natural language intent and table schemas, output a single JSON plan.",
+            "Output ONLY the JSON object — no explanation, no markdown, no code fences.",
+            "",
+            "## Output format",
+            _PLAN_SCHEMA,
+            "",
+            "## Node types",
+            self._node_reference(),
+            "",
+        ]
+
+        ops_section = self._operator_reference()
+        if ops_section:
+            parts += ["## Available CATALOG operators", ops_section, ""]
+
+        if self._example_library:
+            parts += ["## Example plans", self._example_reference(), ""]
+
+        parts += [
+            "## Rules",
+            "- Every plan must start with at least one SCAN node.",
+            "- Only reference columns that exist in the upstream schema at that point.",
+            "- Every CATALOG node 'name' must match an operator listed above.",
+            "- Every CATALOG node 'bind' slot key must match the operator's declared bindings.",
+            "- Node ids must be unique strings (e.g. 'n0', 'n1', ...).",
+            "- 'output' must be the id of the last node.",
+        ]
+
+        return "\n".join(parts)
+
+    def user_prompt(
+        self,
+        intent: str,
+        table_schemas: Dict[str, List[str]],
+        prior_errors: Optional[List[ValidationError]] = None,
+    ) -> str:
+        """Build the user prompt for one planning attempt.
+
+        Args:
+            intent        : natural language task description.
+            table_schemas : {table_name: [col1, col2, ...]}
+            prior_errors  : ValidationErrors from the previous attempt (retry only).
+        """
+        parts = [
+            "## Tables",
+            self._format_schemas(table_schemas),
+            "",
+            f"## Intent\n{intent.strip()}",
+        ]
+
+        if prior_errors:
+            parts += ["", "## Errors in your previous plan — fix these:"]
+            for e in prior_errors:
+                parts.append(f"  - node \"{e.node_id}\" ({e.error_code}): {e.detail}")
+            parts.append("")
+            parts.append("Output a corrected plan.")
+
+        return "\n".join(parts)
+
+    # ── Private helpers ───────────────────────────────────────────────────────
+
+    def _node_reference(self) -> str:
+        """Auto-generate node type reference from ENGINE_CAPABILITY."""
+        lines: List[str] = []
+        for cap in self._capability.nodes:
+            lines.append(f"### {cap.op}")
+            lines.append(cap.description)
+            if cap.syntax_rules:
+                lines.append("Syntax:")
+                for rule in cap.syntax_rules:
+                    lines.append(f"  - {rule}")
+            if cap.valid_examples:
+                lines.append("Examples:")
+                for ex in cap.valid_examples[:2]:  # cap at 2 to keep prompt short
+                    lines.append(f"  {ex}")
+            if cap.invalid_examples:
+                lines.append("Invalid (do NOT do this):")
+                for ex in cap.invalid_examples[:1]:
+                    lines.append(f"  {ex}")
+            lines.append("")
+        return "\n".join(lines).rstrip()
+
+    def _operator_reference(self) -> str:
+        """Auto-generate CATALOG operator reference from catalog.logical_ops."""
+        if not self._catalog.logical_ops:
+            return ""
+        lines: List[str] = []
+        for name in sorted(self._catalog.logical_ops):
+            d = self._catalog.logical_ops[name].llm_dict()
+            lines.append(f"### {name}  [{d['op_type']}]")
+            lines.append(d["description"])
+            lines.append(f"  bindings : {json.dumps(d['bindings'])}")
+            lines.append(f"  outputs  : {[c['name'] for c in d['outputs']]}")
+            if d.get("const_params"):
+                lines.append(f"  params   : {json.dumps(d['const_params'])}")
+            lines.append("")
+        return "\n".join(lines).rstrip()
+
+    def _example_reference(self) -> str:
+        """Format the example library for inclusion in the system prompt."""
+        blocks: List[str] = []
+        for ex in self._example_library:
+            blocks.append(ex.to_prompt_block())
+            blocks.append("")
+        return "\n".join(blocks).rstrip()
+
+    def _format_schemas(self, table_schemas: Dict[str, List[str]]) -> str:
+        lines: List[str] = []
+        for table, cols in table_schemas.items():
+            lines.append(f"  {table}: [{', '.join(cols)}]")
+        return "\n".join(lines)

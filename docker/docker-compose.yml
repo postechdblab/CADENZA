@@ -1,0 +1,61 @@
+services:
+  # ── Development environment ──────────────────────────────────────────
+  dev:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: cadenza-dev
+    volumes:
+      - ..:/app                                    # live source mount
+      - cadenza-cache:/root/.cache                 # pip / model cache
+    working_dir: /app
+    tty: true
+    stdin_open: true
+    environment:
+      - PYTHONPATH=/app
+    command: bash
+
+  # ── Run tests ────────────────────────────────────────────────────────
+  test:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: cadenza-test
+    volumes:
+      - ..:/app
+      - cadenza-cache:/root/.cache
+    working_dir: /app
+    environment:
+      - PYTHONPATH=/app
+    command: python -m pytest tests/ -q --tb=short -m "not integration"
+
+  # ── GPU-enabled development (requires nvidia-docker) ─────────────────
+  dev-gpu:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: cadenza-dev-gpu
+    volumes:
+      - ..:/app
+      - cadenza-cache:/root/.cache
+    working_dir: /app
+    tty: true
+    stdin_open: true
+    ipc: host
+    environment:
+      - PYTHONPATH=/app
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+      - HF_HOME=/root/.cache/huggingface
+      - TORCH_HOME=/root/.cache/torch
+    command: bash
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+volumes:
+  cadenza-cache:

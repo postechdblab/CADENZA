@@ -1,0 +1,149 @@
+"""Adapter → Resource bridge.
+
+Wraps the LLMAdapter / EmbeddingAdapter registered in ClientRegistry
+with a predict_batch(df) → df interface.
+
+Usage example:
+    registry = ClientRegistry()
+    registry.register_llm("gpt-4o", my_azure_adapter)
+
+    rm = ResourceManager(registry=registry)
+    tool = rm.get("gpt-4o")
+    df = pd.DataFrame({"text": ["Hello"]})
+    result = tool.predict_batch(df)   # result["response"]
+"""
+from __future__ import annotations
+
+from typing import Any, List, Type
+
+from pydantic import Field
+
+from cadenza.adapters.protocol import EmbeddingAdapter, LLMAdapter
+from cadenza.adapters.types import Message
+from cadenza.resource.base_resource import BaseAPIResource, DictCompatibleModel
+
+
+# ---------------------------------------------------------------------------
+# LLM Bridge
+# ---------------------------------------------------------------------------
+
+
+class LLMResourceInput(DictCompatibleModel):
+    text: str = Field(..., description="User prompt text to send to the LLM.")
+
+
+class LLMResourceOutput(DictCompatibleModel):
+    response: str = Field(..., description="Generated text response from the LLM.")
+
+
+class LLMAdapterResource(BaseAPIResource[LLMResourceInput, LLMResourceOutput]):
+    """Wraps the LLMAdapter from ClientRegistry with a predict_batch(df) interface.
+
+    Input DataFrame column: text (str)
+    Output DataFrame column: response (str)
+    """
+
+    def __init__(self, adapter: LLMAdapter) -> None:
+        super().__init__(name=adapter.model)
+        self._adapter = adapter
+        # The adapter is already ready, so mark initialization as complete immediately
+        self._model = adapter
+        self._is_initialized = True
+        # Accumulate usage (adapter populates Usage.cost)
+        self._accumulated_cost_usd: float = 0.0
+        self._accumulated_prompt_tokens: int = 0
+        self._accumulated_completion_tokens: int = 0
+
+    @property
+    def input_schema(self) -> Type[LLMResourceInput]:
+        return LLMResourceInput
+
+    @property
+    def output_schema(self) -> Type[LLMResourceOutput]:
+        return LLMResourceOutput
+
+    @property
+    def base_description(self) -> str:
+        return (
+            f"LLM adapter resource wrapping '{self.name}'. "
+            "Accepts a 'text' prompt and returns a 'response' from the language model."
+        )
+
+    def _load_model(self) -> Any:
+        # Already assigned in __init__, so return as-is
+        return self._adapter
+
+    def _predict_batch_impl(
+        self, inputs: List[LLMResourceInput]
+    ) -> List[LLMResourceOutput]:
+        batch = [
+            [Message(role="user", content=inp.text)] for inp in inputs
+        ]
+        result = self._adapter.generate(batch)
+        # Accumulate the Usage.cost populated by the adapter (adapter owns pricing)
+        self._accumulated_cost_usd += result.usage.cost
+        self._accumulated_prompt_tokens += result.usage.prompt_tokens
+        self._accumulated_completion_tokens += result.usage.completion_tokens
+        return [LLMResourceOutput(response=r) for r in result.outputs]
+
+
+# ---------------------------------------------------------------------------
+# Embedding Bridge
+# ---------------------------------------------------------------------------
+
+
+class EmbResourceInput(DictCompatibleModel):
+    text: str = Field(..., description="Text to embed.")
+
+
+class EmbResourceOutput(DictCompatibleModel):
+    embedding: List[float] = Field(
+        ..., description="Dense vector embedding of the input text."
+    )
+
+
+class EmbeddingAdapterResource(BaseAPIResource[EmbResourceInput, EmbResourceOutput]):
+    """Wraps the EmbeddingAdapter from ClientRegistry with a predict_batch(df) interface.
+
+    Input DataFrame column: text (str)
+    Output DataFrame column: embedding (list[float])
+    """
+
+    def __init__(self, adapter: EmbeddingAdapter) -> None:
+        super().__init__(name=adapter.model)
+        self._adapter = adapter
+        self._model = adapter
+        self._is_initialized = True
+        # Accumulate usage (adapter populates Usage.cost)
+        self._accumulated_cost_usd: float = 0.0
+        self._accumulated_prompt_tokens: int = 0
+        self._accumulated_completion_tokens: int = 0
+
+    @property
+    def input_schema(self) -> Type[EmbResourceInput]:
+        return EmbResourceInput
+
+    @property
+    def output_schema(self) -> Type[EmbResourceOutput]:
+        return EmbResourceOutput
+
+    @property
+    def base_description(self) -> str:
+        return (
+            f"Embedding adapter resource wrapping '{self.name}'. "
+            "Accepts a 'text' input and returns an 'embedding' vector."
+        )
+
+    def _load_model(self) -> Any:
+        return self._adapter
+
+    def _predict_batch_impl(
+        self, inputs: List[EmbResourceInput]
+    ) -> List[EmbResourceOutput]:
+        texts = [inp.text for inp in inputs]
+        result = self._adapter.embed(texts)
+        # Accumulate the Usage.cost populated by the adapter
+        self._accumulated_cost_usd += result.usage.cost
+        self._accumulated_prompt_tokens += result.usage.prompt_tokens
+        self._accumulated_completion_tokens += result.usage.completion_tokens
+        return [EmbResourceOutput(embedding=emb) for emb in result.embeddings]

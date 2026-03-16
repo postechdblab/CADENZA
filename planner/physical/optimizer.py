@@ -1,0 +1,611 @@
+"""
+planner/physical/optimizer.py
+───────────────────────────────────────────
+PhysicalPlanOptimizer — tunes PhysicalPlan parameters via Bayesian Optimization.
+
+Ported from lotus/cadenza/planner/physical/physical_plan_optimizer.py.
+
+Key changes from the old version:
+  - param space source: node.tune (TuneSpec) instead of PhysicalAssignment
+  - param application: model_copy (immutable) instead of mutation
+  - resource manager: injected, not global
+  - engine: CadenzaEngine with router_fns kwarg
+  - router_p param names: router_p0, router_p1, ... (no underscore before digit)
+"""
+from __future__ import annotations
+
+import json
+import logging
+import math
+import re
+import time
+from copy import deepcopy
+from typing import Any, Dict, List, Optional, Tuple
+
+import optuna
+import pandas as pd
+
+from cadenza.common.params import FloatParamSpec
+from cadenza.common.physical import PhysicalPlan
+from cadenza.execution.engine import CadenzaEngine
+from cadenza.planner.physical.config import PhysicalConfig
+
+logger = logging.getLogger(__name__)
+
+optuna.logging.set_verbosity(optuna.logging.WARNING)
+
+
+class PhysicalPlanOptimizer:
+    """Bayesian-optimizes tunable parameters for a PhysicalPlan.
+
+    Usage::
+
+        optimizer = PhysicalPlanOptimizer(config, engine, rm)
+        result = optimizer.optimize(pp, val_df, gt_df)
+        best_pp: PhysicalPlan = result["plan"]
+    """
+
+    def __init__(
+        self,
+        config: PhysicalConfig,
+        engine: CadenzaEngine,
+        rm: Any,
+    ) -> None:
+        self.config = config
+        self.engine = engine
+        self.rm = rm
+
+    # ── Public API ────────────────────────────────────────────────────────────
+
+    def optimize(
+        self,
+        pp: PhysicalPlan,
+        validation_data: pd.DataFrame,
+        ground_truth_data: pd.DataFrame,
+        *,
+        tables: Optional[Dict[str, pd.DataFrame]] = None,
+    ) -> Dict[str, Any]:
+        """Run BO to find the best TuneSpec values for pp.
+
+        Returns:
+            dict with keys:
+              "plan"             : best PhysicalPlan (TuneSpec.value set)
+              "score"            : weighted utility of best trial
+              "metrics"          : {"quality", "cost", "latency"} of best trial
+              "history"          : per-trial log records
+              "pareto_set"       : Pareto-nondominated trial records
+              "hv_curve"         : running HV after each completed trial
+              "selected_trial_id": trial number of the selected trial
+        """
+        def clamp01(x: float) -> float:
+            return 0.0 if x < 0.0 else (1.0 if x > 1.0 else x)
+
+        def dominates_max(
+            a: Tuple[float, float, float], b: Tuple[float, float, float]
+        ) -> bool:
+            return (
+                (a[0] >= b[0] and a[1] >= b[1] and a[2] >= b[2])
+                and (a[0] > b[0] or a[1] > b[1] or a[2] > b[2])
+            )
+
+        def nondominated_indices_max(
+            points: List[Tuple[float, float, float]]
+        ) -> List[int]:
+            nd = []
+            for i, p in enumerate(points):
+                dominated = any(
+                    j != i and dominates_max(q, p)
+                    for j, q in enumerate(points)
+                )
+                if not dominated:
+                    nd.append(i)
+            return nd
+
+        def area2d_origin_rects(points_lc: List[Tuple[float, float]]) -> float:
+            if not points_lc:
+                return 0.0
+            best_c: Dict[float, float] = {}
+            for l, c in points_lc:
+                l, c = clamp01(float(l)), clamp01(float(c))
+                if c > best_c.get(l, 0.0):
+                    best_c[l] = c
+            pts_desc = sorted(best_c.items(), key=lambda x: x[0], reverse=True)
+            kept: List[Tuple[float, float]] = []
+            max_c = -1.0
+            for l, c in pts_desc:
+                if c > max_c:
+                    kept.append((l, c))
+                    max_c = c
+            front = sorted(kept, key=lambda x: x[0])
+            area = 0.0
+            prev_l = 0.0
+            for l, c in front:
+                area += (l - prev_l) * c
+                prev_l = l
+            return float(area)
+
+        def hypervolume_3d_max(
+            points: List[Tuple[float, float, float]],
+            ref: Tuple[float, float, float],
+        ) -> float:
+            if not points:
+                return 0.0
+            pts = [(clamp01(q), clamp01(lu), clamp01(cu)) for q, lu, cu in points]
+            nd_idx = nondominated_indices_max(pts)
+            nd_pts = sorted(
+                [pts[i] for i in nd_idx], key=lambda p: p[0], reverse=True
+            )
+            hv = 0.0
+            for i, (q_i, _, _) in enumerate(nd_pts):
+                q_next = nd_pts[i + 1][0] if i + 1 < len(nd_pts) else 0.0
+                thickness = q_i - q_next
+                if thickness <= 0:
+                    continue
+                lc = [(p[1], p[2]) for p in nd_pts[: i + 1]]
+                hv += thickness * area2d_origin_rects(lc)
+            return float(hv)
+
+        def weighted_utility(q: float, c_norm: float, l_norm: float) -> float:
+            penalty = 10.0 if q < 0.01 else 0.0
+            return (
+                self.config.w_quality * q
+                - self.config.w_cost * c_norm
+                - self.config.w_latency * l_norm
+                - penalty
+            )
+
+        space_map = self._collect_param_space(pp)
+
+        if not space_map:
+            logger.info("    > No tunable parameters. Skipping BO.")
+            return {
+                "plan": pp, "score": 0.0, "metrics": {},
+                "history": [], "pareto_set": [], "hv_curve": [],
+                "selected_trial_id": -1,
+            }
+
+        objective_term = self.config.objective_term
+        logger.info(
+            "    > Optimizing Plan (Trials=%d, Objective=%s)",
+            self.config.bo_n_trials, objective_term,
+        )
+
+        log_max_cost = math.log1p(1.0)
+        log_max_latency = math.log1p(1.0)
+
+        def compute_norms(
+            metrics: Dict[str, float]
+        ) -> Tuple[float, float, float, float, float]:
+            q = float(metrics.get("quality", 0.0))
+            cost_raw = max(0.0, float(metrics.get("cost", 0.0)))
+            lat_raw = max(0.0, float(metrics.get("latency", 0.0)))
+            c_norm = clamp01(math.log1p(cost_raw) / log_max_cost if log_max_cost > 0 else 0.0)
+            l_norm = clamp01(math.log1p(lat_raw) / log_max_latency if log_max_latency > 0 else 0.0)
+            return q, cost_raw, lat_raw, c_norm, l_norm
+
+        def to_hv_point(
+            q: float, c_norm: float, l_norm: float
+        ) -> Tuple[float, float, float]:
+            if q < 0.01:
+                return (0.0, 0.0, 0.0)
+            return (clamp01(q), clamp01(1.0 - l_norm), clamp01(1.0 - c_norm))
+
+        def run_trial(trial: optuna.Trial) -> Dict[str, Any]:
+            flat_params: Dict[str, Any] = {}
+            for nid, params_spec in space_map.items():
+                for pname, spec in params_spec.items():
+                    flat_key = f"{nid}__{pname}"
+                    flat_params[flat_key] = trial.suggest_float(
+                        flat_key, float(spec.low), float(spec.high)
+                    )
+            trial_pp = self._apply_optuna_params(pp, flat_params)
+            metrics = self._evaluate_plan(
+                trial_pp, validation_data, ground_truth_data, tables=tables
+            )
+            q, cost_raw, lat_raw, c_norm, l_norm = compute_norms(metrics)
+            hv_pt = to_hv_point(q, c_norm, l_norm)
+            trial.set_user_attr("metrics", {"quality": q, "cost": cost_raw, "latency": lat_raw})
+            trial.set_user_attr("normalized_metrics", {"q": q, "c": c_norm, "l": l_norm})
+            trial.set_user_attr("hv_point", {"q": hv_pt[0], "l_u": hv_pt[1], "c_u": hv_pt[2]})
+            return {
+                "q": q, "cost_raw": cost_raw, "lat_raw": lat_raw,
+                "c_norm": c_norm, "l_norm": l_norm, "hv_pt": hv_pt,
+            }
+
+        default_map = self._collect_default_param_values(pp)
+        warmups = self._get_router_warmups(space_map, default_map)
+
+        if objective_term == "scalar":
+            def objective_scalar(trial: optuna.Trial) -> float:
+                out = run_trial(trial)
+                score = weighted_utility(out["q"], out["c_norm"], out["l_norm"])
+                trial.set_user_attr("scalar_score", float(score))
+                logger.info(
+                    "      Trial %d: Score=%.4f (Q=%.4f, C_norm=%.4f, L_norm=%.4f)",
+                    trial.number, score, out["q"], out["c_norm"], out["l_norm"],
+                )
+                return float(score)
+
+            n_startup = 0 if warmups else 3
+            try:
+                from optuna.integration import BoTorchSampler
+                sampler = BoTorchSampler(n_startup_trials=n_startup, seed=42)
+            except Exception:
+                sampler = optuna.samplers.TPESampler(n_startup_trials=n_startup, seed=42)
+
+            study = optuna.create_study(direction="maximize", sampler=sampler)
+            for w in warmups[: max(0, self.config.bo_n_trials)]:
+                study.enqueue_trial(w)
+            study.optimize(objective_scalar, n_trials=self.config.bo_n_trials)
+
+            selected_trial = study.best_trial
+            selected_score = float(selected_trial.value)
+
+        else:  # pareto_hv
+            try:
+                from optuna.samplers import NSGAIISampler
+                sampler = NSGAIISampler(seed=42)
+            except Exception:
+                sampler = optuna.samplers.TPESampler(seed=42)
+
+            def objective_pareto(trial: optuna.Trial):
+                out = run_trial(trial)
+                logger.info(
+                    "      Trial %d: Obj=(Q=%.4f, L_u=%.4f, C_u=%.4f) "
+                    "[raw: Q=%.4f, C=%.4f, L=%.4f]",
+                    trial.number,
+                    out["hv_pt"][0], out["hv_pt"][1], out["hv_pt"][2],
+                    out["q"], out["c_norm"], out["l_norm"],
+                )
+                return out["hv_pt"]
+
+            study = optuna.create_study(
+                directions=["maximize", "maximize", "maximize"],
+                sampler=sampler,
+            )
+            study.optimize(objective_pareto, n_trials=self.config.bo_n_trials)
+
+            pareto_trials = list(getattr(study, "best_trials", []))
+            if not pareto_trials:
+                pareto_trials = [
+                    t for t in study.trials
+                    if t.state == optuna.trial.TrialState.COMPLETE
+                ]
+
+            best_t = None
+            best_u = -1e18
+            for t in pareto_trials:
+                nm = (t.user_attrs or {}).get("normalized_metrics", {}) or {}
+                q = float(nm.get("q", 0.0))
+                c_norm = float(nm.get("c", 0.0))
+                l_norm = float(nm.get("l", 0.0))
+                u = weighted_utility(q, c_norm, l_norm)
+                if best_t is None or u > best_u:
+                    best_t, best_u = t, u
+
+            selected_trial = best_t or pareto_trials[0]
+            nm = (selected_trial.user_attrs or {}).get("normalized_metrics", {}) or {}
+            selected_score = float(
+                weighted_utility(
+                    float(nm.get("q", 0.0)),
+                    float(nm.get("c", 0.0)),
+                    float(nm.get("l", 0.0)),
+                )
+            )
+
+        best_pp = self._apply_optuna_params(pp, selected_trial.params)
+
+        completed = sorted(
+            [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE],
+            key=lambda t: t.number,
+        )
+
+        ref = getattr(self.config, "hv_reference", (0.0, 0.0, 0.0))
+        records: List[Dict[str, Any]] = []
+        hv_points_prefix: List[Tuple[float, float, float]] = []
+        hv_curve: List[float] = []
+
+        for t in completed:
+            m = (t.user_attrs or {}).get("metrics", {}) or {}
+            nm = (t.user_attrs or {}).get("normalized_metrics", {}) or {}
+            hp = (t.user_attrs or {}).get("hv_point", {}) or {}
+
+            q = float(m.get("quality", 0.0))
+            cost_raw = float(m.get("cost", 0.0))
+            lat_raw = float(m.get("latency", 0.0))
+            c_norm = float(nm.get("c", 0.0))
+            l_norm = float(nm.get("l", 0.0))
+
+            hv_pt = (
+                clamp01(float(hp.get("q", 0.0))),
+                clamp01(float(hp.get("l_u", 0.0))),
+                clamp01(float(hp.get("c_u", 0.0))),
+            )
+            hv_points_prefix.append(hv_pt)
+
+            nd_idx = nondominated_indices_max(hv_points_prefix)
+            hv_t = hypervolume_3d_max([hv_points_prefix[i] for i in nd_idx], ref)
+            hv_curve.append(float(hv_t))
+
+            score = float(
+                (t.user_attrs or {}).get(
+                    "scalar_score", weighted_utility(q, c_norm, l_norm)
+                )
+            )
+            records.append({
+                "trial_id": t.number, "Q": q, "Latency(s)": lat_raw,
+                "Cost($)": cost_raw, "L_norm": l_norm, "C_norm": c_norm,
+                "L_u": hv_pt[1], "C_u": hv_pt[2], "Score": score,
+                "HV@T": hv_t, "Selected": (t.number == selected_trial.number),
+            })
+
+        all_pts = [(float(r["Q"]), float(r["L_u"]), float(r["C_u"])) for r in records]
+        nd_all = set(nondominated_indices_max(all_pts)) if all_pts else set()
+        pareto_set = []
+        for i, r in enumerate(records):
+            r["Pareto"] = i in nd_all
+            if r["Pareto"]:
+                pareto_set.append(r)
+
+        try:
+            df_log = pd.DataFrame(records)
+            cols = [
+                "trial_id", "Q", "Latency(s)", "Cost($)", "L_norm", "C_norm",
+                "L_u", "C_u", "Pareto", "HV@T", "Score", "Selected",
+            ]
+            cols = [c for c in cols if c in df_log.columns]
+            logger.info("    > Trial Summary:\n%s", df_log[cols].to_string(index=False))
+            logger.info(
+                "    > Pareto Set (trial_ids): %s",
+                [r["trial_id"] for r in pareto_set],
+            )
+            logger.info(
+                "    > HV Curve: %s",
+                [(i + 1, hv_curve[i]) for i in range(len(hv_curve))],
+            )
+        except Exception as e:
+            logger.warning("    > Failed to pretty-print trial summary: %s", e)
+
+        history_logs = []
+        for t in completed:
+            history_logs.append({
+                "trial_id": t.number,
+                "score": float(
+                    (t.user_attrs or {}).get("scalar_score", 0.0)
+                ) if objective_term == "scalar" else float("nan"),
+                "params": self._unflatten_params(t.params),
+                "metrics": (t.user_attrs or {}).get("metrics", {}),
+                "normalized": (t.user_attrs or {}).get("normalized_metrics", {}),
+                "hv_point": (t.user_attrs or {}).get("hv_point", {}),
+                "is_pareto": t.number in {r["trial_id"] for r in pareto_set},
+                "hv_at_T": hv_curve[t.number] if t.number < len(hv_curve) else 0.0,
+                "duration_sec": (
+                    (t.datetime_complete - t.datetime_start).total_seconds()
+                    if t.datetime_complete and t.datetime_start else 0.0
+                ),
+            })
+
+        best_metrics = (selected_trial.user_attrs or {}).get("metrics", {}) or {}
+        logger.info(
+            "    > Selected Trial: %d (Quality=%.4f, Cost=%.6f$, Latency=%.4fs)",
+            selected_trial.number,
+            best_metrics.get("quality", 0.0),
+            best_metrics.get("cost", 0.0),
+            best_metrics.get("latency", 0.0),
+        )
+
+        return {
+            "plan": best_pp,
+            "score": float(selected_score),
+            "metrics": best_metrics,
+            "history": history_logs,
+            "pareto_set": pareto_set,
+            "hv_curve": hv_curve,
+            "selected_trial_id": selected_trial.number,
+        }
+
+    # ── Param space helpers ───────────────────────────────────────────────────
+
+    def _collect_param_space(
+        self, pp: PhysicalPlan
+    ) -> Dict[str, Dict[str, FloatParamSpec]]:
+        """node_id → {param_name: FloatParamSpec} for CATALOG nodes with tune."""
+        result: Dict[str, Dict[str, FloatParamSpec]] = {}
+        for node in pp.plan.nodes:
+            if node.op != "CATALOG" or not node.tune:
+                continue
+            result[node.id] = {
+                k: FloatParamSpec(low=v.range[0], high=v.range[1])
+                for k, v in node.tune.items()
+            }
+        return result
+
+    def _collect_default_param_values(
+        self, pp: PhysicalPlan
+    ) -> Dict[str, Dict[str, Any]]:
+        """node_id → {param_name: default_float}."""
+        result: Dict[str, Dict[str, Any]] = {}
+        for node in pp.plan.nodes:
+            if node.op != "CATALOG" or not node.tune:
+                continue
+            result[node.id] = {k: v.default for k, v in node.tune.items()}
+        return result
+
+    def _apply_optuna_params(
+        self, pp: PhysicalPlan, optuna_params: Dict[str, Any]
+    ) -> PhysicalPlan:
+        """Return a new PhysicalPlan with TuneSpec.value set from optuna_params.
+
+        Key format: ``{node_id}__{param_name}``.
+        Original plan is not mutated.
+        """
+        new_nodes = {n.id: n.model_copy(deep=True) for n in pp.plan.nodes}
+        for flat_key, val in optuna_params.items():
+            if "__" not in flat_key:
+                continue
+            nid, pname = flat_key.split("__", 1)
+            if nid in new_nodes and pname in new_nodes[nid].tune:
+                new_nodes[nid].tune[pname] = new_nodes[nid].tune[pname].model_copy(
+                    update={"value": float(val)}
+                )
+        new_plan = pp.plan.model_copy(update={"nodes": list(new_nodes.values())})
+        return PhysicalPlan(
+            plan=new_plan, router_fns=pp.router_fns, output=pp.output
+        )
+
+    def _unflatten_params(
+        self, flat_params: Dict[str, Any]
+    ) -> Dict[str, Dict[str, Any]]:
+        structured: Dict[str, Dict[str, Any]] = {}
+        for key, val in flat_params.items():
+            if "__" in key:
+                owner, pname = key.split("__", 1)
+                structured.setdefault(owner, {})[pname] = val
+        return structured
+
+    # ── Router warmup trials ──────────────────────────────────────────────────
+
+    def _sorted_router_param_keys(
+        self, params_spec: Dict[str, FloatParamSpec]
+    ) -> List[str]:
+        """Return router_p* param keys sorted by index (router_p0 < router_p1 < ...)."""
+        keys = [k for k in (params_spec or {}) if re.match(r"^router_p\d+$", k)]
+        return sorted(keys, key=lambda k: int(re.search(r"\d+", k).group()))
+
+    def _build_router_warmup_trials(
+        self,
+        space_map: Dict[str, Dict[str, FloatParamSpec]],
+        default_map: Dict[str, Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        A = 5.0  # router_p range is [-5, 5]
+
+        def _logit(p: float) -> float:
+            eps = 1e-6
+            if not math.isfinite(p):
+                p = 0.5
+            p = min(1.0 - eps, max(eps, p))
+            return math.log(p / (1.0 - p))
+
+        def _vec_all_cheap(k: int) -> List[float]:
+            return [A] * k
+
+        def _vec_uniform(k: int) -> List[float]:
+            n = k + 1
+            ts = [float(i + 1) / float(n) for i in range(k)]
+            p: List[float] = []
+            prev = 0.0
+            for target in ts:
+                denom = 1.0 - prev
+                inc = (target - prev) / denom if denom > 1e-12 else 0.5
+                p.append(_logit(inc))
+                prev = target
+            return p
+
+        def _vec_slight_expensive(k: int, tail_frac: float = 0.10) -> List[float]:
+            if k <= 0:
+                return []
+            tail_frac = min(0.90, max(1e-6, tail_frac))
+            t0 = 1.0 - tail_frac
+            ts = [t0 + tail_frac * float(i) / float(k) for i in range(k)]
+            p: List[float] = []
+            prev = 0.0
+            for target in ts:
+                denom = 1.0 - prev
+                inc = (target - prev) / denom if denom > 1e-12 else 0.5
+                p.append(_logit(inc))
+                prev = target
+            return p
+
+        pattern_fns = [
+            ("uniform", _vec_uniform),
+            ("all_cheap", _vec_all_cheap),
+            ("slight_expensive", _vec_slight_expensive),
+        ]
+
+        owners = [
+            (nid, ps, self._sorted_router_param_keys(ps))
+            for nid, ps in (space_map or {}).items()
+            if self._sorted_router_param_keys(ps)
+        ]
+        if not owners:
+            return []
+
+        warmups: List[Dict[str, Any]] = []
+        for _pname, make_vec in pattern_fns:
+            flat: Dict[str, Any] = {}
+            for nid, ps, router_keys in owners:
+                dvals = (default_map or {}).get(nid, {}) or {}
+
+                # non-router params: use defaults or midpoint
+                for pname, spec in ps.items():
+                    if pname.startswith("router_"):
+                        continue
+                    v0 = float(dvals[pname]) if pname in dvals else (spec.low + spec.high) / 2.0
+                    v0 = min(spec.high, max(spec.low, v0))
+                    flat[f"{nid}__{pname}"] = v0
+
+                # router_p* params
+                k = len(router_keys)
+                vec = make_vec(k)
+                for i, rk in enumerate(router_keys):
+                    spec = ps[rk]
+                    raw = float(vec[i]) if i < len(vec) else 0.0
+                    flat[f"{nid}__{rk}"] = min(spec.high, max(spec.low, raw))
+
+            warmups.append(flat)
+
+        # deduplicate
+        seen: set = set()
+        out: List[Dict[str, Any]] = []
+        for d in warmups:
+            key = json.dumps(d, sort_keys=True, default=str)
+            if key not in seen:
+                seen.add(key)
+                out.append(d)
+        return out
+
+    def _get_router_warmups(
+        self,
+        space_map: Dict[str, Dict[str, FloatParamSpec]],
+        default_map: Dict[str, Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        warmups = self._build_router_warmup_trials(space_map, default_map)
+        if warmups:
+            logger.info("    > Enqueue router warmups: %d", len(warmups))
+        return warmups
+
+    # ── Plan evaluation ───────────────────────────────────────────────────────
+
+    def _evaluate_plan(
+        self,
+        pp: PhysicalPlan,
+        val_df: pd.DataFrame,
+        gt_df: pd.DataFrame,
+        *,
+        tables: Optional[Dict[str, pd.DataFrame]] = None,
+    ) -> Dict[str, float]:
+        start_time = time.time()
+        try:
+            # Build tables_map: user-supplied tables + val_df for all SCAN tables
+            scan_tables = {n.table for n in pp.plan.nodes if n.op == "SCAN"}
+            tables_map: Dict[str, Any] = {name: val_df for name in scan_tables}
+            if tables:
+                tables_map.update(tables)
+
+            with self.rm.track_cost() as tracker:
+                result = self.engine.execute(
+                    pp.plan, tables_map, router_fns=pp.router_fns
+                )
+            profile = tracker.profile()
+            cost = float(profile.total_cost_usd)
+            latency = time.time() - start_time
+
+            quality = 0.0
+            if self.config.quality_evaluator is not None:
+                quality = float(self.config.quality_evaluator(result.output, gt_df))
+
+            return {"quality": quality, "cost": cost, "latency": latency}
+
+        except Exception as e:
+            logger.warning("      [Fail] Plan execution failed: %s", e)
+            return {"quality": 0.0, "cost": 0.0, "latency": 0.0}

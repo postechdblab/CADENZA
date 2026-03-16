@@ -1,0 +1,128 @@
+"""
+planner/physical/physical_planner.py
+──────────────────────────────────────────────────
+PhysicalPlanner — orchestrates compilation and optimization of candidate Plans.
+
+Flow:
+  1. PhysicalPlanCompiler.compile_plans(candidates) → List[PhysicalPlan]
+  2. For each PhysicalPlan: PhysicalPlanOptimizer.optimize(pp, val_df, gt_df)
+  3. Return the PhysicalPlan with the highest weighted utility score.
+"""
+from __future__ import annotations
+
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Dict, List, Optional
+
+import pandas as pd
+
+from cadenza.catalog.catalog import CadenzaCatalog
+from cadenza.common.logical import Plan
+from cadenza.common.physical import PhysicalPlan
+from cadenza.execution.engine import CadenzaEngine
+from cadenza.planner.physical.compiler import PhysicalPlanCompiler
+from cadenza.planner.physical.config import PhysicalConfig
+from cadenza.planner.physical.optimizer import PhysicalPlanOptimizer
+
+logger = logging.getLogger(__name__)
+
+
+class PhysicalPlanner:
+    """End-to-end physical planner: compile + optimize candidate logical plans.
+
+    Usage::
+
+        planner = PhysicalPlanner(catalog, config=config, engine=engine, rm=rm)
+        best_pp = planner.plan(
+            candidates=[plan_a, plan_b],
+            validation_data=val_df,
+            ground_truth_data=gt_df,
+        )
+    """
+
+    def __init__(
+        self,
+        catalog: CadenzaCatalog,
+        config: Optional[PhysicalConfig] = None,
+        engine: Optional[CadenzaEngine] = None,
+        rm: Any = None,
+    ) -> None:
+        self.catalog = catalog
+        self.config = config or PhysicalConfig()
+        self.rm = rm
+
+        self._executor = ThreadPoolExecutor(max_workers=self.config.max_workers)
+
+        if engine is None:
+            engine = CadenzaEngine(catalog, rm=rm)
+        self.engine = engine
+
+        self.compiler = PhysicalPlanCompiler(
+            config=self.config,
+            catalog=self.catalog,
+            executor=self._executor,
+        )
+        self.optimizer = PhysicalPlanOptimizer(
+            config=self.config,
+            engine=self.engine,
+            rm=self.rm,
+        )
+
+    # ── Public API ────────────────────────────────────────────────────────────
+
+    def plan(
+        self,
+        candidates: List[Plan],
+        validation_data: pd.DataFrame,
+        ground_truth_data: pd.DataFrame,
+        tables: Optional[Dict[str, pd.DataFrame]] = None,
+    ) -> PhysicalPlan:
+        """Select the best physical plan from a list of logical candidate plans.
+
+        Args:
+            candidates       : Logical Plans from RuleEnumerator (or a single plan).
+            validation_data  : Small representative sample used for BO evaluation.
+            ground_truth_data: Ground-truth labels matched to validation_data.
+            tables           : Additional table name → DataFrame mappings for SCAN nodes
+                               that are not covered by validation_data.
+
+        Returns:
+            The PhysicalPlan with the highest weighted utility after BO.
+        """
+        if not candidates:
+            raise ValueError("candidates must be non-empty.")
+
+        logger.info("[PhysicalPlanner] Compiling %d candidate plan(s)...", len(candidates))
+        physical_plans = self.compiler.compile_plans(candidates)
+
+        if not physical_plans:
+            raise RuntimeError(
+                "PhysicalPlanCompiler returned no plans. "
+                "Check that all CATALOG nodes have registered physical operators."
+            )
+
+        logger.info(
+            "[PhysicalPlanner] Optimizing %d physical plan(s)...", len(physical_plans)
+        )
+
+        best_pp: Optional[PhysicalPlan] = None
+        best_score: float = float("-inf")
+
+        for i, pp in enumerate(physical_plans):
+            logger.info(
+                "[PhysicalPlanner] Plan %d/%d: output=%r, n_nodes=%d",
+                i + 1, len(physical_plans), pp.output, len(pp.plan.nodes),
+            )
+            result = self.optimizer.optimize(
+                pp, validation_data, ground_truth_data, tables=tables
+            )
+            score = float(result.get("score", float("-inf")))
+            logger.info("[PhysicalPlanner] Plan %d/%d score=%.4f", i + 1, len(physical_plans), score)
+
+            if best_pp is None or score > best_score:
+                best_pp = result["plan"]
+                best_score = score
+
+        logger.info("[PhysicalPlanner] Best score=%.4f", best_score)
+        assert best_pp is not None  # guaranteed: physical_plans is non-empty (checked above)
+        return best_pp

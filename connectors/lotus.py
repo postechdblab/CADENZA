@@ -1,0 +1,607 @@
+"""
+connectors/lotus.py
+──────────────────────────────
+LotusConnector — monkey-patches LOTUS sem_ops so that
+``df.sem_filter / sem_map / sem_join`` are transparently routed through
+CadenzaOrchestrator when optimisation is beneficial.
+
+Design
+------
+* ``install()`` saves the original ``__call__`` methods of LOTUS's three
+  DataFrame-accessor classes (``SemFilterDataframe``, ``SemMapDataframe``,
+  ``SemJoinDataframe``) and replaces them with wrappers.
+* Each wrapper checks ``CadenzaOrchestrator.is_optimization_available()``
+  and, if True, delegates to the orchestrator.  Otherwise it falls through
+  to the original LOTUS code path — no behaviour change.
+* ``uninstall()`` restores the originals.
+* ``LotusLMAdapter`` bridges ``lotus.models.LM`` → ``LLMAdapter`` protocol
+  so that Cadenza can consume LOTUS's configured language model.
+"""
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Tuple
+
+import pandas as pd
+
+from cadenza.adapters.types import GenerateResult, Message, Usage
+from cadenza.common.config import CadenzaConfig
+from cadenza.connectors.base import AbstractConnector
+
+logger = logging.getLogger(__name__)
+
+
+# ── LM Adapter Bridge ────────────────────────────────────────────────────────
+
+
+class LotusLMAdapter:
+    """Wraps ``lotus.models.LM`` to satisfy the ``LLMAdapter`` protocol.
+
+    Cadenza expects:
+        model: str
+        max_batch_size: int
+        generate(batch: list[list[Message]], **kw) -> GenerateResult
+
+    LOTUS ``LM`` exposes:
+        model: str
+        max_batch_size: int
+        __call__(messages: list[list[dict]], ...) -> LMOutput
+    """
+
+    def __init__(self, lm: Any) -> None:
+        self._lm = lm
+        logger.debug("[LotusLMAdapter] wrapping LOTUS LM model=%s, max_batch_size=%d",
+                      lm.model, lm.max_batch_size)
+
+    @property
+    def model(self) -> str:
+        return self._lm.model
+
+    @property
+    def max_batch_size(self) -> int:
+        return self._lm.max_batch_size
+
+    def generate(self, batch: list[list[Message]], **kwargs: Any) -> GenerateResult:
+        """Convert Message objects to dicts, call LOTUS LM, wrap result."""
+        logger.debug("[LotusLMAdapter] generate called: batch_size=%d, model=%s",
+                      len(batch), self.model)
+
+        dict_batch: list[list[dict[str, str]]] = [
+            [{"role": m.role, "content": m.content if isinstance(m.content, str) else str(m.content)}
+             for m in conversation]
+            for conversation in batch
+        ]
+
+        t0 = time.perf_counter()
+        lm_output = self._lm(dict_batch, show_progress_bar=False, **kwargs)
+        elapsed = time.perf_counter() - t0
+
+        # Extract usage from LOTUS stats if available
+        stats = getattr(self._lm, "stats", None)
+        usage = Usage()
+        if stats is not None:
+            pu = getattr(stats, "physical_usage", None)
+            if pu is not None:
+                usage = Usage(
+                    prompt_tokens=pu.prompt_tokens,
+                    completion_tokens=pu.completion_tokens,
+                    total_tokens=pu.total_tokens,
+                    cost=pu.total_cost,
+                    requests=len(batch),
+                )
+
+        logger.debug("[LotusLMAdapter] generate done: %d outputs, %.3fs, "
+                      "tokens=%d, cost=$%.4f",
+                      len(lm_output.outputs), elapsed,
+                      usage.total_tokens, usage.cost)
+
+        return GenerateResult(
+            outputs=lm_output.outputs,
+            usage=usage,
+            model=self.model,
+        )
+
+
+# ── Connector ─────────────────────────────────────────────────────────────────
+
+
+class LotusConnector(AbstractConnector):
+    """Attach Cadenza to LOTUS's DataFrame semantic operators.
+
+    Parameters
+    ----------
+    cadenza_config : CadenzaConfig, optional
+        Configuration for the CadenzaOrchestrator.  When ``None``, a
+        default config is created that wraps ``lotus.settings.lm`` into
+        LotusLMAdapter automatically at call time.
+    auto_wrap_lm : bool
+        If True (default) and config model fields are None, automatically
+        wrap ``lotus.settings.lm`` as planning / oracle / direct-exec
+        model at call time.
+    """
+
+    def __init__(
+        self,
+        cadenza_config: Optional[CadenzaConfig] = None,
+        auto_wrap_lm: bool = True,
+    ) -> None:
+        self._config = cadenza_config
+        self._auto_wrap_lm = auto_wrap_lm
+        self._installed = False
+        self._originals: Dict[str, Any] = {}
+        self._orchestrator: Any = None  # lazily built
+
+    # ── AbstractConnector interface ───────────────────────────────────────
+
+    @property
+    def name(self) -> str:
+        return "lotus"
+
+    def is_available(self) -> bool:
+        try:
+            import lotus  # noqa: F401
+            return True
+        except ImportError:
+            return False
+
+    def install(self) -> None:
+        """Monkey-patch LOTUS sem_ops to route through Cadenza."""
+        if self._installed:
+            logger.warning("LotusConnector is already installed.")
+            return
+
+        if not self.is_available():
+            raise RuntimeError(
+                "Cannot install LotusConnector: 'lotus' package is not importable. "
+                "Make sure LOTUS is installed in the current environment."
+            )
+
+        from lotus.sem_ops.sem_filter import SemFilterDataframe
+        from lotus.sem_ops.sem_map import SemMapDataframe
+        from lotus.sem_ops.sem_join import SemJoinDataframe
+        from lotus.sem_ops.sem_extract import SemExtractDataFrame
+        from lotus.sem_ops.sem_agg import SemAggDataframe
+        from lotus.sem_ops.sem_topk import SemTopKDataframe
+
+        # Save originals
+        self._originals["filter"] = SemFilterDataframe.__call__
+        self._originals["map"] = SemMapDataframe.__call__
+        self._originals["join"] = SemJoinDataframe.__call__
+        self._originals["extract"] = SemExtractDataFrame.__call__
+        self._originals["agg"] = SemAggDataframe.__call__
+        self._originals["topk"] = SemTopKDataframe.__call__
+
+        connector = self  # closure reference
+
+        # ── Patched sem_filter ────────────────────────────────────────────
+
+        def _patched_filter(self_accessor, user_instruction, **kwargs):
+            df = self_accessor._obj
+            orch = connector._get_orchestrator()
+            config = connector._resolve_config()
+            cols = _parse_lotus_cols(user_instruction)
+
+            logger.info("[LotusConnector] sem_filter called: rows=%d, cols=%s, instruction='%s'",
+                        len(df), cols, _truncate(user_instruction))
+
+            if orch is not None and _should_use_cadenza(df, config):
+                logger.info("[LotusConnector] sem_filter -> Cadenza (rows=%d > threshold=%d)",
+                            len(df), config.common.direct_exec_threshold)
+                t0 = time.perf_counter()
+                try:
+                    result_df, stats = orch.sem_filter(
+                        instruction=user_instruction,
+                        df=df,
+                        cols=cols,
+                        cadenza_config=config,
+                    )
+                    elapsed = time.perf_counter() - t0
+                    logger.info("[LotusConnector] sem_filter done: %d -> %d rows, %.3fs",
+                                len(df), len(result_df), elapsed)
+                    if stats:
+                        logger.debug("[LotusConnector] sem_filter stats: %s", stats)
+                    if kwargs.get("return_stats", False):
+                        return result_df, stats
+                    return result_df
+                except Exception:
+                    logger.exception("[LotusConnector] sem_filter failed in Cadenza, "
+                                     "falling back to LOTUS")
+
+            logger.info("[LotusConnector] sem_filter -> LOTUS (original path)")
+            return connector._originals["filter"](self_accessor, user_instruction, **kwargs)
+
+        # ── Patched sem_map ───────────────────────────────────────────────
+
+        def _patched_map(self_accessor, user_instruction, **kwargs):
+            df = self_accessor._obj
+            orch = connector._get_orchestrator()
+            config = connector._resolve_config()
+            cols = _parse_lotus_cols(user_instruction)
+            suffix = kwargs.get("suffix", "_map")
+
+            logger.info("[LotusConnector] sem_map called: rows=%d, cols=%s, suffix='%s', "
+                        "instruction='%s'",
+                        len(df), cols, suffix, _truncate(user_instruction))
+
+            if orch is not None and _should_use_cadenza(df, config):
+                logger.info("[LotusConnector] sem_map -> Cadenza (rows=%d > threshold=%d)",
+                            len(df), config.common.direct_exec_threshold)
+                t0 = time.perf_counter()
+                try:
+                    result_df, stats = orch.sem_map(
+                        instruction=user_instruction,
+                        df=df,
+                        suffix=suffix,
+                        cols=cols,
+                        cadenza_config=config,
+                    )
+                    elapsed = time.perf_counter() - t0
+                    logger.info("[LotusConnector] sem_map done: %d rows, suffix='%s', %.3fs",
+                                len(result_df), suffix, elapsed)
+                    if stats:
+                        logger.debug("[LotusConnector] sem_map stats: %s", stats)
+                    return result_df
+                except Exception:
+                    logger.exception("[LotusConnector] sem_map failed in Cadenza, "
+                                     "falling back to LOTUS")
+
+            logger.info("[LotusConnector] sem_map -> LOTUS (original path)")
+            return connector._originals["map"](self_accessor, user_instruction, **kwargs)
+
+        # ── Patched sem_join ──────────────────────────────────────────────
+
+        def _patched_join(self_accessor, other, join_instruction, **kwargs):
+            df = self_accessor._obj
+            orch = connector._get_orchestrator()
+            config = connector._resolve_config()
+
+            if isinstance(other, pd.Series):
+                if other.name is None:
+                    logger.warning("[LotusConnector] sem_join: other Series has no name, "
+                                   "falling back to LOTUS")
+                    return connector._originals["join"](
+                        self_accessor, other, join_instruction, **kwargs
+                    )
+                other = pd.DataFrame({other.name: other})
+
+            left_on_map, right_on_map = _parse_join_cols(
+                join_instruction, df, other
+            )
+            cartesian_size = len(df) * len(other)
+
+            logger.info("[LotusConnector] sem_join called: left=%d rows, right=%d rows, "
+                        "cartesian=%d, left_cols=%s, right_cols=%s, instruction='%s'",
+                        len(df), len(other), cartesian_size,
+                        list(left_on_map.keys()), list(right_on_map.keys()),
+                        _truncate(join_instruction))
+
+            if orch is not None and _should_use_cadenza(df, config, other):
+                logger.info("[LotusConnector] sem_join -> Cadenza (cartesian=%d > threshold=%d)",
+                            cartesian_size, config.common.direct_exec_threshold)
+                t0 = time.perf_counter()
+                try:
+                    result_df, stats = orch.sem_join(
+                        l1=df,
+                        l2=other,
+                        instruction=join_instruction,
+                        left_on_map=left_on_map,
+                        right_on_map=right_on_map,
+                        cadenza_config=config,
+                    )
+                    elapsed = time.perf_counter() - t0
+                    logger.info("[LotusConnector] sem_join done: %d matched pairs, %.3fs",
+                                len(result_df), elapsed)
+                    if stats:
+                        logger.debug("[LotusConnector] sem_join stats: %s", stats)
+                    if kwargs.get("return_stats", False):
+                        return result_df, stats
+                    return result_df
+                except Exception:
+                    logger.exception("[LotusConnector] sem_join failed in Cadenza, "
+                                     "falling back to LOTUS")
+
+            logger.info("[LotusConnector] sem_join -> LOTUS (original path)")
+            return connector._originals["join"](
+                self_accessor, other, join_instruction, **kwargs
+            )
+
+        # ── Patched sem_extract ──────────────────────────────────────────
+
+        def _patched_extract(self_accessor, input_cols, output_cols, **kwargs):
+            df = self_accessor._obj
+            orch = connector._get_orchestrator()
+            config = connector._resolve_config()
+
+            logger.info("[LotusConnector] sem_extract called: rows=%d, input_cols=%s, "
+                        "output_cols=%s",
+                        len(df), input_cols, list(output_cols.keys()))
+
+            if orch is not None and _should_use_cadenza(df, config):
+                logger.info("[LotusConnector] sem_extract -> Cadenza (rows=%d)", len(df))
+                t0 = time.perf_counter()
+                try:
+                    result_df, stats = orch.sem_extract(
+                        df=df,
+                        input_cols=input_cols,
+                        output_cols=output_cols,
+                        cadenza_config=config,
+                    )
+                    elapsed = time.perf_counter() - t0
+                    logger.info("[LotusConnector] sem_extract done: %d rows, "
+                                "%d new cols, %.3fs",
+                                len(result_df), len(output_cols), elapsed)
+                    if stats:
+                        logger.debug("[LotusConnector] sem_extract stats: %s", stats)
+                    return result_df
+                except Exception:
+                    logger.exception("[LotusConnector] sem_extract failed in Cadenza, "
+                                     "falling back to LOTUS")
+
+            logger.info("[LotusConnector] sem_extract -> LOTUS (original path)")
+            return connector._originals["extract"](
+                self_accessor, input_cols, output_cols, **kwargs
+            )
+
+        # ── Patched sem_agg ──────────────────────────────────────────────
+
+        def _patched_agg(self_accessor, user_instruction, all_cols=False,
+                         suffix="_output", group_by=None, **kwargs):
+            df = self_accessor._obj
+            orch = connector._get_orchestrator()
+            config = connector._resolve_config()
+
+            if all_cols:
+                cols = list(df.columns)
+            else:
+                cols = _parse_lotus_cols(user_instruction)
+
+            logger.info("[LotusConnector] sem_agg called: rows=%d, cols=%s, "
+                        "group_by=%s, instruction='%s'",
+                        len(df), cols, group_by, _truncate(user_instruction))
+
+            if orch is not None and _should_use_cadenza(df, config):
+                logger.info("[LotusConnector] sem_agg -> Cadenza (rows=%d)", len(df))
+                t0 = time.perf_counter()
+                try:
+                    result_df, stats = orch.sem_agg(
+                        instruction=user_instruction,
+                        df=df,
+                        cols=cols or None,
+                        group_by=group_by,
+                        suffix=suffix,
+                        cadenza_config=config,
+                    )
+                    elapsed = time.perf_counter() - t0
+                    logger.info("[LotusConnector] sem_agg done: %d result rows, %.3fs",
+                                len(result_df), elapsed)
+                    if stats:
+                        logger.debug("[LotusConnector] sem_agg stats: %s", stats)
+                    return result_df
+                except Exception:
+                    logger.exception("[LotusConnector] sem_agg failed in Cadenza, "
+                                     "falling back to LOTUS")
+
+            logger.info("[LotusConnector] sem_agg -> LOTUS (original path)")
+            return connector._originals["agg"](
+                self_accessor, user_instruction, all_cols=all_cols,
+                suffix=suffix, group_by=group_by, **kwargs
+            )
+
+        # ── Patched sem_topk ─────────────────────────────────────────────
+
+        def _patched_topk(self_accessor, user_instruction, K, **kwargs):
+            df = self_accessor._obj
+            orch = connector._get_orchestrator()
+            config = connector._resolve_config()
+            cols = _parse_lotus_cols(user_instruction)
+
+            logger.info("[LotusConnector] sem_topk called: rows=%d, K=%d, cols=%s, "
+                        "instruction='%s'",
+                        len(df), K, cols, _truncate(user_instruction))
+
+            if orch is not None and _should_use_cadenza(df, config):
+                logger.info("[LotusConnector] sem_topk -> Cadenza (rows=%d, K=%d)", len(df), K)
+                t0 = time.perf_counter()
+                try:
+                    result_df, stats = orch.sem_topk(
+                        instruction=user_instruction,
+                        df=df,
+                        k=K,
+                        cols=cols or None,
+                        cadenza_config=config,
+                    )
+                    elapsed = time.perf_counter() - t0
+                    logger.info("[LotusConnector] sem_topk done: %d rows, %.3fs",
+                                len(result_df), elapsed)
+                    if stats:
+                        logger.debug("[LotusConnector] sem_topk stats: %s", stats)
+                    if kwargs.get("return_stats", False):
+                        return result_df, stats
+                    return result_df
+                except Exception:
+                    logger.exception("[LotusConnector] sem_topk failed in Cadenza, "
+                                     "falling back to LOTUS")
+
+            logger.info("[LotusConnector] sem_topk -> LOTUS (original path)")
+            return connector._originals["topk"](
+                self_accessor, user_instruction, K, **kwargs
+            )
+
+        # Apply patches
+        SemFilterDataframe.__call__ = _patched_filter
+        SemMapDataframe.__call__ = _patched_map
+        SemJoinDataframe.__call__ = _patched_join
+        SemExtractDataFrame.__call__ = _patched_extract
+        SemAggDataframe.__call__ = _patched_agg
+        SemTopKDataframe.__call__ = _patched_topk
+
+        self._installed = True
+        logger.info("[LotusConnector] installed — patched sem_filter, sem_map, sem_join, "
+                    "sem_extract, sem_agg, sem_topk")
+        logger.info("[LotusConnector]   auto_wrap_lm=%s, custom_config=%s",
+                    self._auto_wrap_lm, self._config is not None)
+
+    def uninstall(self) -> None:
+        """Restore original LOTUS sem_ops."""
+        if not self._installed:
+            logger.warning("LotusConnector is not installed.")
+            return
+
+        from lotus.sem_ops.sem_filter import SemFilterDataframe
+        from lotus.sem_ops.sem_map import SemMapDataframe
+        from lotus.sem_ops.sem_join import SemJoinDataframe
+        from lotus.sem_ops.sem_extract import SemExtractDataFrame
+        from lotus.sem_ops.sem_agg import SemAggDataframe
+        from lotus.sem_ops.sem_topk import SemTopKDataframe
+
+        SemFilterDataframe.__call__ = self._originals["filter"]
+        SemMapDataframe.__call__ = self._originals["map"]
+        SemJoinDataframe.__call__ = self._originals["join"]
+        SemExtractDataFrame.__call__ = self._originals["extract"]
+        SemAggDataframe.__call__ = self._originals["agg"]
+        SemTopKDataframe.__call__ = self._originals["topk"]
+
+        self._originals.clear()
+        self._installed = False
+        self._orchestrator = None
+        logger.info("[LotusConnector] uninstalled — all sem_ops restored")
+
+    # ── Internal helpers ──────────────────────────────────────────────────
+
+    def _resolve_config(self) -> CadenzaConfig:
+        """Build effective config, auto-wrapping LOTUS LM if needed."""
+        config = self._config or CadenzaConfig.default()
+
+        if not self._auto_wrap_lm:
+            logger.debug("[LotusConnector] auto_wrap_lm=False, using config as-is")
+            return config
+
+        import lotus
+
+        lm = lotus.settings.lm
+        if lm is None:
+            logger.debug("[LotusConnector] lotus.settings.lm is None, skipping auto-wrap")
+            return config
+
+        adapter = LotusLMAdapter(lm)
+
+        if config.logical.planning_model is None:
+            config.logical.planning_model = adapter
+            logger.debug("[LotusConnector] auto-wrapped lotus.settings.lm (%s) as planning_model",
+                         lm.model)
+
+        if config.common.direct_exec_model is None:
+            config.common.direct_exec_model = adapter
+            if config.common.direct_exec_threshold <= 0:
+                config.common.direct_exec_threshold = 10
+            logger.debug("[LotusConnector] auto-wrapped lotus.settings.lm (%s) as direct_exec_model "
+                         "(threshold=%d)", lm.model, config.common.direct_exec_threshold)
+
+        if config.common.oracle_model is None:
+            config.common.oracle_model = adapter
+            logger.debug("[LotusConnector] auto-wrapped lotus.settings.lm (%s) as oracle_model",
+                         lm.model)
+
+        return config
+
+    def _get_orchestrator(self) -> Any:
+        """Lazily build CadenzaOrchestrator."""
+        if self._orchestrator is not None:
+            return self._orchestrator
+
+        logger.info("[LotusConnector] building CadenzaOrchestrator (first call)...")
+        t0 = time.perf_counter()
+        try:
+            from cadenza.catalog.catalog import CadenzaCatalog
+            from cadenza.catalog.registration import register_all_operators
+            from cadenza.orchestrator import CadenzaOrchestrator
+
+            config = self._resolve_config()
+            catalog = CadenzaCatalog()
+            register_all_operators(catalog)
+            n_logical = len(catalog.logical_ops)
+            n_physical = len(catalog.physical_impls)
+            logger.info("[LotusConnector] catalog loaded: %d logical ops, %d physical impls",
+                        n_logical, n_physical)
+
+            self._orchestrator = CadenzaOrchestrator(
+                catalog=catalog,
+                config=config,
+            )
+            elapsed = time.perf_counter() - t0
+            logger.info("[LotusConnector] CadenzaOrchestrator ready (%.3fs)", elapsed)
+            logger.debug("[LotusConnector] config:\n%s", config.summary())
+            return self._orchestrator
+        except Exception as e:
+            elapsed = time.perf_counter() - t0
+            logger.warning("[LotusConnector] failed to build CadenzaOrchestrator (%.3fs): %s "
+                           "— all calls will fall back to LOTUS", elapsed, e)
+            return None
+
+
+# ── Module-level utilities ────────────────────────────────────────────────────
+
+
+def _truncate(s: str, max_len: int = 80) -> str:
+    """Truncate a string for log readability."""
+    return s if len(s) <= max_len else s[:max_len] + "..."
+
+
+def _should_use_cadenza(
+    df: pd.DataFrame,
+    config: Optional[CadenzaConfig],
+    df_2: Optional[pd.DataFrame] = None,
+) -> bool:
+    """Decide whether Cadenza optimisation should kick in."""
+    from cadenza.orchestrator import CadenzaOrchestrator
+    result = CadenzaOrchestrator.is_optimization_available(df, config, df_2)
+    if not result:
+        threshold = config.common.direct_exec_threshold if config else 0
+        input_size = len(df) * len(df_2) if df_2 is not None else len(df)
+        logger.debug("[LotusConnector] optimization not available: input_size=%d, threshold=%d",
+                     input_size, threshold)
+    return result
+
+
+def _parse_lotus_cols(instruction: str) -> list[str]:
+    """Extract {column_name} references from a LOTUS instruction string.
+
+    LOTUS instructions use ``{col}`` syntax, same as
+    ``lotus.nl_expression.parse_cols``.
+    """
+    import re
+    return re.findall(r"\{(\w+)\}", instruction)
+
+
+def _parse_join_cols(
+    instruction: str,
+    left_df: pd.DataFrame,
+    right_df: pd.DataFrame,
+) -> Tuple[Dict[str, str], Dict[str, str]]:
+    """Parse join instruction into left_on_map / right_on_map.
+
+    Handles LOTUS conventions:
+        - ``{col:left}`` / ``{col:right}`` explicit markers
+        - Plain ``{col}`` matched to whichever DataFrame owns the column
+    """
+    import re
+    tokens = re.findall(r"\{(\w+(?::(?:left|right))?)\}", instruction)
+
+    left_on_map: Dict[str, str] = {}
+    right_on_map: Dict[str, str] = {}
+
+    for token in tokens:
+        if ":left" in token:
+            real = token.split(":left")[0]
+            left_on_map[real] = token
+        elif ":right" in token:
+            real = token.split(":right")[0]
+            right_on_map[real] = token
+        elif token in left_df.columns and token not in right_df.columns:
+            left_on_map[token] = token
+        elif token in right_df.columns and token not in left_df.columns:
+            right_on_map[token] = token
+
+    return left_on_map, right_on_map

@@ -1,0 +1,153 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cadenza"
+version = "0.1.0"
+description = "Cadenza — semantic-operator optimizer and execution engine"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10, <3.13"
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+
+# ── Core dependencies ────────────────────────────────────────────────────
+# Only what the orchestrator / planner / engine pipeline requires.
+dependencies = [
+    "numpy>=1.25.0,<2.0.0",
+    "pandas>=2.0.0,<3.0.0",
+    "pydantic>=2.11.7,<3.0.0",
+    "optuna>=3.0.0",
+]
+
+[project.optional-dependencies]
+
+# Adapters: Azure OpenAI / LiteLLM connectors
+adapters = [
+    "openai>=1.0.0",
+    "azure-identity",
+    "litellm>=1.34.0",
+    "backoff>=2.2.1,<3.0.0",
+    "tiktoken>=0.7.0,<1.0.0",
+]
+
+# Bayesian optimisation via BoTorch (improves physical planner quality)
+botorch = [
+    "torch>=2.6.0,<2.7.0",
+    "optuna-integration[botorch]",
+]
+
+# Connectors: hook Cadenza into external systems (e.g. LOTUS)
+connectors = [
+    # No extra deps — connectors only depend on core.
+    # The target system (e.g. lotus-ai) is the user's responsibility.
+]
+
+# Pre-built catalog operators & resource tools
+# (NLP, vision, audio models, embeddings, etc.)
+tools = [
+    "torch>=2.6.0,<2.7.0",
+    "torchvision>=0.19.0",
+    "transformers>=4.40.0",
+    "accelerate>=0.26.0",
+    "sentence-transformers>=3.0.1,<4.0.0",
+    "diffusers>=0.26.0",
+    "timm",
+    "sentencepiece",
+    "spacy",
+    "gensim",
+    "bertopic",
+    "sacrebleu",
+    "fastcoref",
+    "detoxify",
+    "langdetect",
+    "textblob",
+    "textstat",
+    "vadersentiment",
+    "jieba",
+    "thefuzz",
+    "better_profanity",
+    "fugashi",
+    "kiwipiepy",
+    "nrclex",
+    "pyspellchecker",
+    "profanity-check",
+    "pillow",
+    "ultralytics",
+    "pytesseract",
+    "safetensors",
+    "en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.7.1/en_core_web_sm-3.7.1-py3-none-any.whl",
+]
+
+# Everything — for development or full installations
+all = [
+    "cadenza[adapters,botorch,tools]",
+]
+
+# Development tools
+dev = [
+    "cadenza[all]",
+    "ruff>=0.7.2",
+    "mypy>=1.13.0",
+    "pytest>=8.3.3",
+]
+
+# ── Tool configuration ───────────────────────────────────────────────────
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+# Flat layout: pyproject.toml lives alongside __init__.py.
+# When migrating to a dedicated repo, move source into cadenza/ subdir
+# and change this to: packages = ["cadenza"]
+packages = ["."]
+exclude = [
+    "tests/",
+    "docker/",
+    "baselines/",
+    "conftest.py",
+    ".venv/",
+    ".cadenza/",
+    "*.pt",
+    "uv.lock",
+]
+
+[tool.ruff]
+line-length = 120
+indent-width = 4
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["F", "E", "I"]
+ignore = ["E501"]
+fixable = ["ALL"]
+
+[tool.ruff.format]
+docstring-code-format = false
+indent-style = "space"
+
+[tool.ruff.lint.per-file-ignores]
+"**__init__.py" = ["ALL"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = "test_*.py"
+python_classes = "Test*"
+python_functions = "test_*"
+markers = [
+    "integration: marks tests requiring real model weights (deselect with '-m \"not integration\"')",
+]

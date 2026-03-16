@@ -1,0 +1,245 @@
+"""
+execution/plan_validator.py
+────────────────────────────────────────
+PlanValidator — validates a Plan before execution.
+
+Three stages, each using the corresponding engine API file:
+  Stage 2 — column reference validation  (ColumnOracle)
+  Stage 3 — catalog validation           (CadenzaCatalog.logical_ops)
+  Stage 4 — capability validation        (ENGINE_CAPABILITY + validate.py)
+
+Usable standalone (e.g. planner retry loop) or via engine._validate_plan().
+
+Exported:
+    ValidationError
+    PlanValidator
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Dict, List
+
+from cadenza.catalog.catalog import CadenzaCatalog
+from cadenza.common.logical import ExprCall, FlatMapEmitFn, Plan
+from cadenza.execution.capability import ENGINE_CAPABILITY, EngineCapabilitySpec
+from cadenza.execution.oracle import ColumnOracle
+
+
+# ── ValidationError ───────────────────────────────────────────────────────────
+
+@dataclass
+class ValidationError:
+    stage: int                           # 2, 3, or 4
+    node_id: str
+    error_code: str                      # e.g. "MISSING_COLUMN", "UNKNOWN_OPERATOR"
+    detail: str                          # human-readable description
+    available_columns: List[str] = field(default_factory=list)  # stage 2 only
+    fix_hint: str = ""                   # stage 4 only (from NodeCapability)
+
+
+# ── PlanValidator ─────────────────────────────────────────────────────────────
+
+class PlanValidator:
+    """Validates a Plan across three stages before it is executed.
+
+    Args:
+        catalog    : CadenzaCatalog — used for stages 2 (schema) and 3 (catalog).
+        capability : EngineCapabilitySpec — used for stage 4. Defaults to
+                     ENGINE_CAPABILITY (the singleton for the live engine).
+    """
+
+    def __init__(
+        self,
+        catalog: CadenzaCatalog,
+        capability: EngineCapabilitySpec = ENGINE_CAPABILITY,
+    ) -> None:
+        self.catalog = catalog
+        self.capability = capability
+
+    def validate(
+        self,
+        plan: Plan,
+        table_schemas: Dict[str, List[str]],
+    ) -> List[ValidationError]:
+        """Run all stages. Returns [] if the plan is valid."""
+        errors: List[ValidationError] = []
+        errors += self._stage2_columns(plan, table_schemas)
+        errors += self._stage3_catalog(plan)
+        errors += self._stage4_capability(plan)
+        return errors
+
+    # ── Stage 2: Column reference validation ──────────────────────────────────
+
+    def _stage2_columns(
+        self,
+        plan: Plan,
+        table_schemas: Dict[str, List[str]],
+    ) -> List[ValidationError]:
+        oracle = ColumnOracle(plan, table_schemas, self.catalog)
+        errors: List[ValidationError] = []
+        id_map = plan.to_id_map()
+
+        for node_id in plan.topo():
+            node = id_map[node_id]
+            op = node.op
+            before = oracle.columns_before(node_id)
+            before_set = set(before)
+
+            def _col_err(col: str, available: List[str]) -> ValidationError:
+                return ValidationError(
+                    stage=2,
+                    node_id=node_id,
+                    error_code="MISSING_COLUMN",
+                    detail=f"Column {col!r} not found. "
+                           f"Available: {sorted(available)}",
+                    available_columns=sorted(available),
+                )
+
+            if op == "PROJECT":
+                for col in node.keep:
+                    if col not in before_set:
+                        errors.append(_col_err(col, before))
+
+            elif op in {"JOIN", "SEMI_JOIN", "ANTI_JOIN"}:
+                left_set = set(oracle.columns_before(node_id))
+                right_set = set(oracle.right_columns_before(node_id))
+                for c in node.on:
+                    if c.left not in left_set:
+                        errors.append(ValidationError(
+                            stage=2, node_id=node_id,
+                            error_code="MISSING_COLUMN",
+                            detail=f"Left join column {c.left!r} not found. "
+                                   f"Available: {sorted(left_set)}",
+                            available_columns=sorted(left_set),
+                        ))
+                    if c.right not in right_set:
+                        errors.append(ValidationError(
+                            stage=2, node_id=node_id,
+                            error_code="MISSING_COLUMN",
+                            detail=f"Right join column {c.right!r} not found. "
+                                   f"Available: {sorted(right_set)}",
+                            available_columns=sorted(right_set),
+                        ))
+
+            elif op in {"SORT", "TOPK"}:
+                for b in node.by:
+                    if b.key not in before_set:
+                        errors.append(_col_err(b.key, before))
+
+            elif op == "DISTINCT":
+                for col in (node.subset or []):
+                    if col not in before_set:
+                        errors.append(_col_err(col, before))
+
+            elif op == "REDUCE":
+                for col in node.group_by:
+                    if col not in before_set:
+                        errors.append(_col_err(col, before))
+                for m in node.measures:
+                    if m.agg == "PICK_BEST":
+                        if m.score and m.score not in before_set:
+                            errors.append(_col_err(m.score, before))
+                    else:
+                        if m.input and m.input not in before_set:
+                            errors.append(_col_err(m.input, before))
+
+            elif op == "CATALOG":
+                for _slot, src_col in node.bind.items():
+                    if src_col not in before_set:
+                        errors.append(_col_err(src_col, before))
+
+        return errors
+
+    # ── Stage 3: Catalog validation ───────────────────────────────────────────
+
+    def _stage3_catalog(self, plan: Plan) -> List[ValidationError]:
+        errors: List[ValidationError] = []
+
+        for node in plan.nodes:
+            if node.op != "CATALOG":
+                continue
+
+            logical_op = self.catalog.logical_ops.get(node.name)
+            if logical_op is None:
+                errors.append(ValidationError(
+                    stage=3, node_id=node.id,
+                    error_code="UNKNOWN_OPERATOR",
+                    detail=f"Operator {node.name!r} is not registered in the catalog.",
+                ))
+                continue
+
+            for slot in node.bind:
+                if slot not in logical_op.bindings:
+                    errors.append(ValidationError(
+                        stage=3, node_id=node.id,
+                        error_code="INVALID_BIND_SLOT",
+                        detail=f"Bind slot {slot!r} is not declared in operator "
+                               f"{node.name!r} bindings {sorted(logical_op.bindings)}.",
+                    ))
+
+        return errors
+
+    # ── Stage 4: Capability validation ────────────────────────────────────────
+
+    def _stage4_capability(self, plan: Plan) -> List[ValidationError]:
+        errors: List[ValidationError] = []
+
+        for node in plan.nodes:
+            cap = self.capability.get(node.op)
+            if cap is None or cap.validator_fn is None:
+                continue
+
+            fix_hint = cap.invalid_examples[0] if cap.invalid_examples else ""
+
+            if node.op == "FILTER":
+                for msg in cap.validator_fn(node.where, set(node.tune.keys())):
+                    errors.append(ValidationError(
+                        stage=4, node_id=node.id,
+                        error_code="UNSUPPORTED_PREDICATE",
+                        detail=msg, fix_hint=fix_hint,
+                    ))
+
+            elif node.op == "MAP":
+                for expr in node.adds.values():
+                    for msg in _validate_expr_fns(expr, cap.validator_fn):
+                        errors.append(ValidationError(
+                            stage=4, node_id=node.id,
+                            error_code="UNSUPPORTED_FN",
+                            detail=msg, fix_hint=fix_hint,
+                        ))
+
+            elif node.op == "FLAT_MAP":
+                if isinstance(node.emit, FlatMapEmitFn):
+                    for msg in cap.validator_fn(node.emit.fn):
+                        errors.append(ValidationError(
+                            stage=4, node_id=node.id,
+                            error_code="UNSUPPORTED_FN",
+                            detail=msg, fix_hint=fix_hint,
+                        ))
+
+            elif node.op == "REDUCE":
+                for m in node.measures:
+                    for msg in cap.validator_fn(m.agg):
+                        errors.append(ValidationError(
+                            stage=4, node_id=node.id,
+                            error_code="UNSUPPORTED_AGG",
+                            detail=msg, fix_hint=fix_hint,
+                        ))
+
+        return errors
+
+
+# ── Helper ────────────────────────────────────────────────────────────────────
+
+def _validate_expr_fns(expr: Any, validator_fn: Any) -> List[str]:
+    """Recursively collect fn validation errors from a MAP Expr tree."""
+    errors: List[str] = []
+    if isinstance(expr, ExprCall):
+        errors += validator_fn(expr.fn)
+        for arg in expr.args:
+            errors += _validate_expr_fns(arg, validator_fn)
+    elif isinstance(expr, dict) and "fn" in expr:
+        errors += validator_fn(expr["fn"])
+        for arg in expr.get("args", []):
+            errors += _validate_expr_fns(arg, validator_fn)
+    return errors
