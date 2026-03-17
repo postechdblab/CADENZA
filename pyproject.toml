@@ -106,20 +106,7 @@ dev = [
 allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
-# Flat layout: pyproject.toml lives alongside __init__.py.
-# When migrating to a dedicated repo, move source into cadenza/ subdir
-# and change this to: packages = ["cadenza"]
-packages = ["."]
-exclude = [
-    "tests/",
-    "docker/",
-    "baselines/",
-    "conftest.py",
-    ".venv/",
-    ".cadenza/",
-    "*.pt",
-    "uv.lock",
-]
+packages = ["cadenza"]
 
 [tool.ruff]
 line-length = 120
