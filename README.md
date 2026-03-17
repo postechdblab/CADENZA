@@ -33,14 +33,21 @@ pip install -e ".[dev]"
 The included Docker setup gives you a reproducible dev environment with all dependencies pre-installed.
 
 ```bash
-# Start a development shell (source is live-mounted)
-docker compose -f docker/docker-compose.yml run --rm dev
+# Start the dev container in the background
+docker compose -f docker/docker-compose.yml up -d dev
+
+# Open a shell (re-run anytime to get another terminal)
+docker compose -f docker/docker-compose.yml exec dev bash
 
 # Run tests inside Docker
 docker compose -f docker/docker-compose.yml run --rm test
 
 # GPU-enabled development (requires nvidia-docker)
-docker compose -f docker/docker-compose.yml run --rm dev-gpu
+docker compose -f docker/docker-compose.yml up -d dev-gpu
+docker compose -f docker/docker-compose.yml exec dev-gpu bash
+
+# Stop containers when done
+docker compose -f docker/docker-compose.yml down
 ```
 
 The `dev` and `dev-gpu` services mount the project root into `/app`, so edits on the host are immediately reflected inside the container. A named volume (`cadenza-cache`) persists pip and model caches across container restarts.
