@@ -29,7 +29,7 @@ ROUTER_NAME=TestRouter
 def extract_features(df):
     import numpy as np
     n = len(df)
-    return {"f1": np.full(n, 0.5)}
+    return {"f1": np.linspace(0.1, 0.9, n)}
 ```
 ```python
 # SCORING_FN_CODE
@@ -249,3 +249,63 @@ df = pd.DataFrame({"x": [1.0, 2.0]})
     ok, report = RouterFactory._static_safety_checks(feat_code, score_code, mock_code)
     assert not ok
     assert "iterrows" in report.lower()
+
+
+# ── T-RF-08: Score variance (routing collapse) ──────────────────────────────
+
+def test_rf_08_verify_constant_scores_fails():
+    """Constant scores (std ≈ 0) should fail verification."""
+    feat_code = """\
+def extract_features(df):
+    import numpy as np
+    return {"f1": np.full(len(df), 0.5)}
+"""
+    score_code = """\
+def score(features):
+    return features["f1"]
+"""
+    mock_code = """\
+import pandas as pd
+df = pd.DataFrame({"text": ["a", "b", "c"]})
+"""
+    ok, report = RouterFactory._verify_router_code(feat_code, score_code, mock_code)
+    assert not ok
+    assert "variance" in report.lower() or "std" in report.lower()
+
+
+def test_rf_08_verify_varied_scores_passes():
+    """Scores with enough spread should pass verification."""
+    feat_code = """\
+def extract_features(df):
+    import numpy as np
+    return {"f1": np.linspace(0.1, 0.9, len(df))}
+"""
+    score_code = """\
+def score(features):
+    return features["f1"]
+"""
+    mock_code = """\
+import pandas as pd
+df = pd.DataFrame({"text": ["a", "b", "c"]})
+"""
+    ok, report = RouterFactory._verify_router_code(feat_code, score_code, mock_code)
+    assert ok, report
+
+
+def test_rf_08_verify_small_mock_skips_variance_check():
+    """Mock data with 1-2 rows should skip variance check (even if constant)."""
+    feat_code = """\
+def extract_features(df):
+    import numpy as np
+    return {"f1": np.full(len(df), 0.5)}
+"""
+    score_code = """\
+def score(features):
+    return features["f1"]
+"""
+    mock_code = """\
+import pandas as pd
+df = pd.DataFrame({"text": ["a", "b"]})
+"""
+    ok, report = RouterFactory._verify_router_code(feat_code, score_code, mock_code)
+    assert ok, report

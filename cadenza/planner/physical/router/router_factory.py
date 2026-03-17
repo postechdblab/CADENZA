@@ -529,6 +529,17 @@ class RouterFactory:
             if not ok:
                 return False, msg
 
+            # Routing collapse check: near-constant scores make cascade useless
+            features = scope["extract_features"](df)
+            scores = np.asarray(scope["score"](features), dtype=float).clip(0.0, 1.0)
+            if len(scores) >= 3 and np.std(scores) < 0.01:
+                return False, (
+                    "[mock_df] Score variance too low "
+                    f"(std={np.std(scores):.4f}). "
+                    "Scores are near-constant — router will collapse to uniform routing. "
+                    "Redesign features to produce more spread across rows."
+                )
+
             return True, "Success"
 
         except Exception:

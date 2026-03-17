@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import time
 import warnings
-from typing import Any, Dict, List, Optional
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any, Dict, List, Optional, Tuple
 
 from cadenza.common.constants import TRACK_ID_COL
 
@@ -22,6 +23,7 @@ from cadenza.catalog.catalog import CadenzaCatalog
 from cadenza.common.logical import (
     Plan,
     node_inputs,
+    topo_levels,
 )
 from cadenza.common.physical import build_catalog_params
 from cadenza.execution.exprs import (
@@ -41,11 +43,12 @@ class CadenzaEngine:
     """Executes a Cadenza Plan against a set of input tables.
 
     Args:
-        catalog : CadenzaCatalog — used to resolve CATALOG node operators.
-        rm      : ResourceManager — required for CATALOG nodes. Pass None to
-                  execute plans with no CATALOG nodes.
-        strict  : If True (default), FILTER parse failures raise ExecutionError.
-                  If False, they return an empty DataFrame with a WARNING log.
+        catalog     : CadenzaCatalog — used to resolve CATALOG node operators.
+        rm          : ResourceManager — required for CATALOG nodes. Pass None to
+                      execute plans with no CATALOG nodes.
+        strict      : If True (default), FILTER parse failures raise ExecutionError.
+                      If False, they return an empty DataFrame with a WARNING log.
+        max_workers : Maximum threads for parallel execution of independent nodes.
     """
 
     def __init__(
@@ -53,10 +56,12 @@ class CadenzaEngine:
         catalog: CadenzaCatalog,
         rm: Any = None,
         strict: bool = True,
+        max_workers: int = 4,
     ) -> None:
         self.catalog = catalog
         self.rm = rm
         self.strict = strict
+        self._max_workers = max_workers
 
     # ── Public API ────────────────────────────────────────────────────────────
 
@@ -88,25 +93,97 @@ class CadenzaEngine:
             buffers: Dict[str, pd.DataFrame] = {}
             stats: List[NodeStat] = []
 
-            for node_id in plan.topo():
-                node = node_map[node_id]
-                rows_in = self._rows_in(node, buffers, tables)
-                t0 = time.perf_counter()
-
-                out_df = self._execute_node(node, buffers, tables, router_fns=router_fns)
-
-                stats.append(NodeStat(
-                    node_id=node_id,
-                    op=node.op,
-                    rows_in=rows_in,
-                    rows_out=len(out_df),
-                    wall_sec=time.perf_counter() - t0,
-                ))
-                buffers[node_id] = out_df
+            for level in topo_levels(node_map):
+                if len(level) == 1:
+                    self._exec_single(
+                        level[0], node_map, buffers, tables, router_fns, stats,
+                    )
+                else:
+                    self._exec_parallel(
+                        level, node_map, buffers, tables, router_fns, stats,
+                    )
 
             return ExecutionResult(output=buffers[plan.output], stats=stats)
         finally:
             self._unpin_resources(pinned)
+
+    # ── Level execution ─────────────────────────────────────────────────────────
+
+    def _exec_single(
+        self,
+        node_id: str,
+        node_map: Dict[str, Any],
+        buffers: Dict[str, pd.DataFrame],
+        tables: Dict[str, pd.DataFrame],
+        router_fns: Optional[Dict[str, Any]],
+        stats: List[NodeStat],
+    ) -> None:
+        """Execute a single node directly (no thread overhead)."""
+        node = node_map[node_id]
+        rows_in = self._rows_in(node, buffers, tables)
+        t0 = time.perf_counter()
+        out_df = self._execute_node(node, buffers, tables, router_fns=router_fns)
+        stats.append(NodeStat(
+            node_id=node_id,
+            op=node.op,
+            rows_in=rows_in,
+            rows_out=len(out_df),
+            wall_sec=time.perf_counter() - t0,
+        ))
+        buffers[node_id] = out_df
+
+    def _exec_parallel(
+        self,
+        node_ids: List[str],
+        node_map: Dict[str, Any],
+        buffers: Dict[str, pd.DataFrame],
+        tables: Dict[str, pd.DataFrame],
+        router_fns: Optional[Dict[str, Any]],
+        stats: List[NodeStat],
+    ) -> None:
+        """Execute independent nodes concurrently via ThreadPoolExecutor."""
+        results: Dict[str, Tuple[pd.DataFrame, NodeStat]] = {}
+        with ThreadPoolExecutor(max_workers=self._max_workers) as pool:
+            futures = {}
+            for node_id in node_ids:
+                node = node_map[node_id]
+                rows_in = self._rows_in(node, buffers, tables)
+                fut = pool.submit(
+                    self._execute_node_timed,
+                    node, node_id, rows_in, buffers, tables, router_fns,
+                )
+                futures[fut] = node_id
+
+            for fut in as_completed(futures):
+                nid = futures[fut]
+                out_df, stat = fut.result()  # propagates exceptions
+                results[nid] = (out_df, stat)
+
+        # Write all results to buffers after all threads complete
+        for nid, (out_df, stat) in results.items():
+            buffers[nid] = out_df
+            stats.append(stat)
+
+    def _execute_node_timed(
+        self,
+        node: Any,
+        node_id: str,
+        rows_in: int,
+        buffers: Dict[str, pd.DataFrame],
+        tables: Dict[str, pd.DataFrame],
+        router_fns: Optional[Dict[str, Any]],
+    ) -> Tuple[pd.DataFrame, NodeStat]:
+        """Execute a single node and return (out_df, NodeStat)."""
+        t0 = time.perf_counter()
+        out_df = self._execute_node(node, buffers, tables, router_fns=router_fns)
+        stat = NodeStat(
+            node_id=node_id,
+            op=node.op,
+            rows_in=rows_in,
+            rows_out=len(out_df),
+            wall_sec=time.perf_counter() - t0,
+        )
+        return out_df, stat
 
     # ── Pin / Unpin ────────────────────────────────────────────────────────────
 

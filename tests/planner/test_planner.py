@@ -56,11 +56,12 @@ def _mock_lm(*responses: str) -> MagicMock:
     return lm
 
 
-def _planner(lm, catalog=None, max_retries=3) -> LogicalPlanner:
+def _planner(lm, catalog=None, max_retries=3, use_reflexion=False) -> LogicalPlanner:
     return LogicalPlanner(
         catalog=catalog or CadenzaCatalog(),
         lm=lm,
         max_retries=max_retries,
+        use_reflexion=use_reflexion,
     )
 
 
@@ -219,3 +220,39 @@ def test_bh_tier2_enrich_then_filter(real_lm, catalog_with_cls):
     assert "CATALOG" in ops
     assert "FILTER" in ops
     assert ops.index("CATALOG") < ops.index("FILTER")
+
+
+# ── Reflexion tests ──────────────────────────────────────────────────────────
+
+def test_reflexion_calls_lm_for_reflection():
+    """With reflexion on, validation error triggers an extra LM call for reflection."""
+    # attempt 1: bad plan → validation error → reflexion call → attempt 2: good plan
+    lm = _mock_lm(_bad_project_plan(), "reflection text", _minimal_plan())
+    result = _planner(lm, max_retries=3, use_reflexion=True).plan("scan docs", _SCHEMAS)
+    assert isinstance(result, Plan)
+    # 3 calls: attempt1 + reflexion + attempt2
+    assert lm.complete.call_count == 3
+
+
+def test_reflexion_includes_plan_structure_in_prompt():
+    """Reflection prompt should contain the failed plan's node structure."""
+    lm = _mock_lm(_bad_project_plan(), "reflection text", _minimal_plan())
+    _planner(lm, max_retries=3, use_reflexion=True).plan("scan docs", _SCHEMAS)
+    # The reflexion call is the 2nd LM call
+    reflection_prompt = lm.complete.call_args_list[1][0][1]  # positional arg 1 (user)
+    assert "plan structure" in reflection_prompt.lower() or '"op"' in reflection_prompt
+
+
+def test_reflexion_analysis_injected_into_retry_prompt():
+    """The LLM's reflection text is injected into the next retry prompt."""
+    lm = _mock_lm(_bad_project_plan(), "I made an error with column ghost", _minimal_plan())
+    _planner(lm, max_retries=3, use_reflexion=True).plan("scan docs", _SCHEMAS)
+    # The 3rd call is the retry with the reflection injected
+    retry_prompt = lm.complete.call_args_list[2][0][1]
+    assert "I made an error with column ghost" in retry_prompt
+
+
+def test_reflexion_default_is_true():
+    """LogicalPlanner defaults to use_reflexion=True."""
+    planner = LogicalPlanner(catalog=CadenzaCatalog(), lm=_mock_lm())
+    assert planner._use_reflexion is True

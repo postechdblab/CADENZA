@@ -281,6 +281,34 @@ def node_inputs(node: Any) -> List[str]:
     return [node.input]
 
 
+def topo_levels(id_map: Dict[str, Any]) -> List[List[str]]:
+    """Return node IDs grouped by dependency level.
+
+    Level 0: nodes with no inputs (SCAN).
+    Level k: nodes whose inputs are all in levels < k.
+    Nodes within the same level have no mutual dependencies.
+    """
+    depth: Dict[str, int] = {}
+
+    def _depth(nid: str) -> int:
+        if nid in depth:
+            return depth[nid]
+        node = id_map[nid]
+        parents = node_inputs(node)
+        d = 0 if not parents else max(_depth(p) for p in parents if p in id_map) + 1
+        depth[nid] = d
+        return d
+
+    for nid in id_map:
+        _depth(nid)
+
+    max_d = max(depth.values(), default=-1)
+    levels: List[List[str]] = [[] for _ in range(max_d + 1)]
+    for nid, d in depth.items():
+        levels[d].append(nid)
+    return levels
+
+
 def topo_order(id_map: Dict[str, Any]) -> List[str]:
     """Kahn's algorithm. Returns node IDs in topological order.
     Raises ValueError on cycle."""

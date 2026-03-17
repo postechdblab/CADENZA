@@ -39,6 +39,7 @@ from cadenza.common.logical import (
     CatalogNode,
     Plan,
     node_inputs,
+    topo_levels,
     topo_order,
 )
 
@@ -281,6 +282,131 @@ class TestTopoOrder:
         }
         with pytest.raises(ValueError, match="Cycle detected"):
             topo_order(id_map)
+
+
+# ── topo_levels ──────────────────────────────────────────────────────────────
+
+class TestTopoLevels:
+
+    def test_linear_chain(self):
+        """A → B → C: 3 levels, 1 node each."""
+        id_map = {
+            "n0": ScanNode(id="n0", table="t"),
+            "n1": FilterNode(id="n1", input="n0", where="x > 1"),
+            "n2": LimitNode(id="n2", input="n1", n=10),
+        }
+        levels = topo_levels(id_map)
+        assert len(levels) == 3
+        assert levels[0] == ["n0"]
+        assert levels[1] == ["n1"]
+        assert levels[2] == ["n2"]
+
+    def test_diamond(self):
+        """Two SCANs at level 0, JOIN at level 1."""
+        on = [JoinOn(left="id", right="id")]
+        id_map = {
+            "l": ScanNode(id="l", table="a"),
+            "r": ScanNode(id="r", table="b"),
+            "j": JoinNode(id="j", left="l", right="r", on=on),
+        }
+        levels = topo_levels(id_map)
+        assert len(levels) == 2
+        assert set(levels[0]) == {"l", "r"}
+        assert levels[1] == ["j"]
+
+    def test_independent_branches_before_join(self):
+        """
+        SCAN_A → FILTER_A ──┐
+                             ├── JOIN
+        SCAN_B → FILTER_B ──┘
+        """
+        on = [JoinOn(left="id", right="id")]
+        id_map = {
+            "sa": ScanNode(id="sa", table="a"),
+            "sb": ScanNode(id="sb", table="b"),
+            "fa": FilterNode(id="fa", input="sa", where="x > 1"),
+            "fb": FilterNode(id="fb", input="sb", where="y > 2"),
+            "j":  JoinNode(id="j", left="fa", right="fb", on=on),
+        }
+        levels = topo_levels(id_map)
+        assert len(levels) == 3
+        assert set(levels[0]) == {"sa", "sb"}
+        assert set(levels[1]) == {"fa", "fb"}
+        assert levels[2] == ["j"]
+
+    def test_single_node(self):
+        id_map = {"n0": ScanNode(id="n0", table="t")}
+        levels = topo_levels(id_map)
+        assert levels == [["n0"]]
+
+    def test_wide_fan_out(self):
+        """SCAN → 4 independent FILTERs."""
+        id_map = {
+            "s":  ScanNode(id="s", table="t"),
+            "fa": FilterNode(id="fa", input="s", where="a > 1"),
+            "fb": FilterNode(id="fb", input="s", where="b > 1"),
+            "fc": FilterNode(id="fc", input="s", where="c > 1"),
+            "fd": FilterNode(id="fd", input="s", where="d > 1"),
+        }
+        levels = topo_levels(id_map)
+        assert len(levels) == 2
+        assert levels[0] == ["s"]
+        assert set(levels[1]) == {"fa", "fb", "fc", "fd"}
+
+    def test_asymmetric_branches(self):
+        """
+        SCAN_A → CAT_A ─────────────┐
+                                     ├── JOIN
+        SCAN_B → FILTER_B → CAT_B ──┘
+        """
+        on = [JoinOn(left="id", right="id")]
+        id_map = {
+            "sa":  ScanNode(id="sa", table="a"),
+            "sb":  ScanNode(id="sb", table="b"),
+            "ca":  CatalogNode(id="ca", name="OpA", input="sa"),
+            "fb":  FilterNode(id="fb", input="sb", where="x > 1"),
+            "cb":  CatalogNode(id="cb", name="OpB", input="fb"),
+            "j":   JoinNode(id="j", left="ca", right="cb", on=on),
+        }
+        levels = topo_levels(id_map)
+        assert len(levels) == 4
+        assert set(levels[0]) == {"sa", "sb"}
+        assert set(levels[1]) == {"ca", "fb"}
+        assert levels[2] == ["cb"]
+        assert levels[3] == ["j"]
+
+    def test_union_multiple_inputs(self):
+        """3 SCANs → UNION."""
+        id_map = {
+            "a": ScanNode(id="a", table="t1"),
+            "b": ScanNode(id="b", table="t2"),
+            "c": ScanNode(id="c", table="t3"),
+            "u": UnionNode(
+                id="u", inputs=["a", "b", "c"],
+                **{"schema": ["x"]}, align={"a": {}, "b": {}, "c": {}},
+            ),
+        }
+        levels = topo_levels(id_map)
+        assert len(levels) == 2
+        assert set(levels[0]) == {"a", "b", "c"}
+        assert levels[1] == ["u"]
+
+    def test_consistent_with_topo_order(self):
+        """Flattened topo_levels must be a valid topological order."""
+        on = [JoinOn(left="id", right="id")]
+        id_map = {
+            "l": ScanNode(id="l", table="a"),
+            "r": ScanNode(id="r", table="b"),
+            "fl": FilterNode(id="fl", input="l", where="x > 1"),
+            "j": JoinNode(id="j", left="fl", right="r", on=on),
+        }
+        levels = topo_levels(id_map)
+        flat = [nid for level in levels for nid in level]
+        assert set(flat) == set(id_map.keys())
+        pos = {nid: i for i, nid in enumerate(flat)}
+        for nid, node in id_map.items():
+            for parent in node_inputs(node):
+                assert pos[parent] < pos[nid]
 
 
 # ── Plan ──────────────────────────────────────────────────────────────────────

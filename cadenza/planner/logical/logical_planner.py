@@ -84,7 +84,7 @@ class LogicalPlanner:
         *,
         capability: EngineCapabilitySpec = ENGINE_CAPABILITY,
         max_retries: int = 3,
-        use_reflexion: bool = False,
+        use_reflexion: bool = True,
         example_library: Optional[List["ExamplePlan"]] = None,
     ) -> None:
         self._catalog = catalog
@@ -155,7 +155,7 @@ class LogicalPlanner:
 
             # Reflexion: ask LLM to reflect before retrying
             if self._use_reflexion and attempt < self._max_retries - 1:
-                prior_errors = self._reflect(system, errors)
+                prior_errors = self._reflect(system, errors, candidate=candidate)
             else:
                 prior_errors = errors
 
@@ -171,24 +171,41 @@ class LogicalPlanner:
         self,
         system: str,
         errors: List[ValidationError],
+        *,
+        candidate: Optional[Plan] = None,
     ) -> List[ValidationError]:
-        """Ask the LLM to reflect on its errors.
+        """Ask the LLM to reflect on its errors with structural context.
 
         Returns a synthetic ValidationError list whose detail is the LLM's
         reflection text — this gets injected into the next user prompt so the
         LLM corrects with self-understanding rather than raw error strings.
         """
+        import json
+
         error_lines = "\n".join(
             f"  - node \"{e.node_id}\" ({e.error_code}): {e.detail}"
             for e in errors
         )
-        reflection_user = (
-            f"Your plan had the following errors:\n{error_lines}\n\n"
-            "Before producing a corrected plan, briefly explain:\n"
-            "1. What you got wrong and why.\n"
-            "2. What you will do differently.\n"
-            "Do NOT output a plan yet — only your reflection."
+
+        reflection_user = f"Your plan had the following errors:\n{error_lines}\n\n"
+
+        # Include the failed plan structure so the LLM can reference its own output
+        if candidate is not None:
+            node_summary = json.dumps(
+                [{"id": n.id, "op": n.op} for n in candidate.nodes],
+                indent=2,
+            )
+            reflection_user += f"Your plan structure was:\n{node_summary}\n\n"
+
+        # Require concrete, structural analysis instead of abstract reflection
+        reflection_user += (
+            "Analyze each error:\n"
+            "1. Which node caused it and why.\n"
+            "2. What column or reference was wrong.\n"
+            "3. What the correct value should be, based on the table schemas.\n"
+            "Do NOT output a plan yet — only your analysis."
         )
+
         reflection_text = self._lm.complete(system, reflection_user)
         logger.debug("[planner] reflection: %r", reflection_text[:200])
 
@@ -198,7 +215,7 @@ class LogicalPlanner:
             node_id="",
             error_code="REFLECTION",
             detail=(
-                f"Your reflection on the errors:\n{reflection_text}\n\n"
-                "Now output the corrected plan as JSON."
+                f"Your analysis:\n{reflection_text}\n\n"
+                "Now output the corrected plan."
             ),
         )]
