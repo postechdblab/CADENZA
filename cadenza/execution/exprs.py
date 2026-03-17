@@ -341,6 +341,15 @@ def _try_where_fn(df: pd.DataFrame, where: str) -> pd.Series | None:
     return None
 
 
+# Regex: match a single '=' that is NOT preceded or followed by another '=' or '!' or '<' or '>'
+_SINGLE_EQ_RE = re.compile(r"(?<![=!<>])=(?!=)")
+
+
+def _normalize_eq(where: str) -> str:
+    """Convert SQL-style single '=' to pandas-compatible '=='."""
+    return _SINGLE_EQ_RE.sub("==", where)
+
+
 def _apply_filter(
     df: pd.DataFrame,
     where: str,
@@ -352,6 +361,8 @@ def _apply_filter(
     from cadenza.execution.result import ExecutionError
     try:
         where_sub = _substitute_tunables(where, tune)
+        # Normalize SQL-style single '=' to pandas-compatible '=='
+        where_sub = _normalize_eq(where_sub)
         mask = _try_where_fn(df, where_sub)
         if mask is None:
             mask = df.eval(where_sub)

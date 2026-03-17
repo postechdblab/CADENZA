@@ -435,6 +435,10 @@ config = CadenzaConfig(
     physical=PhysicalConfig(
         planning_lm=my_llm,      # LLM used for router synthesis (optional)
         bo_n_trials=5,           # Bayesian optimization trials for physical planning
+        w_quality=1.0,           # BO objective weight for quality (default: 1.0)
+        w_cost=0.4,              # BO objective weight for cost (default: 0.4)
+        w_latency=0.3,           # BO objective weight for latency (default: 0.3)
+        quality_evaluator=None,  # (result_df, gt_df) -> float; auto-set by orchestrator
     ),
     common=CommonConfig(
         oracle_model=my_llm,       # LLM used to synthesise ground-truth validation data
@@ -442,6 +446,29 @@ config = CadenzaConfig(
         direct_exec_model=my_llm,  # LLM to use for direct execution
         sample_size=100,
     ),
+)
+```
+
+### Quality Evaluators
+
+`PhysicalConfig.quality_evaluator` is the function BO uses to score each trial. **Without it, BO cannot distinguish good from bad configurations — all trials score 0.**
+
+When using `CadenzaOrchestrator`, evaluators are auto-assigned:
+
+| Operation | Evaluator | What it measures |
+|---|---|---|
+| `sem_filter` | `RetrievalF1Evaluator` | F1 between kept row IDs and ground-truth |
+| `sem_filter` (no GT) | `EmptyGroundTruthPenaltyEvaluator` | Length-based heuristic (penalises extremes) |
+| `sem_map` | `GenerationTokenF1Evaluator` | Token-level F1 between generated and expected text |
+
+When using `PhysicalPlanOptimizer` directly, you **must** set `quality_evaluator` explicitly:
+
+```python
+from cadenza.evaluator.evaluators import RetrievalF1Evaluator
+
+config = PhysicalConfig(
+    bo_n_trials=20,
+    quality_evaluator=RetrievalF1Evaluator(),  # REQUIRED for meaningful BO
 )
 ```
 

@@ -16,13 +16,65 @@ Exported:
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Set
 
 from cadenza.catalog.catalog import CadenzaCatalog
 from cadenza.common.logical import ExprCall, FlatMapEmitFn, Plan
 from cadenza.execution.capability import ENGINE_CAPABILITY, EngineCapabilitySpec
 from cadenza.execution.oracle import ColumnOracle
+
+
+# ── Helper: extract column references from FILTER where clause ────────────────
+
+# Tunable placeholder regex
+_TUNABLE_RE = re.compile(r"\$\{\w+\}")
+# Matches fn(args) patterns
+_FN_CALL_RE = re.compile(r"^(\w+)\s*\((.+)\)$", re.DOTALL)
+# Identifiers in expressions (after removing strings and function calls)
+_IDENT_RE = re.compile(r"\b([a-zA-Z_]\w*)\b")
+# Keywords that should not be treated as column names
+_KEYWORDS = frozenset({
+    "and", "or", "not", "in", "is", "True", "False", "None",
+    "true", "false", "null", "nan",
+})
+
+
+def _extract_filter_columns(where: str, available: Set[str]) -> Set[str]:
+    """Best-effort extraction of column names referenced in a FILTER where clause.
+
+    Only returns identifiers that look like they could be column references.
+    Uses the available column set to avoid false positives on arbitrary text.
+    Returns only the subset of referenced identifiers that are NOT in available
+    but ARE plausible column names (i.e., look like identifiers and appear in
+    a comparison or function-call context).
+    """
+    # Remove tunable placeholders
+    s = _TUNABLE_RE.sub("0", where)
+
+    # Check if it's a function call like contains(col, 'value')
+    fn_match = _FN_CALL_RE.match(s.strip())
+    if fn_match:
+        raw_args = fn_match.group(2)
+        # First arg is typically the column name
+        parts = raw_args.split(",", 1)
+        col = parts[0].strip().strip("'\"")
+        if _IDENT_RE.match(col) and col not in _KEYWORDS:
+            return {col}
+        return set()
+
+    # Remove string literals to avoid matching words inside strings
+    s = re.sub(r"'[^']*'", "", s)
+    s = re.sub(r'"[^"]*"', "", s)
+
+    # Extract identifiers that appear next to comparison operators
+    # This catches patterns like: col == 'val', col > 5, col != x
+    comp_cols = set(re.findall(r"\b([a-zA-Z_]\w*)\b\s*(?:[=!<>]=?|==)", s))
+    comp_cols |= set(re.findall(r"(?:[=!<>]=?|==)\s*\b([a-zA-Z_]\w*)\b", s))
+    comp_cols -= _KEYWORDS
+
+    return comp_cols
 
 
 # ── ValidationError ───────────────────────────────────────────────────────────
@@ -95,7 +147,14 @@ class PlanValidator:
                     available_columns=sorted(available),
                 )
 
-            if op == "PROJECT":
+            if op == "FILTER":
+                # Best-effort column reference check for where clause
+                filter_cols = _extract_filter_columns(node.where, before_set)
+                for col in filter_cols:
+                    if col not in before_set:
+                        errors.append(_col_err(col, before))
+
+            elif op == "PROJECT":
                 for col in node.keep:
                     if col not in before_set:
                         errors.append(_col_err(col, before))

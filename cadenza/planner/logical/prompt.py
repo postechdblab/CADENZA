@@ -99,6 +99,13 @@ class PromptBuilder:
             "relevance, topic detection), you MUST use a CATALOG operator instead.",
             "- When the intent requires understanding meaning, always plan: "
             "SCAN → CATALOG(appropriate operator) → FILTER on the operator's output column.",
+            "- CATALOG output columns are named exactly as listed in 'outputs' above. "
+            "If you use 'output_prefix', the column name becomes prefix+output_name "
+            "(e.g., output_prefix='cls_' + output 'label' → column 'cls_label'). "
+            "If no output_prefix, use the bare output name (e.g., 'label').",
+            "- FILTER 'where' must use '==' for equality (not '='). "
+            "Example: where: \"label == 'positive'\" (correct), "
+            "where: \"label = 'positive'\" (incorrect).",
         ]
 
         return "\n".join(parts)
