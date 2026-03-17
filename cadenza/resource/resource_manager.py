@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from cadenza.resource.base_resource import BaseAPIResource, BaseResource
+from cadenza.resource.gpu_cache import GpuCacheManager
 from cadenza.resource.tasks import (
     TaskSpec,
     TextEmbedding,
@@ -249,12 +250,14 @@ class ResourceManager:
         tools_dir: Optional[str] = None,
         auto_discover: bool = True,
         batch_size: int = 32,
+        gpu_memory_fraction: float = 0.9,
     ) -> None:
         self._registry: Dict[str, BaseResource] = {}
         self._locks: Dict[str, Any] = {}
         self._roles: Dict[str, str] = {}   # role_name → registered resource name
         self._allocator = GpuRoundRobinAllocator()
         self.batch_size: int = batch_size
+        self._gpu_cache = GpuCacheManager(memory_fraction=gpu_memory_fraction)
 
         # 1) Bridge adapters first (and auto-assign roles)
         if registry is not None:

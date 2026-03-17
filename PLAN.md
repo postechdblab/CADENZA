@@ -3,7 +3,7 @@
 ## Goal
 `ResourceManager`에 Size-Aware LRU 기반 GPU 캐시 매니저를 추가하여, 다수의 로컬 ML 모델이 GPU 메모리를 초과하지 않도록 자동 관리한다.
 
-## Status: Not Started
+## Status: Complete
 
 ## Problem
 - 50+ 로컬 모델이 lazy init으로 등록되지만, 한번 로드되면 수동 `unload()` 전까지 GPU에 남음
@@ -325,11 +325,11 @@ def validate_plan_fits(self, specs: set[str], device: int) -> None:
 
 테스트 코드를 먼저 작성하여 API 계약을 확정한 뒤, 구현을 진행한다.
 
-- [ ] **Task 0**: 테스트 코드 작성 (`tests/resource/test_gpu_cache.py`)
-- [ ] **Task 1**: `GpuCacheManager` 클래스 구현 (`resource/gpu_cache.py`) → Task 0 테스트 통과
-- [ ] **Task 2**: `BaseResource` 연동 (`resource/base_resource.py`) → 기존 테스트 + 신규 통합 테스트 통과
-- [ ] **Task 3**: `ResourceManager` 연동 (`resource/resource_manager.py`)
-- [ ] **Task 4**: Pin/Unpin lifecycle (`execution/engine.py`)
+- [x] **Task 0**: 테스트 코드 작성 (`tests/resource/test_gpu_cache.py`) — 37 tests
+- [x] **Task 1**: `GpuCacheManager` 클래스 구현 (`resource/gpu_cache.py`) → Task 0 테스트 통과
+- [x] **Task 2**: `BaseResource` 연동 (`resource/base_resource.py`) → 11 integration tests 통과
+- [x] **Task 3**: `ResourceManager` 연동 (`resource/resource_manager.py`) → `gpu_memory_fraction` param 추가
+- [x] **Task 4**: Pin/Unpin lifecycle (`execution/engine.py`) → 6 engine tests 통과
 
 ---
 

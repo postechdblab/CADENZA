@@ -27,6 +27,8 @@ from typing import get_args, get_origin
 import pandas as pd
 from pydantic import BaseModel
 
+from cadenza.resource.gpu_cache import DEFAULT_ESTIMATED_GPU_BYTES
+
 logger = logging.getLogger(__name__)
 
 InputModelT = TypeVar("InputModelT", bound=BaseModel)
@@ -34,6 +36,8 @@ OutputModelT = TypeVar("OutputModelT", bound=BaseModel)
 
 
 class BaseResource(ABC, Generic[InputModelT, OutputModelT]):
+    estimated_gpu_bytes: int = DEFAULT_ESTIMATED_GPU_BYTES
+
     def __init__(self, name: str, resource_manager: Any = None) -> None:
         self.name = name
         self.rm = resource_manager
@@ -42,6 +46,7 @@ class BaseResource(ABC, Generic[InputModelT, OutputModelT]):
         self.device: int = -1
         self._lock: Optional[threading.Lock] = None
         self._accumulated_runtime_seconds: float = 0.0
+        self._gpu_memory_bytes: int = 0
 
     def setup_lock(self, lock: Optional[threading.Lock]) -> None:
         self._lock = lock
@@ -120,15 +125,53 @@ class BaseResource(ABC, Generic[InputModelT, OutputModelT]):
     # ------------------------------------------------------------------
 
     def initialize(self) -> None:
-        if not self._is_initialized:
+        if self._is_initialized:
+            return
+
+        cache_mgr = getattr(self.rm, '_gpu_cache', None) if self.rm else None
+
+        if cache_mgr is not None and self.device >= 0:
+            # 1. Ensure enough GPU memory (evict if needed)
+            evict_targets = cache_mgr.ensure_memory(self.device, self.estimated_gpu_bytes)
+            for target in evict_targets:
+                self.rm.unload(target)
+
+            # 2. Measure actual GPU memory usage around _load_model
+            before = 0
+            torch_cuda = None
+            try:
+                import torch  # type: ignore[import-untyped]
+                torch_cuda = torch.cuda
+                before = torch_cuda.memory_allocated(self.device)
+            except (ImportError, Exception):
+                pass
+
+            self._model = self._load_model()
+            self._is_initialized = True
+
+            if torch_cuda is not None:
+                try:
+                    after = torch_cuda.memory_allocated(self.device)
+                    self._gpu_memory_bytes = max(after - before, 0)
+                except Exception:
+                    self._gpu_memory_bytes = 0
+
+            # 3. Register actual size with cache manager
+            cache_mgr.register_loaded(self.name, self.device, self._gpu_memory_bytes)
+        else:
             self._model = self._load_model()
             self._is_initialized = True
 
     def unload(self) -> None:
         if self._is_initialized and self._model is not None:
+            cache_mgr = getattr(self.rm, '_gpu_cache', None) if self.rm else None
+            if cache_mgr is not None and self.device >= 0:
+                cache_mgr.notify_unloaded(self.name)
+
             del self._model
             self._model = None
             self._is_initialized = False
+            self._gpu_memory_bytes = 0
             # torch is an optional dependency
             try:
                 import torch  # type: ignore[import-untyped]
@@ -163,6 +206,11 @@ class BaseResource(ABC, Generic[InputModelT, OutputModelT]):
         with lock_ctx:
             if not self._is_initialized:
                 self.initialize()
+
+            # Notify GPU cache manager of access (LRU update)
+            cache_mgr = getattr(self.rm, '_gpu_cache', None) if self.rm else None
+            if cache_mgr is not None and self._is_initialized:
+                cache_mgr.notify_access(self.name)
 
             # ---- Input normalization ----
             input_is_df = isinstance(inputs, pd.DataFrame)

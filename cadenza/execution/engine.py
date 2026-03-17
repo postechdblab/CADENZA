@@ -33,6 +33,7 @@ from cadenza.execution.exprs import (
     _apply_semi_join,
     eval_expr,
 )
+from cadenza.catalog.physical_operator import ResourceBackend
 from cadenza.execution.result import ExecutionError, ExecutionResult, NodeStat
 
 
@@ -81,27 +82,67 @@ class CadenzaEngine:
         """
         self._validate_plan(plan, tables)
 
-        node_map = plan.to_id_map()
-        buffers: Dict[str, pd.DataFrame] = {}
-        stats: List[NodeStat] = []
+        pinned = self._pin_plan_resources(plan)
+        try:
+            node_map = plan.to_id_map()
+            buffers: Dict[str, pd.DataFrame] = {}
+            stats: List[NodeStat] = []
 
-        for node_id in plan.topo():
-            node = node_map[node_id]
-            rows_in = self._rows_in(node, buffers, tables)
-            t0 = time.perf_counter()
+            for node_id in plan.topo():
+                node = node_map[node_id]
+                rows_in = self._rows_in(node, buffers, tables)
+                t0 = time.perf_counter()
 
-            out_df = self._execute_node(node, buffers, tables, router_fns=router_fns)
+                out_df = self._execute_node(node, buffers, tables, router_fns=router_fns)
 
-            stats.append(NodeStat(
-                node_id=node_id,
-                op=node.op,
-                rows_in=rows_in,
-                rows_out=len(out_df),
-                wall_sec=time.perf_counter() - t0,
-            ))
-            buffers[node_id] = out_df
+                stats.append(NodeStat(
+                    node_id=node_id,
+                    op=node.op,
+                    rows_in=rows_in,
+                    rows_out=len(out_df),
+                    wall_sec=time.perf_counter() - t0,
+                ))
+                buffers[node_id] = out_df
 
-        return ExecutionResult(output=buffers[plan.output], stats=stats)
+            return ExecutionResult(output=buffers[plan.output], stats=stats)
+        finally:
+            self._unpin_resources(pinned)
+
+    # ── Pin / Unpin ────────────────────────────────────────────────────────────
+
+    def _pin_plan_resources(self, plan: "Plan") -> set:
+        """Pin all ResourceBackend specs used by CATALOG nodes in the plan."""
+        if self.rm is None:
+            return set()
+        cache_mgr = getattr(self.rm, '_gpu_cache', None)
+        if cache_mgr is None:
+            return set()
+
+        specs: set = set()
+        for node in plan.nodes:
+            if node.op != "CATALOG":
+                continue
+            operator = self.catalog.get_operator(node.name)
+            if operator is None:
+                continue
+            for stage in getattr(operator, 'stages', []):
+                backend = getattr(stage, 'backend', None)
+                if isinstance(backend, ResourceBackend):
+                    specs.add(str(backend.spec))
+
+        for spec in specs:
+            cache_mgr.pin(spec)
+        return specs
+
+    def _unpin_resources(self, pinned: set) -> None:
+        """Unpin all previously pinned resource specs."""
+        if not pinned or self.rm is None:
+            return
+        cache_mgr = getattr(self.rm, '_gpu_cache', None)
+        if cache_mgr is None:
+            return
+        for spec in pinned:
+            cache_mgr.unpin(spec)
 
     # ── Validation ────────────────────────────────────────────────────────────
 

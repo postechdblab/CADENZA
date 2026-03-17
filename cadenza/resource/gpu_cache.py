@@ -102,11 +102,14 @@ class GpuCacheManager:
             return
 
         with self._lock:
+            existing = self._entries.get(resource_name)
+            pin_count = existing.pin_count if existing is not None else 0
             self._entries[resource_name] = _CacheEntry(
                 resource_name=resource_name,
                 device=device,
                 memory_bytes=memory_bytes,
                 last_access=time.monotonic(),
+                pin_count=pin_count,
             )
             logger.debug(
                 "GpuCacheManager: registered '%s' on GPU %d (%d bytes)",
