@@ -16,9 +16,6 @@ Stages:
 """
 from __future__ import annotations
 
-import json
-import re
-
 import pandas as pd
 
 from cadenza.catalog.physical_operator import (
@@ -27,6 +24,7 @@ from cadenza.catalog.physical_operator import (
     PhysicalOperator,
     ResourceBackend,
 )
+from cadenza.catalog.operators._parse import parse_json_array
 from cadenza.resource.tasks import ImageSegmentation, VisionLanguage
 
 _EXPLODE_COL = "_region_rows"
@@ -92,8 +90,7 @@ def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFr
 
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         try:
-            m = re.search(r"\[.*\]", str(resp), re.DOTALL)
-            arr = json.loads(m.group(0)) if m else []
+            arr = parse_json_array(resp)
             if not isinstance(arr, list):
                 arr = []
             filtered = []

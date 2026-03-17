@@ -11,9 +11,6 @@ Stages:
 """
 from __future__ import annotations
 
-import json
-import re
-
 import pandas as pd
 
 from cadenza.catalog.physical_operator import (
@@ -22,6 +19,7 @@ from cadenza.catalog.physical_operator import (
     PhysicalOperator,
     ResourceBackend,
 )
+from cadenza.catalog.operators._parse import parse_json_object
 from cadenza.resource.tasks import FaceEmotion, VisionLanguage
 
 _VALID_EMOTIONS = frozenset(
@@ -65,8 +63,7 @@ def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFr
     emotions, scores = [], []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         try:
-            m = re.search(r"\{.*\}", str(resp), re.DOTALL)
-            obj = json.loads(m.group(0)) if m else {}
+            obj = parse_json_object(resp)
             em = str(obj.get("emotion", "neutral")).lower()
             if em not in _VALID_EMOTIONS:
                 em = "neutral"

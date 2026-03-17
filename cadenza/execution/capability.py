@@ -113,6 +113,7 @@ _PROJECT = NodeCapability(
     op="PROJECT",
     description="Selects and optionally renames columns. All other columns are dropped.",
     syntax_rules=[
+        "'input' (string) — node ID of the upstream data source.",
         "'keep' (list of strings) — column names to retain.",
         "'rename' (dict, optional) — maps old_name → new_name.",
         "Every name in 'keep' must exist in the upstream schema.",
@@ -133,6 +134,7 @@ _FILTER = NodeCapability(
     op="FILTER",
     description="Keeps rows where the predicate evaluates to True.",
     syntax_rules=[
+        "'input' (string) — node ID of the upstream data source.",
         "'where' (string) — a single predicate string.",
         "Arithmetic comparisons (via pandas eval): score > 0.5, a >= 1 and b < 10.",
         # ← auto-generated from _FILTER_FN_SPECS
@@ -167,6 +169,7 @@ _MAP = NodeCapability(
         "Existing columns are preserved unchanged."
     ),
     syntax_rules=[
+        "'input' (string) — node ID of the upstream data source.",
         "'adds' (dict) — maps new_column_name → Expr.",
         "Expr types: column ref (string), scalar literal (int/float/bool/null), "
         "ExprLit {'lit': value}, ExprCall {'fn': ..., 'args': [...]}.",
@@ -190,6 +193,7 @@ _FLAT_MAP = NodeCapability(
     op="FLAT_MAP",
     description="Expands one row into multiple rows via a list column or a split function.",
     syntax_rules=[
+        "'input' (string) — node ID of the upstream data source.",
         "'emit' is either a from-spec or a fn-spec.",
         "From-spec {'from': col, 'as': new_col}: explode a list-typed column.",
         "Fn-spec {'fn': name, 'args': [...], 'as': new_col}: apply split function.",
@@ -270,6 +274,7 @@ _REDUCE = NodeCapability(
     op="REDUCE",
     description="Groups rows by key columns and computes aggregates.",
     syntax_rules=[
+        "'input' (string) — node ID of the upstream data source.",
         "'group_by' (list of strings) — key columns; may be empty for global aggregation.",
         "'measures' (list) — each measure specifies an aggregation.",
         # ← auto-generated from _AGG_SPECS
@@ -296,6 +301,7 @@ _DISTINCT = NodeCapability(
     op="DISTINCT",
     description="Removes duplicate rows. Can deduplicate on a subset of columns.",
     syntax_rules=[
+        "'input' (string) — node ID of the upstream data source.",
         "'subset' (list of strings, optional) — columns to deduplicate on.",
         "If 'subset' is omitted or empty, all columns are used.",
     ],
@@ -311,6 +317,7 @@ _SORT = NodeCapability(
     op="SORT",
     description="Sorts rows by one or more columns.",
     syntax_rules=[
+        "'input' (string) — node ID of the upstream data source.",
         "'by' is a list of {key: col, order: ASC|DESC} objects.",
         "SORT does not change the schema or row count.",
     ],
@@ -326,6 +333,7 @@ _TOPK = NodeCapability(
     op="TOPK",
     description="Returns the top-k rows sorted by specified columns.",
     syntax_rules=[
+        "'input' (string) — node ID of the upstream data source.",
         "'by' is a list of {key, order} objects (same format as SORT).",
         "'k' (int) — maximum number of rows to return.",
         "TOPK does not change the schema.",
@@ -341,6 +349,7 @@ _LIMIT = NodeCapability(
     op="LIMIT",
     description="Returns the first n rows in the current order.",
     syntax_rules=[
+        "'input' (string) — node ID of the upstream data source.",
         "'n' (int) — maximum number of rows to return.",
         "LIMIT does not sort — use SORT or TOPK before LIMIT if order matters.",
     ],

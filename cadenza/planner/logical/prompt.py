@@ -94,6 +94,11 @@ class PromptBuilder:
             "- Every CATALOG node 'bind' slot key must match the operator's declared bindings.",
             "- Node ids must be unique strings (e.g. 'n0', 'n1', ...).",
             "- 'output' must be the id of the last node.",
+            "- FILTER is for exact/literal predicates only (numeric comparisons, substring match).",
+            "  For semantic/fuzzy/meaning-based tasks (sentiment, classification, similarity, "
+            "relevance, topic detection), you MUST use a CATALOG operator instead.",
+            "- When the intent requires understanding meaning, always plan: "
+            "SCAN → CATALOG(appropriate operator) → FILTER on the operator's output column.",
         ]
 
         return "\n".join(parts)

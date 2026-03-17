@@ -29,7 +29,9 @@ from cadenza.resource.base_resource import BaseAPIResource, DictCompatibleModel
 
 
 class LLMResourceInput(DictCompatibleModel):
-    text: str = Field(..., description="User prompt text to send to the LLM.")
+    text: str = Field(default="", description="User prompt text to send to the LLM.")
+    prompt: str = Field(default="", description="Operator-prepared prompt (takes priority over text).")
+    system_message: str = Field(default="", description="Optional system message for the LLM.")
 
 
 class LLMResourceOutput(DictCompatibleModel):
@@ -76,9 +78,14 @@ class LLMAdapterResource(BaseAPIResource[LLMResourceInput, LLMResourceOutput]):
     def _predict_batch_impl(
         self, inputs: List[LLMResourceInput]
     ) -> List[LLMResourceOutput]:
-        batch = [
-            [Message(role="user", content=inp.text)] for inp in inputs
-        ]
+        batch = []
+        for inp in inputs:
+            user_content = inp.prompt if inp.prompt else inp.text
+            messages: list[Message] = []
+            if inp.system_message:
+                messages.append(Message(role="system", content=inp.system_message))
+            messages.append(Message(role="user", content=user_content))
+            batch.append(messages)
         result = self._adapter.generate(batch)
         # Accumulate the Usage.cost populated by the adapter (adapter owns pricing)
         self._accumulated_cost_usd += result.usage.cost

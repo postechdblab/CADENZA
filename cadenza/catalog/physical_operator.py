@@ -23,10 +23,13 @@ Architecture:
 
 from __future__ import annotations
 
+import logging
 import traceback
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Callable, Literal, Optional
+
+logger = logging.getLogger(__name__)
 
 import numpy as np
 import pandas as pd
@@ -405,9 +408,14 @@ class PhysicalOperator:
             for stage in self.stages:
                 if not isinstance(stage, EnrichmentStage):
                     break
-                out_df, _ = stage.run(working_df, params, rm)
-                for col in out_df.columns:
-                    working_df[col] = out_df[col].values
+                try:
+                    out_df, _ = stage.run(working_df, params, rm)
+                    for col in out_df.columns:
+                        working_df[col] = out_df[col].values
+                except Exception:
+                    logger.warning(
+                        "EnrichmentStage (%s) failed, skipping.", stage.role,
+                    )
 
             # ── Step 2: Router — assign start stage per row ───────────────────
             routable = [s for s in self.stages if not isinstance(s, EnrichmentStage)]
@@ -435,9 +443,20 @@ class PhysicalOperator:
                     continue
 
                 eligible_df = working_df.iloc[eligible]
-                out_df, quality = stage.run(eligible_df, params, rm)
-
                 is_last = (stage_idx == n_routable - 1)
+
+                try:
+                    out_df, quality = stage.run(eligible_df, params, rm)
+                except Exception:
+                    if is_last:
+                        raise  # last stage failure must propagate
+                    # Stage failed (e.g. missing local model resource).
+                    # Cascade all eligible rows to the next stage.
+                    logger.warning(
+                        "Stage %d (%s) failed, cascading %d rows to next stage.",
+                        stage_idx, stage.role, len(eligible),
+                    )
+                    continue
 
                 if stage.cascadable and not is_last:
                     cascade_t = float(params.get(f"cascade_t{stage_idx}", 0.5))

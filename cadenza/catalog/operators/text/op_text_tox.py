@@ -11,11 +11,9 @@ Stages:
 """
 from __future__ import annotations
 
-import json
-import re
-
 import pandas as pd
 
+from cadenza.catalog.operators._parse import parse_json_object
 from cadenza.catalog.physical_operator import (
     AlwaysStage,
     BinaryStage,
@@ -82,8 +80,7 @@ def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFr
     is_toxic_list, top_label_list, score_list = [], [], []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         try:
-            m = re.search(r"\{.*\}", str(resp), re.DOTALL)
-            obj = json.loads(m.group(0)) if m else {}
+            obj = parse_json_object(resp)
             it = bool(obj.get("is_toxic", False))
             tl = _normalise_label(str(obj.get("top_label", "NON_TOXIC")))
             if tl not in _VALID_LABELS:

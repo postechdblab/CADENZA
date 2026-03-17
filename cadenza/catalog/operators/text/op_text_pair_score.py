@@ -11,12 +11,10 @@ Stages:
 """
 from __future__ import annotations
 
-import json
-import re
-
 import numpy as np
 import pandas as pd
 
+from cadenza.catalog.operators._parse import parse_json_object
 from cadenza.catalog.physical_operator import (
     AlwaysStage,
     ScoreStage,
@@ -83,8 +81,7 @@ def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFr
 
     for i, resp in enumerate(raw.get("response", pd.Series(dtype=str)).fillna("")):
         try:
-            m = re.search(r"\{.*\}", str(resp), re.DOTALL)
-            obj = json.loads(m.group(0)) if m else {}
+            obj = parse_json_object(resp)
             sc = float(obj.get("score", -1))
             if 0.0 <= sc <= 1.0:
                 scores.append(sc)

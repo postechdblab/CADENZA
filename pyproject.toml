@@ -138,4 +138,5 @@ python_classes = "Test*"
 python_functions = "test_*"
 markers = [
     "integration: marks tests requiring real model weights (deselect with '-m \"not integration\"')",
+    "azure: marks tests requiring a live Azure OpenAI connection (deselect with '-m \"not azure\"')",
 ]
