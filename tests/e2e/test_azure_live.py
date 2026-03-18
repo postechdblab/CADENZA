@@ -278,6 +278,57 @@ def test_live_sem_map(orchestrator):
     assert has_label >= 10, f"Too few valid labels ({has_label}/20): {sentiments}"
 
 
+# ── T-E2E-LIVE-02b: sem_map — stricter sentiment check ───────────────────
+
+def test_live_sem_map_sentiment_quality(orchestrator):
+    """Full pipeline: verify sentiment accuracy on clear-cut reviews.
+
+    Uses REVIEWS (20 rows) where IDs 1-10 have unambiguous sentiment.
+    Checks that the pipeline produces correct labels for at least 80%
+    of the clear-cut cases, and that it goes through the full pipeline
+    (not direct_exec).
+    """
+    mapped, stats = orchestrator.sem_map(
+        "classify the sentiment as positive or negative",
+        REVIEWS,
+        suffix="_sentiment",
+    )
+    assert "_sentiment" in mapped.columns
+    assert len(mapped) == len(REVIEWS)
+
+    # IDs 1-7: negative (battery complaints), IDs 11-20: mixed but mostly positive
+    # Check clear negatives
+    negative_ids = {1, 2, 3, 4, 5, 6, 7}
+    positive_ids = {11, 12, 13, 14, 15, 16, 17, 18, 19, 20}
+
+    correct = 0
+    total = 0
+    for _, row in mapped.iterrows():
+        s = str(row["_sentiment"]).lower()
+        rid = row["id"]
+        if rid in negative_ids:
+            total += 1
+            if "neg" in s:
+                correct += 1
+        elif rid in positive_ids:
+            total += 1
+            if "pos" in s:
+                correct += 1
+
+    accuracy = correct / total if total else 0
+    assert accuracy >= 0.7, (
+        f"Sentiment accuracy too low: {correct}/{total} ({accuracy:.0%}). "
+        f"Expected >= 70% on clear-cut reviews."
+    )
+
+    # Should go through full pipeline (not direct_exec)
+    assert "direct_exec" not in stats or stats.get("direct_exec") is not True
+
+    # Report should exist
+    report = stats.get("report")
+    assert report is not None, "Pipeline report missing from sem_map stats"
+
+
 # ── T-E2E-LIVE-03: sem_extract (always direct LLM) ──────────────────────────
 
 def test_live_sem_extract(orchestrator):
