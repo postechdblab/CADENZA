@@ -162,11 +162,12 @@ class GenerationTokenF1Evaluator:
         """
         if self.target_col in df.columns:
             return self.target_col
-        # Find new columns (not track id, not common input names)
-        skip = {TRACK_ID_COL, "id", "text", "input", "description"}
+        # Find new columns (not track id, not common input/auxiliary names)
+        skip = {TRACK_ID_COL, "id", "text", "input", "description",
+                "score", "all_scores", "top_score", "response"}
         candidates = [c for c in df.columns if c not in skip]
         if candidates:
-            return candidates[-1]  # last new column is typically the operator output
+            return candidates[0]  # first new column is typically the main operator output
         return self.target_col  # will raise KeyError downstream
 
     def __call__(self, prediction: pd.DataFrame, ground_truth: pd.DataFrame) -> float:
