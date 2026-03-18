@@ -97,25 +97,25 @@ class GenerationAccuracyEvaluator:
         self.gt_col = ground_truth_col if ground_truth_col else target_col
 
     def __call__(self, prediction: pd.DataFrame, ground_truth: pd.DataFrame) -> float:
-        merged = pd.merge(
-            prediction[[TRACK_ID_COL, self.target_col]],
-            ground_truth[[TRACK_ID_COL, self.gt_col]],
-            on=TRACK_ID_COL,
-            suffixes=("_pred", "_gt"),
-            how="inner",
-        )
+        try:
+            pred_slice = prediction[[TRACK_ID_COL, self.target_col]].rename(
+                columns={self.target_col: "_pred_val"}
+            )
+            gt_slice = ground_truth[[TRACK_ID_COL, self.gt_col]].rename(
+                columns={self.gt_col: "_gt_val"}
+            )
+            merged = pd.merge(pred_slice, gt_slice, on=TRACK_ID_COL, how="inner")
+        except KeyError:
+            return 0.0
 
         if merged.empty:
             return 0.0
-
-        pred_col = f"{self.target_col}_pred"
-        gt_col = f"{self.gt_col}_gt"
 
         def normalize(text: str) -> str:
             return str(text).strip().lower()
 
         matches = merged.apply(
-            lambda row: normalize(row[pred_col]) == normalize(row[gt_col]),
+            lambda row: normalize(row["_pred_val"]) == normalize(row["_gt_val"]),
             axis=1,
         )
         return float(matches.mean())
@@ -176,24 +176,23 @@ class GenerationTokenF1Evaluator:
         pred_target = self._resolve_target_col(prediction)
 
         try:
-            merged = pd.merge(
-                prediction[[TRACK_ID_COL, pred_target]],
-                ground_truth[[TRACK_ID_COL, self.gt_col]],
-                on=TRACK_ID_COL,
-                suffixes=("_pred", "_gt"),
-                how="inner",
+            # Rename to fixed names before merge to avoid suffix issues
+            # when pred_target != gt_col (suffixes only apply on name clash)
+            pred_slice = prediction[[TRACK_ID_COL, pred_target]].rename(
+                columns={pred_target: "_pred_val"}
             )
+            gt_slice = ground_truth[[TRACK_ID_COL, self.gt_col]].rename(
+                columns={self.gt_col: "_gt_val"}
+            )
+            merged = pd.merge(pred_slice, gt_slice, on=TRACK_ID_COL, how="inner")
         except KeyError:
             return 0.0
 
         if merged.empty:
             return 0.0
 
-        pred_col = f"{pred_target}_pred"
-        gt_col = f"{self.gt_col}_gt"
-
         f1_scores = merged.apply(
-            lambda row: self._compute_f1(row[pred_col], row[gt_col]),
+            lambda row: self._compute_f1(row["_pred_val"], row["_gt_val"]),
             axis=1,
         )
         return float(f1_scores.mean())

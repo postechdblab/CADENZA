@@ -220,12 +220,12 @@ def test_ev_12_retrieval_f1_missing_track_id_raises_keyerror():
         RetrievalF1Evaluator()(pred, gt)
 
 
-def test_ev_12_generation_accuracy_missing_track_id_raises():
+def test_ev_12_generation_accuracy_missing_track_id_returns_zero():
     pred = pd.DataFrame({"answer": ["Paris"]})
     gt   = _df([0], answer=["Paris"])
     ev = GenerationAccuracyEvaluator(target_col="answer")
-    with pytest.raises(KeyError):
-        ev(pred, gt)
+    # Missing TRACK_ID_COL gracefully returns 0.0 instead of crashing
+    assert ev(pred, gt) == 0.0
 
 
 # ── T-EV-13 ───────────────────────────────────────────────────────────────────
