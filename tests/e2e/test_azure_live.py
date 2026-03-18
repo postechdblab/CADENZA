@@ -398,6 +398,132 @@ def test_live_sem_join(orchestrator, live_config):
     assert "product:left" in joined.columns or "product" in joined.columns
 
 
+# ── T-E2E-LIVE-06b: sem_join — sentiment matching (20x20) ────────────────────
+
+PHONE_REVIEWS_NEG = pd.DataFrame({
+    "rid": list(range(1, 11)),
+    "review": [
+        "Battery dies by noon, terrible.",
+        "Phone overheats and battery drains fast.",
+        "Can't even last a short flight without dying.",
+        "The phone crashes every time I open the camera app.",
+        "Fingerprint sensor stopped working after a month.",
+        "Gets very hot during gaming sessions.",
+        "Screen cracked easily despite having a case.",
+        "The phone is way too heavy for its size.",
+        "Bluetooth keeps disconnecting randomly.",
+        "Speaker sounds muffled and distorted.",
+    ],
+})
+
+PHONE_REVIEWS_POS = pd.DataFrame({
+    "rid": list(range(11, 21)),
+    "review": [
+        "Amazing camera quality, love the photos.",
+        "Great screen resolution and color accuracy.",
+        "Fast shipping and great packaging.",
+        "Sleek design, very comfortable to hold.",
+        "Speakers are loud and clear, perfect for music.",
+        "Software updates have been coming regularly.",
+        "Love the wireless charging feature.",
+        "Bluetooth connection is stable and reliable.",
+        "Updates keep improving the experience.",
+        "Voice assistant is surprisingly helpful and accurate.",
+    ],
+})
+
+LAPTOP_REVIEWS_NEG = pd.DataFrame({
+    "rid": list(range(101, 111)),
+    "review": [
+        "Fan noise is unbearable during video calls.",
+        "Keyboard feels cheap and mushy.",
+        "Trackpad is too small and imprecise.",
+        "Screen has terrible viewing angles.",
+        "Charger broke after two months.",
+        "WiFi drops every few minutes.",
+        "Too slow for basic multitasking.",
+        "Build quality feels flimsy and plasticky.",
+        "The hinge is already loose after a week.",
+        "Worst webcam quality I've ever seen.",
+    ],
+})
+
+LAPTOP_REVIEWS_POS = pd.DataFrame({
+    "rid": list(range(111, 121)),
+    "review": [
+        "Incredibly fast even with 20 browser tabs.",
+        "Beautiful 4K display for content creation.",
+        "Battery lasted a full 12-hour flight.",
+        "Silent operation even under heavy load.",
+        "Best keyboard I've ever typed on.",
+        "Lightweight yet feels solid and premium.",
+        "Thunderbolt ports are super convenient.",
+        "Webcam quality is surprisingly sharp.",
+        "Runs cool even during rendering tasks.",
+        "Setup was seamless, everything just works.",
+    ],
+})
+
+# Combine: 20 phone reviews (10 neg + 10 pos), 20 laptop reviews (10 neg + 10 pos)
+ALL_PHONE = pd.concat([PHONE_REVIEWS_NEG, PHONE_REVIEWS_POS], ignore_index=True)
+ALL_LAPTOP = pd.concat([LAPTOP_REVIEWS_NEG, LAPTOP_REVIEWS_POS], ignore_index=True)
+
+
+def test_live_sem_join_sentiment(orchestrator, live_config):
+    """sem_join: match phone and laptop reviews that share the same sentiment.
+
+    Left: 20 phone reviews (10 neg + 10 pos)
+    Right: 20 laptop reviews (10 neg + 10 pos)
+    Cartesian: 400 pairs
+    Expected: neg×neg (100) + pos×pos (100) = 200 matches
+
+    We check:
+    - Joins are produced (not empty)
+    - Most matches are same-sentiment pairs (precision)
+    - Few cross-sentiment matches (neg×pos should be rare)
+    """
+    joined, stats = orchestrator.sem_join(
+        ALL_PHONE,
+        ALL_LAPTOP,
+        "match reviews that express the same sentiment (both positive or both negative)",
+        left_on_map={"review": "review"},
+        right_on_map={"review": "review"},
+        cadenza_config=live_config,
+    )
+
+    assert len(joined) >= 10, f"Too few matches: {len(joined)}"
+
+    # Check sentiment consistency of matched pairs
+    if "rid:left" in joined.columns:
+        left_col, right_col = "rid:left", "rid:right"
+    else:
+        left_col, right_col = "rid_x", "rid_y"
+
+    phone_neg = set(range(1, 11))
+    phone_pos = set(range(11, 21))
+    laptop_neg = set(range(101, 111))
+    laptop_pos = set(range(111, 121))
+
+    same_sentiment = 0
+    cross_sentiment = 0
+    for _, row in joined.iterrows():
+        l = row[left_col]
+        r = row[right_col]
+        l_neg = l in phone_neg
+        r_neg = r in laptop_neg
+        if l_neg == r_neg:  # both neg or both pos
+            same_sentiment += 1
+        else:
+            cross_sentiment += 1
+
+    total = same_sentiment + cross_sentiment
+    precision = same_sentiment / total if total else 0
+    assert precision >= 0.5, (
+        f"Same-sentiment precision too low: {same_sentiment}/{total} ({precision:.0%}). "
+        f"Expected >= 50%."
+    )
+
+
 # ── T-E2E-LIVE-07: adapter generate directly ─────────────────────────────────
 
 def test_live_adapter_generate(llm_adapter):
