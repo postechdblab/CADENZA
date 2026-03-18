@@ -98,12 +98,18 @@ class GenerationAccuracyEvaluator:
 
     def __call__(self, prediction: pd.DataFrame, ground_truth: pd.DataFrame) -> float:
         try:
-            pred_vals = prediction[self.target_col].reset_index(drop=True)
-            gt_vals = ground_truth[self.gt_col].reset_index(drop=True)
+            # Align by TRACK_ID if present (oracle GT may be shuffled)
+            if TRACK_ID_COL in prediction.columns and TRACK_ID_COL in ground_truth.columns:
+                pred_sorted = prediction.sort_values(TRACK_ID_COL).reset_index(drop=True)
+                gt_sorted = ground_truth.sort_values(TRACK_ID_COL).reset_index(drop=True)
+                pred_vals = pred_sorted[self.target_col]
+                gt_vals = gt_sorted[self.gt_col]
+            else:
+                pred_vals = prediction[self.target_col].reset_index(drop=True)
+                gt_vals = ground_truth[self.gt_col].reset_index(drop=True)
         except KeyError:
             return 0.0
 
-        # MAP operations preserve row count and order — positional comparison
         n = min(len(pred_vals), len(gt_vals))
         if n == 0:
             return 0.0
@@ -124,7 +130,8 @@ class GenerationTokenF1Evaluator:
     Better than exact-match when partial credit is appropriate:
     e.g. "Apple." vs "apple" or "Good movie" vs "A good movie".
 
-    Computes per-row token F1 then averages.
+    Computes per-row token F1 then averages. Aligns rows by TRACK_ID_COL
+    if present (handles shuffled oracle GT), else falls back to positional.
 
     Args:
         target_col:       Column in prediction DataFrame to evaluate.
@@ -174,12 +181,18 @@ class GenerationTokenF1Evaluator:
         pred_target = self._resolve_target_col(prediction)
 
         try:
-            pred_vals = prediction[pred_target].reset_index(drop=True)
-            gt_vals = ground_truth[self.gt_col].reset_index(drop=True)
+            # Align by TRACK_ID if present (oracle GT may be shuffled)
+            if TRACK_ID_COL in prediction.columns and TRACK_ID_COL in ground_truth.columns:
+                pred_sorted = prediction.sort_values(TRACK_ID_COL).reset_index(drop=True)
+                gt_sorted = ground_truth.sort_values(TRACK_ID_COL).reset_index(drop=True)
+                pred_vals = pred_sorted[pred_target]
+                gt_vals = gt_sorted[self.gt_col]
+            else:
+                pred_vals = prediction[pred_target].reset_index(drop=True)
+                gt_vals = ground_truth[self.gt_col].reset_index(drop=True)
         except KeyError:
             return 0.0
 
-        # MAP operations preserve row count and order — positional comparison
         n = min(len(pred_vals), len(gt_vals))
         if n == 0:
             return 0.0
