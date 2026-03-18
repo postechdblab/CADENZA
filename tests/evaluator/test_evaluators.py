@@ -203,9 +203,10 @@ def test_ev_11_token_f1_no_overlap():
     assert ev(pred, gt) == pytest.approx(0.0)
 
 
-def test_ev_11_token_f1_empty_merge():
-    pred = _df([0], text=["hello"])
-    gt   = _df([99], text=["hello"])
+def test_ev_11_token_f1_empty_prediction():
+    """Empty prediction returns 0.0."""
+    pred = pd.DataFrame({"text": pd.Series([], dtype=str), TRACK_ID_COL: pd.Series([], dtype=int)})
+    gt   = _df([0], text=["hello"])
     ev = GenerationTokenF1Evaluator(target_col="text")
     assert ev(pred, gt) == pytest.approx(0.0)
 
@@ -220,12 +221,12 @@ def test_ev_12_retrieval_f1_missing_track_id_raises_keyerror():
         RetrievalF1Evaluator()(pred, gt)
 
 
-def test_ev_12_generation_accuracy_missing_track_id_returns_zero():
+def test_ev_12_generation_accuracy_positional_match():
+    """Positional comparison works regardless of TRACK_ID presence."""
     pred = pd.DataFrame({"answer": ["Paris"]})
     gt   = _df([0], answer=["Paris"])
     ev = GenerationAccuracyEvaluator(target_col="answer")
-    # Missing TRACK_ID_COL gracefully returns 0.0 instead of crashing
-    assert ev(pred, gt) == 0.0
+    assert ev(pred, gt) == 1.0
 
 
 # ── T-EV-13 ───────────────────────────────────────────────────────────────────

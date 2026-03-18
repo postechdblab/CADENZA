@@ -98,27 +98,24 @@ class GenerationAccuracyEvaluator:
 
     def __call__(self, prediction: pd.DataFrame, ground_truth: pd.DataFrame) -> float:
         try:
-            pred_slice = prediction[[TRACK_ID_COL, self.target_col]].rename(
-                columns={self.target_col: "_pred_val"}
-            )
-            gt_slice = ground_truth[[TRACK_ID_COL, self.gt_col]].rename(
-                columns={self.gt_col: "_gt_val"}
-            )
-            merged = pd.merge(pred_slice, gt_slice, on=TRACK_ID_COL, how="inner")
+            pred_vals = prediction[self.target_col].reset_index(drop=True)
+            gt_vals = ground_truth[self.gt_col].reset_index(drop=True)
         except KeyError:
             return 0.0
 
-        if merged.empty:
+        # MAP operations preserve row count and order — positional comparison
+        n = min(len(pred_vals), len(gt_vals))
+        if n == 0:
             return 0.0
 
         def normalize(text: str) -> str:
             return str(text).strip().lower()
 
-        matches = merged.apply(
-            lambda row: normalize(row["_pred_val"]) == normalize(row["_gt_val"]),
-            axis=1,
+        matches = sum(
+            1 for i in range(n)
+            if normalize(str(pred_vals.iloc[i])) == normalize(str(gt_vals.iloc[i]))
         )
-        return float(matches.mean())
+        return matches / n
 
 
 class GenerationTokenF1Evaluator:
@@ -176,23 +173,18 @@ class GenerationTokenF1Evaluator:
         pred_target = self._resolve_target_col(prediction)
 
         try:
-            # Rename to fixed names before merge to avoid suffix issues
-            # when pred_target != gt_col (suffixes only apply on name clash)
-            pred_slice = prediction[[TRACK_ID_COL, pred_target]].rename(
-                columns={pred_target: "_pred_val"}
-            )
-            gt_slice = ground_truth[[TRACK_ID_COL, self.gt_col]].rename(
-                columns={self.gt_col: "_gt_val"}
-            )
-            merged = pd.merge(pred_slice, gt_slice, on=TRACK_ID_COL, how="inner")
+            pred_vals = prediction[pred_target].reset_index(drop=True)
+            gt_vals = ground_truth[self.gt_col].reset_index(drop=True)
         except KeyError:
             return 0.0
 
-        if merged.empty:
+        # MAP operations preserve row count and order — positional comparison
+        n = min(len(pred_vals), len(gt_vals))
+        if n == 0:
             return 0.0
 
-        f1_scores = merged.apply(
-            lambda row: self._compute_f1(row["_pred_val"], row["_gt_val"]),
-            axis=1,
+        f1_sum = sum(
+            self._compute_f1(str(pred_vals.iloc[i]), str(gt_vals.iloc[i]))
+            for i in range(n)
         )
-        return float(f1_scores.mean())
+        return f1_sum / n
