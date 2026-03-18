@@ -167,7 +167,7 @@ class GenerationTokenF1Evaluator:
                 "score", "all_scores", "top_score", "response"}
         candidates = [c for c in df.columns if c not in skip]
         if candidates:
-            return candidates[0]  # first new column is typically the main operator output
+            return candidates[0]
         return self.target_col  # will raise KeyError downstream
 
     def __call__(self, prediction: pd.DataFrame, ground_truth: pd.DataFrame) -> float:

@@ -423,12 +423,15 @@ class CadenzaOrchestrator:
         if result_df.empty:
             final_df[suffix] = None
         else:
-            # Find target column: prefer _INTERNAL_MAP_COL, else first new non-score column
-            target_col = _INTERNAL_MAP_COL
-            if target_col not in result_df.columns:
-                skip = set(processing_cols_with_id) | {"score", "relevant"}
-                new_cols = [c for c in result_df.columns if c not in skip]
-                target_col = new_cols[0] if new_cols else None
+            # Find target column: expect _INTERNAL_MAP_COL (instruction tells LLM to produce it)
+            target_col = _INTERNAL_MAP_COL if _INTERNAL_MAP_COL in result_df.columns else None
+            if target_col is None:
+                # Fallback: first non-input, non-auxiliary column
+                skip = set(processing_cols_with_id) | {
+                    "score", "all_scores", "top_score", "response", "input",
+                }
+                candidates = [c for c in result_df.columns if c not in skip]
+                target_col = candidates[0] if candidates else None
 
             if target_col:
                 if TRACK_ID_COL in result_df.columns:
@@ -1077,7 +1080,12 @@ class CadenzaOrchestrator:
         header = (
             "### Analytic Goal: Column Generation (Map)\n"
             "Generate an output value for each row based on the rule below.\n\n"
-            f"Transformation Rule: {base_instruction}\n"
+            f"Transformation Rule: {base_instruction}\n\n"
+            f"OUTPUT CONSTRAINT: The plan's final output MUST include a column named "
+            f"'{_INTERNAL_MAP_COL}' containing the result for each row. "
+            f"If the CATALOG operator produces a different column name, "
+            f"add a MAP node to rename it: "
+            f'adds: {{"{_INTERNAL_MAP_COL}": "<operator_output_column>"}}\n'
         )
 
         if not docs or not answers or len(docs) != len(answers):
