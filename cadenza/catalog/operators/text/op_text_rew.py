@@ -25,8 +25,30 @@ from cadenza.resource.tasks import GrammarCorrection, TextGeneration
 
 # ── specialized post-process ──────────────────────────────────────────────────
 
+_GRAMMAR_KEYWORDS = frozenset([
+    "grammar", "spelling", "typo", "correct", "proofread", "fix",
+    "punctuation", "capitalize", "capitalise",
+])
+
+
+def _is_grammar_instruction(instruction: str) -> bool:
+    """Check if the rewrite instruction is about grammar/spelling correction."""
+    words = set(instruction.lower().split())
+    return bool(words & _GRAMMAR_KEYWORDS)
+
+
 def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
-    """Extract T5-corrected text → content."""
+    """Extract T5-corrected text → content.
+
+    If the user instruction is NOT grammar-related, return None so the
+    BinaryStage cascades to the LLM which can follow arbitrary instructions.
+    """
+    instruction = str(params.get("instruction", ""))
+    if not _is_grammar_instruction(instruction):
+        # T5 grammar correction is irrelevant for this instruction → cascade to LLM
+        result["content"] = None
+        return result
+
     result["content"] = (
         raw.get("corrected_text", pd.Series(dtype=str))
         .fillna("")

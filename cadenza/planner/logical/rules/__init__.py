@@ -7,6 +7,7 @@ from cadenza.planner.logical.rules.filter_pushdown import (
 from cadenza.planner.logical.rules.filter_fusion import FilterFusionRule
 from cadenza.planner.logical.rules.sort_fusion import SortLimitFusionRule
 from cadenza.planner.logical.rules.decompose import DecomposableExtractionRule
+from cadenza.planner.logical.rules.commutative import CommutativeReorderingRule
 from cadenza.planner.logical.rules.cross_modal import CrossModalProxyRule
 
 __all__ = [
@@ -18,5 +19,6 @@ __all__ = [
     "FilterFusionRule",
     "SortLimitFusionRule",
     "DecomposableExtractionRule",
+    "CommutativeReorderingRule",
     "CrossModalProxyRule",
 ]

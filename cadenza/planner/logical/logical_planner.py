@@ -1,14 +1,20 @@
 """
 planner/logical/logical_planner.py
 ────────────────────────────────
-LogicalPlanner — converts a natural language intent into a logical Plan.
+LogicalPlanner — converts a natural language intent into seed logical Plans.
 
-Flow:
+Seed Plan Synthesis (from paper §Seed Plan Synthesis):
+  Given a semantic operator instance, the planner performs up to B_log
+  synthesis attempts; each attempt runs *draft plan synthesis* followed by
+  *plan refinement* and yields at most one seed plan.  Refinement is capped
+  by b_ref LLM-invoking verification/repair rounds.
+
+Flow per attempt:
   1. PromptBuilder  → system + user prompt
-  2. LMAdapter      → raw JSON string
+  2. LMAdapter      → raw JSON string           (draft)
   3. PlanParser     → Plan object
   4. PlanValidator  → List[ValidationError]
-     if errors → inject feedback into next user prompt → retry
+     if errors → inject feedback → retry         (refinement, up to b_ref)
 
 Exported:
     LMAdapter      (Protocol)
@@ -47,7 +53,7 @@ class LMAdapter(Protocol):
 # ── PlanningError ─────────────────────────────────────────────────────────────
 
 class PlanningError(Exception):
-    """Raised when LogicalPlanner cannot produce a valid plan after max_retries.
+    """Raised when LogicalPlanner cannot produce any valid plan.
 
     Attributes:
         last_errors : ValidationErrors from the final attempt (may be empty
@@ -68,13 +74,15 @@ class PlanningError(Exception):
 # ── LogicalPlanner ────────────────────────────────────────────────────────────
 
 class LogicalPlanner:
-    """Converts a natural language intent into a logical Plan.
+    """Converts a natural language intent into one or more seed logical Plans.
 
     Args:
         catalog     : CadenzaCatalog — operator registry for prompt + validation.
         lm          : LMAdapter — any object with complete(system, user) -> str.
         capability  : EngineCapabilitySpec — defaults to ENGINE_CAPABILITY.
-        max_retries : Maximum number of LLM calls (including the first attempt).
+        b_log       : Number of independent synthesis attempts (B_log).
+        b_ref       : Max LLM-invoking refinement rounds per attempt (b_ref).
+        use_reflexion : Whether to use LLM reflection for refinement feedback.
     """
 
     def __init__(
@@ -83,60 +91,123 @@ class LogicalPlanner:
         lm: Optional[LMAdapter] = None,
         *,
         capability: EngineCapabilitySpec = ENGINE_CAPABILITY,
-        max_retries: int = 3,
+        b_log: int = 3,
+        b_ref: int = 2,
         use_reflexion: bool = True,
         example_library: Optional[List["ExamplePlan"]] = None,
     ) -> None:
         self._catalog = catalog
         self._lm = lm
         self._capability = capability
-        self._max_retries = max_retries
+        self._b_log = b_log
+        self._b_ref = b_ref
         self._use_reflexion = use_reflexion
         self._prompt_builder = PromptBuilder(catalog, capability, example_library)
         self._parser = PlanParser()
         self._validator = PlanValidator(catalog, capability)
+
+    # ── Public API ─────────────────────────────────────────────────────────
 
     def plan(
         self,
         intent: str,
         table_schemas: Dict[str, List[str]],
     ) -> Plan:
-        """Generate a logical Plan from a natural language intent.
+        """Generate seed plans and return the first valid one.
 
-        Args:
-            intent        : Natural language task description.
-            table_schemas : {table_name: [col, ...]} — available input columns.
+        Convenience method that calls plan_candidates() and returns the first
+        result.  Raises PlanningError if no valid plan is produced.
+        """
+        plans = self.plan_candidates(intent, table_schemas)
+        if not plans:
+            raise PlanningError(
+                f"Could not produce any valid plan after {self._b_log} synthesis attempts.",
+                last_errors=self._last_errors,
+                last_raw=self._last_raw,
+            )
+        return plans[0]
 
-        Returns:
-            A valid logical Plan (TuneSpec.value = None for all tune params).
+    def plan_candidates(
+        self,
+        intent: str,
+        table_schemas: Dict[str, List[str]],
+    ) -> List[Plan]:
+        """Generate up to B_log seed plans via independent synthesis attempts.
+
+        Each attempt runs draft synthesis followed by up to b_ref refinement
+        rounds.  Returns all valid plans (may be empty).
 
         Raises:
-            PlanningError : No valid plan produced after max_retries attempts.
+            PlanningError : If no planning model is configured.
         """
         if self._lm is None:
             raise PlanningError(
                 "No planning model configured. "
-                "Set CadenzaConfig.logical.planning_model to an LLMAdapter before calling sem_filter/sem_map/sem_join."
+                "Set CadenzaConfig.logical.planning_model to an LLMAdapter "
+                "before calling sem_filter/sem_map/sem_join."
             )
 
         system = self._prompt_builder.system_prompt()
+        seeds: List[Plan] = []
+        self._last_errors: List[ValidationError] = []
+        self._last_raw: str = ""
+
+        for seed_idx in range(self._b_log):
+            logger.info("[planner] synthesis attempt %d/%d", seed_idx + 1, self._b_log)
+            plan = self._synthesize_one(
+                system, intent, table_schemas, seed_idx, prior_plans=seeds,
+            )
+            if plan is not None:
+                seeds.append(plan)
+
+        logger.info("[planner] %d/%d seed plans produced", len(seeds), self._b_log)
+        return seeds
+
+    # ── Private: single synthesis attempt ──────────────────────────────────
+
+    def _synthesize_one(
+        self,
+        system: str,
+        intent: str,
+        table_schemas: Dict[str, List[str]],
+        seed_idx: int,
+        prior_plans: Optional[List[Plan]] = None,
+    ) -> Optional[Plan]:
+        """Run one synthesis attempt: draft + up to b_ref refinement rounds.
+
+        Returns a valid Plan or None if all rounds fail.
+        """
         prior_errors: List[ValidationError] = []
         last_raw = ""
 
-        for attempt in range(self._max_retries):
+        # 1 draft + b_ref refinement rounds = (1 + b_ref) total LLM calls max
+        total_rounds = 1 + self._b_ref
+
+        for round_idx in range(total_rounds):
+            is_draft = (round_idx == 0)
+            # Only show prior plans on draft (not during refinement)
+            plans_for_prompt = prior_plans if is_draft else None
             user = self._prompt_builder.user_prompt(
-                intent, table_schemas, prior_errors or None
+                intent, table_schemas, prior_errors or None,
+                prior_plans=plans_for_prompt,
             )
 
             raw = self._lm.complete(system, user)
             last_raw = raw
-            logger.debug("[planner] attempt=%d raw=%r", attempt + 1, raw[:200])
+            phase = "draft" if is_draft else f"refine-{round_idx}"
+            logger.debug(
+                "[planner] seed=%d %s raw=%r",
+                seed_idx, phase, raw[:200],
+            )
 
             # Parse
             try:
                 candidate = self._parser.parse(raw)
             except ParseError as e:
-                logger.warning("[planner] attempt=%d parse error: %s", attempt + 1, e)
+                logger.warning(
+                    "[planner] seed=%d %s parse error: %s",
+                    seed_idx, phase, e,
+                )
                 prior_errors = [ValidationError(
                     stage=0, node_id="", error_code="PARSE_ERROR", detail=str(e),
                 )]
@@ -145,27 +216,29 @@ class LogicalPlanner:
             # Validate
             errors = self._validator.validate(candidate, table_schemas)
             if not errors:
-                logger.debug("[planner] attempt=%d valid plan", attempt + 1)
+                logger.info("[planner] seed=%d %s → valid plan", seed_idx, phase)
                 return candidate
 
             logger.warning(
-                "[planner] attempt=%d validation errors: %s",
-                attempt + 1, [e.error_code for e in errors],
+                "[planner] seed=%d %s validation errors: %s",
+                seed_idx, phase, [e.error_code for e in errors],
             )
 
-            # Reflexion: ask LLM to reflect before retrying
-            if self._use_reflexion and attempt < self._max_retries - 1:
+            # Refinement: use reflexion if enabled and not last round
+            if self._use_reflexion and round_idx < total_rounds - 1:
                 prior_errors = self._reflect(system, errors, candidate=candidate)
             else:
                 prior_errors = errors
 
-        raise PlanningError(
-            f"Could not produce a valid plan after {self._max_retries} attempts.",
-            last_errors=prior_errors,
-            last_raw=last_raw,
+        logger.warning(
+            "[planner] seed=%d failed after %d rounds, last_raw=%r",
+            seed_idx, total_rounds, last_raw[:200],
         )
+        self._last_errors = prior_errors
+        self._last_raw = last_raw
+        return None
 
-    # ── Reflexion ─────────────────────────────────────────────────────────────
+    # ── Reflexion ─────────────────────────────────────────────────────────
 
     def _reflect(
         self,

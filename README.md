@@ -430,7 +430,8 @@ from cadenza.planner.physical.config import PhysicalConfig
 config = CadenzaConfig(
     logical=LogicalConfig(
         planning_model=my_llm,   # LLM used to translate intent -> execution plan
-        n_loops=3,               # max retries if plan validation fails
+        b_log=3,                 # number of independent synthesis attempts
+        b_ref=2,                 # max refinement rounds per attempt
     ),
     physical=PhysicalConfig(
         planning_lm=my_llm,      # LLM used for router synthesis (optional)

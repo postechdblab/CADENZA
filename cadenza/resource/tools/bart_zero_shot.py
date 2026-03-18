@@ -41,7 +41,7 @@ class BartZeroShotOutput(DictCompatibleModel):
 class BartZeroShotResource(BaseResource[BartZeroShotInput, BartZeroShotOutput]):
     task_spec = TextClassification.ZeroShot.default
 
-    def __init__(self, name="facebook/bart-large-mnli", resource_manager=None):
+    def __init__(self, name="MoritzLaurer/deberta-v3-large-zeroshot-v2.0", resource_manager=None):
         super().__init__(name, resource_manager)
 
     @property

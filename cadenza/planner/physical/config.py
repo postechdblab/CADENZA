@@ -16,7 +16,7 @@ class PhysicalConfig:
     # ── Bayesian Optimisation ─────────────────────────────────────────────────
     bo_n_trials: int = 5
     w_quality: float = 1.0
-    w_cost: float = 0.3
+    w_cost: float = 0.4
     w_latency: float = 0.3
     objective_term: Literal["scalar", "pareto_hv"] = "scalar"
     hv_reference: Tuple[float, float, float] = (0.0, 0.0, 0.0)

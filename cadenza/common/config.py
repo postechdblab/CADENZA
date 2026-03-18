@@ -50,13 +50,15 @@ class CommonConfig:
 @dataclass
 class LogicalConfig:
     planning_model: Optional[LLMAdapter] = None
-    n_loops:        int                  = 3
+    b_log:          int                  = 3
+    b_ref:          int                  = 2
 
     def __str__(self) -> str:
         return (
             f"  [LogicalConfig]\n"
             f"    - Planning Model : {_fmt_lm(self.planning_model)}\n"
-            f"    - Loops          : {self.n_loops}\n"
+            f"    - B_log (seeds)  : {self.b_log}\n"
+            f"    - B_ref (refine) : {self.b_ref}\n"
         )
 
 

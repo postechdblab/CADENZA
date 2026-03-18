@@ -43,3 +43,5 @@ class ExecutionResult:
 
     output: pd.DataFrame
     stats: List[NodeStat] = field(default_factory=list)
+    cascade_stats: dict = field(default_factory=dict)
+    # node_id → [{"stage_idx": int, "role": str, "rows_in": int, "accepted": int, "cascaded": int}]

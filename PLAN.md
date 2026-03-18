@@ -1,10 +1,71 @@
-# Current Milestone: Azure Live Pipeline 정상화 (sem_filter 우선)
+# Current Milestone: SemFilter 목표 성능 달성
 
 ## Goal
-Azure OpenAI 실제 연동 시 full pipeline (LogicalPlanner → PlanValidator → PhysicalPlanner → CadenzaEngine + CATALOG operators)이 정상 동작하도록 수정.
-궁극적 목표: 실험 세팅 (1.0, 0.4, 0.3), BO 20 rounds, Logical Planning 3 retries에서 정확도 >= 0.9, 낮은 latency/cost.
+Azure OpenAI 실제 연동 시 full pipeline (LogicalPlanner → PlanValidator → PhysicalPlanner → CadenzaEngine + CATALOG operators)이 정상 동작하고, **목표 성능치를 달성**하도록 수정.
 
-## Status: In Progress — sem_filter 디버깅 중
+핵심 가치: LLM에 데이터를 최대한 보내지 않으면서, 충분히 높은 Quality를 달성.
+
+## Status: In Progress — sem_filter 벤치마크 준비 완료, Azure 실행 대기
+
+---
+
+## 목표 성능치 (SemFilter, 20 rows 기준)
+
+| 지표 | 목표 | 설명 |
+|------|------|------|
+| **F1** | >= 0.85 | Precision × Recall 기반 |
+| **Recall** | >= 0.70 | 진짜 배터리 불만이 누락되지 않도록 |
+| **FP Rate** | <= 0.15 | 비배터리 리뷰가 통과하지 않도록 |
+| **Latency** | <= 300s | 전체 파이프라인 wall time (oracle + 20 BO trials + final exec) |
+| **LLM Call Ratio** | <= 50% | 전체 row 중 LLM으로 가는 비율 (cascade 효과) |
+
+### BO Weights
+- `w_quality = 1.0`, `w_cost = 0.4`, `w_latency = 0.3`
+- 목적함수: `Score = 1.0×Q - 0.4×C_norm - 0.3×L_norm`
+
+### 현실적 기대 범위 (스케일 업 시)
+
+| 지표 | 20 rows | 1000 rows |
+|------|---------|-----------|
+| F1 | 0.85-0.93 | 0.85-0.93 |
+| LLM Call Ratio | 10-30% | 10-30% |
+| 비용 절감 vs 100% LLM | 70-90% | 70-90% |
+| Latency 절감 | 60-80% | 60-80% |
+
+---
+
+## 벤치마크 스크립트
+
+```bash
+python scripts/benchmark_sem_filter.py              # 두 시나리오 모두
+python scripts/benchmark_sem_filter.py --scenario 1  # 배터리만
+python scripts/benchmark_sem_filter.py --scenario 2  # 추천 의도만
+python scripts/benchmark_sem_filter.py --dry-run     # 설정 확인만
+python scripts/benchmark_sem_filter.py -v            # 디버그 로그
+```
+
+---
+
+## 벤치마크 시나리오
+
+### Scenario 1: Battery Complaint (topic-based, 쉬운 편)
+- **Instruction**: "keep only reviews that complain about battery life"
+- **난이도**: 중 — 키워드("battery")로 어느 정도 걸러지지만, ID 6-7은 간접적
+- **데이터**: 20 rows (7 positive, 3 borderline, 10 negative)
+
+### Scenario 2: Recommendation Intent (pragmatic inference, 어려움)
+- **Instruction**: "keep only reviews where the writer would recommend this restaurant to others"
+- **난이도**: 상 — "recommend" 키워드 없음, 화용론적 추론 필요
+- **추가 난이도**: anti-recommendation(ID 7-10)은 반드시 제외해야 함
+- **데이터**: 20 rows (6 positive, 4 hard negative, 3 borderline, 7 neutral)
+
+| 체크 | Scenario 1 | Scenario 2 |
+|------|-----------|-----------|
+| F1 >= 0.85 | 필수 | 필수 |
+| Recall >= 0.70 | 필수 | 필수 |
+| FP Rate <= 0.15 | 필수 | 필수 |
+| Latency <= 60s | 필수 | 필수 |
+| Hard Neg Leak = 0 | N/A | 필수 |
 
 ---
 
@@ -12,105 +73,80 @@ Azure OpenAI 실제 연동 시 full pipeline (LogicalPlanner → PlanValidator �
 
 | 테스트 | 상태 | 경로 |
 |--------|------|------|
-| test_live_sem_filter | FAIL | full pipeline |
-| test_live_sem_map | FAIL | full pipeline |
-| test_live_sem_join | FAIL | full pipeline (내부적으로 sem_filter 사용) |
+| test_live_sem_filter | PENDING | full pipeline (20 rows) |
+| test_live_sem_map | PENDING | full pipeline (20 rows) |
+| test_live_sem_join | PENDING | full pipeline |
 | test_live_sem_extract | PASS | direct LLM |
 | test_live_sem_agg | PASS | direct LLM |
 | test_live_sem_topk | PASS | direct LLM |
 | test_live_adapter_generate | PASS | raw adapter |
 | test_live_adapter_batch | PASS | raw adapter |
 
-- direct LLM 경로 (extract, agg, topk)는 문제 없음
-- full pipeline 경로 (filter, map, join)에서 실패
-
 ---
 
-## sem_filter 디버깅 분석
+## SemFilter 파이프라인 아키텍처
 
-### Pipeline 흐름
-```
-Intent: "keep only reviews that complain about battery life"
-Table: reviews (id, text) — 6 rows
-```
-
-1. **LogicalPlanner** (LLM) → Plan JSON 생성
-2. **PlanValidator** → 컬럼/카탈로그/capability 검증
-3. **PhysicalPlanner** → tune 파라미터 최적화 (BO)
-4. **CadenzaEngine** → Plan 실행 (SCAN → CATALOG → FILTER)
-
-### LLM이 생성하는 Plan (수정 전 실제 관찰)
+### 이상적인 LLM 생성 Plan
 ```json
 {
   "nodes": [
     {"id": "n0", "op": "SCAN", "table": "input"},
-    {"id": "n1", "op": "CATALOG", "name": "OpTextCls",
+    {"id": "n1", "op": "CATALOG", "name": "OpTextRelevance",
      "input": "n0", "bind": {"input": "text"},
-     "op_params": {"labels": ["battery", "negative"]}},
+     "op_params": {"query": "reviews that complain about battery life"}},
     {"id": "n2", "op": "FILTER", "input": "n1",
-     "where": "cls_label = 'battery'"}
+     "where": "relevant == True"}
   ],
   "output": "n2"
 }
 ```
 
-### 발견된 문제점 & 수정 상태
-
-#### Issue 1: `=` vs `==` (FILTER predicate)
-- **증상**: `df.eval("label = 'battery'")` → pandas SyntaxError
-- **원인**: LLM이 SQL-style `=`를 생성하지만 pandas eval은 `==` 필요
-- **수정**: `exprs.py`의 `_apply_filter()`에 `_normalize_eq()` 추가
-  - Regex: `(?<![=!<>])=(?!=)` → `==` 변환
-  - `>=`, `<=`, `!=`, `==` 는 건드리지 않음
-- **상태**: ✅ 수정 완료
-
-#### Issue 2: 잘못된 컬럼명 참조 (FILTER → CATALOG output)
-- **증상**: FILTER에서 `cls_label` 참조하지만 OpTextCls 출력은 `label`
-- **원인 분석**:
-  - OpTextCls outputs: `label` (string), `score` (float)
-  - `output_prefix` 없으면: upstream 컬럼 = `[id, text, label, score]`
-  - `output_prefix='cls_'` 있으면: upstream 컬럼 = `[id, text, cls_label, cls_score]`
-  - LLM이 `cls_label`을 쓰면서 `output_prefix`를 생략 → 컬럼 불일치
-- **수정 1**: PlanValidator stage 2에 FILTER 컬럼 검증 추가
-  - `_extract_filter_columns()`: where 절에서 비교 연산자 주변의 식별자 추출
-  - 잘못된 컬럼 참조 시 에러 메시지에 available columns 포함 → retry loop에서 LLM이 수정 가능
-- **수정 2**: `prompt.py` Rules에 컬럼 명명 규칙 추가
-  - "CATALOG output columns are named exactly as listed in 'outputs'"
-  - "output_prefix='cls_' + output 'label' → column 'cls_label'"
-  - "FILTER 'where' must use '==' for equality (not '=')"
-- **상태**: ✅ 수정 완료 (Validator + Prompt)
-
-#### Issue 3: Cascade stage failure handling
-- **증상**: 첫 번째 stage (BartZeroShot 로컬 모델 없음) 실패 시 전체 operator 실패
-- **원인**: `physical_operator.py`에서 stage exception이 전파됨
-- **수정**: non-last stage exception catch + cascade to next stage
-  - Last stage 실패는 여전히 raise (fallback 없으므로)
-- **상태**: ✅ 수정 완료 (이전 커밋 5c04490)
-
-#### Issue 4: LLM Bridge가 prompt/system_message 미지원
-- **증상**: Operator가 `prompt`, `system_message` 컬럼 생성하지만 Bridge가 `text`만 처리
-- **수정**: `LLMResourceInput`에 `prompt`, `system_message` 필드 추가, `_predict_batch_impl`에서 우선 사용
-- **상태**: ✅ 수정 완료 (이전 커밋 5c04490)
-
-#### Issue 5: LLM이 FILTER를 semantic task에 사용
-- **증상**: "keep reviews about battery" → `FILTER(where="contains(text, 'battery')")` (의미 기반이 아닌 literal match)
-- **수정**: prompt.py에 규칙 추가 — semantic task는 반드시 CATALOG operator 사용
-- **상태**: ✅ 수정 완료 (이전 커밋 5c04490)
-
-#### Issue 6: capability.py에 `input` 필드 문서 누락
-- **증상**: LLM이 FILTER, MAP 등에서 `input` 필드 생략
-- **수정**: FILTER, MAP, FLAT_MAP, PROJECT, REDUCE, DISTINCT, SORT, TOPK, LIMIT syntax_rules에 `input` 필드 추가
-- **상태**: ✅ 수정 완료 (이전 커밋 5c04490)
+### Cascade 실행 흐름
+```
+20 rows → Router → Stage 0 (NLI DeBERTa, 로컬)
+                       ├─ score >= cascade_t → ACCEPT (무료, 빠름)
+                       └─ score < cascade_t  → Stage 1 (LLM, 비쌈)
+                                                  └─ ACCEPT all
+→ FILTER(relevant == True) → 최종 결과
+```
 
 ---
 
-## 아직 확인 필요한 사항
+## 수정 이력
 
-### sem_filter 잔여 이슈
-- [ ] LLM retry loop이 validator 에러를 받고 실제로 수정된 plan을 생성하는지 확인
-- [ ] OpTextCls GP stage (LLM JSON classification)가 정상 동작하는지 확인
-- [ ] FILTER 실행이 올바른 행을 필터링하는지 확인
-- [ ] 전체 e2e 테스트 통과 여부 확인 (Azure 연결 시)
+### 수정 완료 (Issues 1-12)
+
+| # | Issue | 수정 | 파일 |
+|---|-------|------|------|
+| 1 | `=` vs `==` FILTER | `_normalize_eq()` | `exprs.py` |
+| 2 | FILTER 컬럼명 불일치 | Validator + Prompt | `plan_validator.py`, `prompt.py` |
+| 3 | Cascade stage failure | non-last catch + cascade | `physical_operator.py` |
+| 4 | LLM Bridge prompt 미지원 | `prompt`/`system_message` 필드 | `bridges.py` |
+| 5 | Semantic FILTER 대신 literal | Prompt 규칙 추가 | `prompt.py` |
+| 6 | `input` 필드 문서 누락 | syntax_rules 추가 | `capability.py` |
+| 7 | `w_cost` 기본값 0.3→0.4 | Config 수정 | `physical/config.py` |
+| 8 | **oracle_model 미설정 → BO가 blind** | Config에 oracle_model 추가 | `test_azure_live.py`, benchmark |
+| 9 | **bo_n_trials=5 → 20** | Config 수정 | `test_azure_live.py`, benchmark |
+| 10 | **auto_discover=False → cascade 무효화** | `auto_discover=True` | `test_azure_live.py`, benchmark |
+| 11 | **Optimizer HV curve 인덱싱 버그** | idx로 변경 | `optimizer.py` |
+| 12 | **_normalize_eq string literal 손상** | 따옴표 내부 보호 | `exprs.py` |
+
+### Issue 8 상세 (Critical)
+oracle_model이 None이면 → ground_truth_data가 생성 안 됨 → BO가 EmptyGroundTruthPenaltyEvaluator 사용
+→ **행을 반환할수록 패널티 증가** → BO가 "모든 행 거부"를 최적해로 학습.
+oracle_model=planning_adapter (GPT-4.1)로 설정하여 ground truth 생성 활성화.
+
+### Issue 10 상세 (Critical)
+auto_discover=False → NLI DeBERTa 미등록 → Stage 0 항상 실패 → 모든 행이 LLM으로 cascade
+→ cascade 효과 없음, 비용 절감 불가. auto_discover=True로 변경하여 로컬 모델 활성화.
+
+### sem_filter 잔여 확인 사항
+- [ ] LLM이 올바른 CATALOG operator를 선택하는지
+- [ ] NLI DeBERTa 모델 다운로드 + 로드 성공
+- [ ] FILTER `relevant == True` 실행이 올바른 행 필터링
+- [ ] BO가 cascade_t를 유의미하게 튜닝하는지 (NLI 로컬 + LLM 혼합)
+- [ ] 전체 e2e 벤치마크 통과 (Azure 연결 시)
+- [ ] Scenario 2 (추천 의도) 통과
 
 ### sem_map 예상 이슈
 - `_INTERNAL_MAP_COL = "map_output"`: Orchestrator가 이 컬럼명을 기대하지만 CATALOG operator는 자체 output 컬럼명 사용
@@ -118,34 +154,13 @@ Table: reviews (id, text) — 6 rows
 
 ### sem_join 예상 이슈
 - sem_join은 내부적으로 sem_filter를 호출 → sem_filter 수정이 선행 조건
-- `orchestrator.py` line 387: `CadenzaConfig.default()` 대신 `self.config` 사용해야 함 (테스트에서 우회)
-
----
-
-## 수정된 파일 목록 (이번 세션)
-
-| 파일 | 변경 내용 |
-|------|-----------|
-| `cadenza/execution/exprs.py` | `_normalize_eq()` 추가 — `=` → `==` 변환 |
-| `cadenza/execution/plan_validator.py` | FILTER 컬럼 검증 추가 (`_extract_filter_columns`) |
-| `cadenza/planner/logical/prompt.py` | CATALOG output 컬럼 명명 규칙 + `==` 사용 규칙 추가 |
-
-## 이전 커밋 (5c04490) 수정 파일
-
-| 파일 | 변경 내용 |
-|------|-----------|
-| `cadenza/execution/capability.py` | 모든 단일 입력 노드에 `input` syntax rule 추가 |
-| `cadenza/catalog/physical_operator.py` | Stage cascade failure handling |
-| `cadenza/resource/bridges.py` | `prompt`, `system_message` 지원 |
-| `cadenza/planner/logical/prompt.py` | Semantic task → CATALOG 규칙 |
-| `tests/e2e/test_azure_live.py` | Azure live e2e 테스트 8개 |
-| `pyproject.toml` | `azure` pytest marker |
+- `orchestrator.py` line 388: sem_join에서 `CadenzaConfig.default()` 대신 `self.config` 사용해야 함 (테스트에서 우회)
 
 ---
 
 ## Next Steps
-1. Azure 연결 후 `pytest tests/e2e/test_azure_live.py::test_live_sem_filter -v -m azure` 실행
+1. Azure 연결 후 벤치마크 실행: `python scripts/benchmark_sem_filter.py -v`
 2. 실패 시 로그 분석 → 추가 수정
-3. sem_filter 통과 후 → sem_map 수정
+3. sem_filter 목표 달성 후 → sem_map 수정
 4. sem_map 통과 후 → sem_join 수정
-5. 8/8 통과 후 → 정확도/latency/cost 최적화
+5. 8/8 테스트 통과 + 벤치마크 all pass

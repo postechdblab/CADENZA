@@ -61,7 +61,7 @@ def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
             "Determine the logical relationship between the following two sentences.\n"
             f"Premise:    {row['left']}\n"
             f"Hypothesis: {row['right']}\n\n"
-            'Respond ONLY with JSON: {"label": "ENTAILMENT|CONTRADICTION|NEUTRAL", '
+            'Respond ONLY with JSON: {"label": "<ENTAILMENT or CONTRADICTION or NEUTRAL>", '
             '"score": <0.0-1.0>}'
         )
     df = df.copy()

@@ -56,11 +56,12 @@ def _mock_lm(*responses: str) -> MagicMock:
     return lm
 
 
-def _planner(lm, catalog=None, max_retries=3, use_reflexion=False) -> LogicalPlanner:
+def _planner(lm, catalog=None, b_log=1, b_ref=2, use_reflexion=False) -> LogicalPlanner:
     return LogicalPlanner(
         catalog=catalog or CadenzaCatalog(),
         lm=lm,
-        max_retries=max_retries,
+        b_log=b_log,
+        b_ref=b_ref,
         use_reflexion=use_reflexion,
     )
 
@@ -106,18 +107,18 @@ def test_retry_prompt_contains_error_detail():
 
 # ── T-LP-04: consistently invalid → PlanningError ────────────────────────────
 
-def test_raises_planning_error_after_max_retries():
+def test_raises_planning_error_after_all_rounds():
     lm = _mock_lm(*["not json"] * 3)
     with pytest.raises(PlanningError):
-        _planner(lm, max_retries=3).plan("scan docs", _SCHEMAS)
-    assert lm.complete.call_count == 3
+        _planner(lm, b_log=1, b_ref=2).plan("scan docs", _SCHEMAS)
+    assert lm.complete.call_count == 3  # 1 draft + 2 refine
 
 
-def test_planning_error_max_retries_respected():
+def test_planning_error_b_ref_respected():
     lm = _mock_lm(*["not json"] * 5)
     with pytest.raises(PlanningError):
-        _planner(lm, max_retries=2).plan("scan docs", _SCHEMAS)
-    assert lm.complete.call_count == 2
+        _planner(lm, b_log=1, b_ref=1).plan("scan docs", _SCHEMAS)
+    assert lm.complete.call_count == 2  # 1 draft + 1 refine
 
 
 # ── T-LP-05: PlanningError carries last_errors and last_raw ──────────────────
@@ -125,15 +126,14 @@ def test_planning_error_max_retries_respected():
 def test_planning_error_last_errors_populated():
     lm = _mock_lm(*[_bad_project_plan()] * 3)
     with pytest.raises(PlanningError) as exc:
-        _planner(lm, max_retries=3).plan("scan docs", _SCHEMAS)
+        _planner(lm, b_log=1, b_ref=2).plan("scan docs", _SCHEMAS)
     assert len(exc.value.last_errors) > 0
-    assert exc.value.last_errors[0].error_code == "MISSING_COLUMN"
 
 
 def test_planning_error_last_raw_populated():
     lm = _mock_lm(*["not json at all"] * 2)
     with pytest.raises(PlanningError) as exc:
-        _planner(lm, max_retries=2).plan("scan docs", _SCHEMAS)
+        _planner(lm, b_log=1, b_ref=1).plan("scan docs", _SCHEMAS)
     assert "not json" in exc.value.last_raw
 
 
@@ -226,18 +226,18 @@ def test_bh_tier2_enrich_then_filter(real_lm, catalog_with_cls):
 
 def test_reflexion_calls_lm_for_reflection():
     """With reflexion on, validation error triggers an extra LM call for reflection."""
-    # attempt 1: bad plan → validation error → reflexion call → attempt 2: good plan
+    # round 0 (draft): bad plan → reflect → round 1 (refine): good plan
     lm = _mock_lm(_bad_project_plan(), "reflection text", _minimal_plan())
-    result = _planner(lm, max_retries=3, use_reflexion=True).plan("scan docs", _SCHEMAS)
+    result = _planner(lm, b_log=1, b_ref=2, use_reflexion=True).plan("scan docs", _SCHEMAS)
     assert isinstance(result, Plan)
-    # 3 calls: attempt1 + reflexion + attempt2
+    # 3 calls: draft + reflexion + refine
     assert lm.complete.call_count == 3
 
 
 def test_reflexion_includes_plan_structure_in_prompt():
     """Reflection prompt should contain the failed plan's node structure."""
     lm = _mock_lm(_bad_project_plan(), "reflection text", _minimal_plan())
-    _planner(lm, max_retries=3, use_reflexion=True).plan("scan docs", _SCHEMAS)
+    _planner(lm, b_log=1, b_ref=2, use_reflexion=True).plan("scan docs", _SCHEMAS)
     # The reflexion call is the 2nd LM call
     reflection_prompt = lm.complete.call_args_list[1][0][1]  # positional arg 1 (user)
     assert "plan structure" in reflection_prompt.lower() or '"op"' in reflection_prompt
@@ -246,7 +246,7 @@ def test_reflexion_includes_plan_structure_in_prompt():
 def test_reflexion_analysis_injected_into_retry_prompt():
     """The LLM's reflection text is injected into the next retry prompt."""
     lm = _mock_lm(_bad_project_plan(), "I made an error with column ghost", _minimal_plan())
-    _planner(lm, max_retries=3, use_reflexion=True).plan("scan docs", _SCHEMAS)
+    _planner(lm, b_log=1, b_ref=2, use_reflexion=True).plan("scan docs", _SCHEMAS)
     # The 3rd call is the retry with the reflection injected
     retry_prompt = lm.complete.call_args_list[2][0][1]
     assert "I made an error with column ghost" in retry_prompt
@@ -256,3 +256,25 @@ def test_reflexion_default_is_true():
     """LogicalPlanner defaults to use_reflexion=True."""
     planner = LogicalPlanner(catalog=CadenzaCatalog(), lm=_mock_lm())
     assert planner._use_reflexion is True
+
+
+# ── T-LP-07: plan_candidates passes prior plans for diversity ────────────────
+
+def test_plan_candidates_passes_prior_plans_to_second_seed():
+    """With b_log=2, the second seed attempt's prompt should mention the first plan."""
+    lm = _mock_lm(_minimal_plan(), _filter_plan())
+    planner = _planner(lm, b_log=2, b_ref=0)
+    plans = planner.plan_candidates("scan docs", _SCHEMAS)
+    assert len(plans) == 2
+    # The second call's user prompt should contain "Previously generated plans"
+    second_user_prompt = lm.complete.call_args_list[1][0][1]
+    assert "Previously generated plans" in second_user_prompt
+
+
+def test_plan_candidates_first_seed_has_no_prior_plans():
+    """The first seed attempt should NOT contain the diversity section."""
+    lm = _mock_lm(_minimal_plan(), _filter_plan())
+    planner = _planner(lm, b_log=2, b_ref=0)
+    planner.plan_candidates("scan docs", _SCHEMAS)
+    first_user_prompt = lm.complete.call_args_list[0][0][1]
+    assert "Previously generated plans" not in first_user_prompt

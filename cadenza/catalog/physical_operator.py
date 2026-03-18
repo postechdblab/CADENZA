@@ -432,6 +432,7 @@ class PhysicalOperator:
             # ── Step 3: Cascade — execute routable stages in order ────────────
             remaining = list(range(len(working_df)))  # integer positions (0-based)
             result_parts: list[pd.DataFrame] = []
+            cascade_stats: list[dict] = []
 
             for stage_idx, stage in enumerate(routable):
                 if not remaining:
@@ -456,11 +457,17 @@ class PhysicalOperator:
                         "Stage %d (%s) failed, cascading %d rows to next stage.",
                         stage_idx, stage.role, len(eligible),
                     )
+                    cascade_stats.append({
+                        "stage_idx": stage_idx, "role": stage.role,
+                        "rows_in": len(eligible), "accepted": 0,
+                        "cascaded": len(eligible), "failed": True,
+                    })
                     continue
 
                 if stage.cascadable and not is_last:
                     cascade_t = float(params.get(f"cascade_t{stage_idx}", 0.5))
                     accepted = quality >= cascade_t  # bool[]
+                    n_accepted = int(accepted.sum())
 
                     if accepted.any():
                         result_parts.append(out_df.iloc[accepted])
@@ -471,11 +478,26 @@ class PhysicalOperator:
                     }
                     remaining = [p for p in remaining if p not in accepted_positions]
 
+                    cascade_stats.append({
+                        "stage_idx": stage_idx, "role": stage.role,
+                        "rows_in": len(eligible), "accepted": n_accepted,
+                        "cascaded": len(eligible) - n_accepted, "failed": False,
+                    })
+
                 else:
                     # AlwaysStage or last routable stage: accept all
                     result_parts.append(out_df)
                     eligible_set = set(eligible)
                     remaining = [p for p in remaining if p not in eligible_set]
+
+                    cascade_stats.append({
+                        "stage_idx": stage_idx, "role": stage.role,
+                        "rows_in": len(eligible), "accepted": len(eligible),
+                        "cascaded": 0, "failed": False,
+                    })
+
+            # Store cascade stats on the instance for report access
+            self.last_cascade_stats = cascade_stats
 
             if not result_parts:
                 return working_df.copy(), None

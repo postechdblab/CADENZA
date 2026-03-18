@@ -95,33 +95,55 @@ def _parse_markdown_tables(text: str, min_rows: int = 1, min_cols: int = 2) -> l
 def _parse_delimited_tables(
     text: str, min_rows: int = 2, min_cols: int = 2
 ) -> list[dict]:
-    """Parse CSV/TSV tables (consistent delimiter, ≥min_rows lines)."""
+    """Parse CSV/TSV tables (consistent delimiter, ≥min_rows lines).
+
+    Uses Python's csv module for comma-delimited text to correctly handle
+    quoted fields (e.g. ``"Smith, John",42``).
+    """
+    import csv
+    import io
+
     lines = [ln for ln in text.splitlines() if ln.strip()]
     records: list[dict] = []
     tab_idx = 0
+    seen_row_keys: set = set()  # deduplicate across delimiters
 
     for delim in ("\t", ","):
-        counts = [ln.count(delim) for ln in lines]
+        if delim == ",":
+            # Use csv module to handle quoted fields
+            parsed_lines = []
+            reader = csv.reader(io.StringIO("\n".join(lines)))
+            for row in reader:
+                parsed_lines.append(row)
+            counts = [len(row) - 1 for row in parsed_lines]
+        else:
+            parsed_lines = [[c.strip() for c in ln.split(delim)] for ln in lines]
+            counts = [ln.count(delim) for ln in lines]
+
         i = 0
-        while i < len(lines):
+        while i < len(parsed_lines):
             if counts[i] < min_cols - 1:
                 i += 1
                 continue
             n_cols = counts[i]
             j = i
-            while j < len(lines) and counts[j] == n_cols and lines[j].strip():
+            while j < len(parsed_lines) and counts[j] == n_cols:
                 j += 1
-            block = lines[i:j]
+            block = parsed_lines[i:j]
             if len(block) < min_rows:
                 i = j
                 continue
+            # Deduplicate: skip if same header was already parsed by another delimiter
+            header_key = tuple(c.strip() for c in block[0])
+            if header_key in seen_row_keys:
+                i = j
+                continue
+            seen_row_keys.add(header_key)
             # First row = header
-            header = [c.strip() for c in block[0].split(delim)]
-            cols = [c if c else f"col{k + 1}" for k, c in enumerate(header)]
-            for r_idx, row_line in enumerate(block[1:]):
-                cells = [c.strip() for c in row_line.split(delim)]
+            cols = [c.strip() if c.strip() else f"col{k + 1}" for k, c in enumerate(block[0])]
+            for r_idx, row_cells in enumerate(block[1:]):
                 for k, col in enumerate(cols):
-                    cell = cells[k] if k < len(cells) else ""
+                    cell = row_cells[k].strip() if k < len(row_cells) else ""
                     records.append({
                         "tab_idx": tab_idx,
                         "row_idx": r_idx,

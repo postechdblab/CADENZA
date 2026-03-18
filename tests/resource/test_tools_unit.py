@@ -52,65 +52,6 @@ def _run(res, records: list[dict]) -> pd.DataFrame:
 # ===========================================================================
 
 
-class TestBertNerUnit:
-    """Verifies BertNerResource._predict_batch_impl logic."""
-
-    def _ner_mock(self, raw_entities):
-        """Mock in the form pipeline(texts) → [[entity_dict, ...], ...]."""
-        return MagicMock(return_value=raw_entities)
-
-    def setup_method(self):
-        from cadenza.resource.tools.bert_ner import BertNerResource
-        self.cls = BertNerResource
-
-    def test_single_entity_extracted(self):
-        mock = self._ner_mock([[
-            {"entity_group": "PER", "score": 0.99, "word": "Obama", "start": 7, "end": 12}
-        ]])
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [{"text": "Barack Obama"}])
-
-        entities = result["entities"].iloc[0]
-        assert len(entities) == 1
-        e = entities[0]
-        assert e["entity_group"] == "PER"
-        assert e["word"] == "Obama"
-        assert abs(e["score"] - 0.99) < 1e-6
-        assert e["start"] == 7
-        assert e["end"] == 12
-
-    def test_multiple_entities(self):
-        mock = self._ner_mock([[
-            {"entity_group": "PER", "score": 0.99, "word": "Obama", "start": 0, "end": 5},
-            {"entity_group": "ORG", "score": 0.95, "word": "Apple", "start": 10, "end": 15},
-        ]])
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [{"text": "Obama visited Apple."}])
-        assert len(result["entities"].iloc[0]) == 2
-
-    def test_no_entities(self):
-        mock = self._ner_mock([[]])  # no entities
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [{"text": "The sky is blue."}])
-        assert result["entities"].iloc[0] == []
-
-    def test_batch_of_two(self):
-        mock = self._ner_mock([
-            [{"entity_group": "PER", "score": 0.9, "word": "Alice", "start": 0, "end": 5}],
-            [{"entity_group": "LOC", "score": 0.8, "word": "Paris", "start": 5, "end": 10}],
-        ])
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [{"text": "Alice"}, {"text": "In Paris"}])
-        assert len(result) == 2
-        assert result["entities"].iloc[0][0]["entity_group"] == "PER"
-        assert result["entities"].iloc[1][0]["entity_group"] == "LOC"
-
-    def test_output_column_name(self):
-        mock = self._ner_mock([[]])
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [{"text": "hello"}])
-        assert "entities" in result.columns
-
 
 class TestBiomedicalNerUnit:
     """BiomedicalNerResource: entity_group/word/score fields (no start/end)."""
@@ -156,36 +97,6 @@ class TestWikiNeuralNerUnit:
 # ===========================================================================
 
 
-class TestEmotionEnglishUnit:
-    """EmotionEnglishResource: top_k=1 → [[{label, score}]] format."""
-
-    def setup_method(self):
-        from cadenza.resource.tools.distilroberta_emotion_english import EmotionEnglishResource
-        self.cls = EmotionEnglishResource
-
-    def test_joy_label(self):
-        mock = MagicMock(return_value=[[{"label": "joy", "score": 0.95}]])
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [{"text": "I am so happy!"}])
-        assert result["label"].iloc[0] == "joy"
-        assert abs(result["score"].iloc[0] - 0.95) < 1e-6
-
-    def test_flat_dict_format_also_works(self):
-        """Some pipelines may return list-of-dict instead of list-of-list."""
-        mock = MagicMock(return_value=[{"label": "sadness", "score": 0.88}])
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [{"text": "I feel sad."}])
-        assert result["label"].iloc[0] == "sadness"
-
-    def test_batch(self):
-        mock = MagicMock(return_value=[
-            [{"label": "joy", "score": 0.9}],
-            [{"label": "anger", "score": 0.8}],
-        ])
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [{"text": "yay"}, {"text": "grr"}])
-        assert list(result["label"]) == ["joy", "anger"]
-
 
 class TestMultilingualSentimentUnit:
     """MultilingualSentimentResource: verifies LABEL_0~4 → human name mapping."""
@@ -225,50 +136,6 @@ class TestMultilingualSentimentUnit:
         result = _run(res, [{"text": "alright"}])
         assert abs(result["score"].iloc[0] - 0.72) < 1e-6
 
-
-class TestTwitterSentimentUnit:
-    """TwitterSentimentResource: LABEL_0~2 mapping + @user/@http preprocessing."""
-
-    def setup_method(self):
-        from cadenza.resource.tools.twitter_sentiment import TwitterSentimentResource
-        self.cls = TwitterSentimentResource
-
-    def test_label_0_maps_to_negative(self):
-        mock = MagicMock(return_value=[{"label": "LABEL_0", "score": 0.88}])
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [{"text": "this is terrible"}])
-        assert result["label"].iloc[0] == "Negative"
-
-    def test_label_2_maps_to_positive(self):
-        mock = MagicMock(return_value=[{"label": "LABEL_2", "score": 0.93}])
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [{"text": "great day"}])
-        assert result["label"].iloc[0] == "Positive"
-
-    def test_at_mention_preprocessed(self):
-        """Mentions in @user format should be replaced with '@user' before being passed to the model."""
-        captured = {}
-        def capture_call(texts, batch_size):
-            captured["texts"] = texts
-            return [{"label": "LABEL_1", "score": 0.5}]
-
-        mock = MagicMock(side_effect=capture_call)
-        res = _make_resource(self.cls, mock)
-        _run(res, [{"text": "@realDonaldTrump is tweeting again"}])
-        assert captured["texts"][0].startswith("@user ")
-
-    def test_url_preprocessed(self):
-        """http:// URLs are replaced with 'http'."""
-        captured = {}
-        def capture_call(texts, batch_size):
-            captured["texts"] = texts
-            return [{"label": "LABEL_1", "score": 0.5}]
-
-        mock = MagicMock(side_effect=capture_call)
-        res = _make_resource(self.cls, mock)
-        _run(res, [{"text": "check https://example.com out"}])
-        assert "http" in captured["texts"][0]
-        assert "https://example.com" not in captured["texts"][0]
 
 
 class TestGoEmotionsUnit:

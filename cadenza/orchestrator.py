@@ -21,8 +21,15 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
+from cadenza.adapters.caching import CachingLLMAdapter, InMemoryLLMCache
 from cadenza.adapters.types import Message
 from cadenza.catalog.catalog import CadenzaCatalog
+from cadenza.common.report import (
+    PipelineReport, LogicalPlanningRecord, SeedAttempt,
+    RuleExplorationRecord, PhysicalCompilationEntry,
+    OptimizationRecord, BOPlanRecord, BOTrialRecord,
+    ExecutionRecord, CascadeStageStats, SummaryRecord,
+)
 from cadenza.common.config import CadenzaConfig
 from cadenza.common.constants import TRACK_ID_COL
 from cadenza.common.physical import PhysicalPlan
@@ -86,6 +93,10 @@ class CadenzaOrchestrator:
         self.config = config or CadenzaConfig.default()
         self.rm = rm
         self._enumerator = RuleEnumerator(catalog)
+        self._llm_cache = InMemoryLLMCache(max_entries=2048)
+
+        # Wrap LLM adapters with request-level caching (matches original LOTUS behavior)
+        self._wrap_models_with_cache()
 
         # Build execution engine
         self.execution_engine = CadenzaEngine(catalog, rm=rm)
@@ -99,16 +110,38 @@ class CadenzaOrchestrator:
         self.logical_planner = LogicalPlanner(
             catalog,
             lm=lm,
-            max_retries=self.config.logical.n_loops,
+            b_log=self.config.logical.b_log,
+            b_ref=self.config.logical.b_ref,
         )
 
-        # Build physical planner
+        # Build physical planner — pass direct_exec_model for baseline profiling
+        self.config.physical._direct_exec_model = self.config.common.direct_exec_model
         self.physical_planner = PhysicalPlanner(
             catalog,
             config=self.config.physical,
             engine=self.execution_engine,
             rm=rm,
         )
+
+    def _wrap_models_with_cache(self) -> None:
+        """Wrap all configured LLM adapters with request-level caching.
+
+        The original LOTUS always had caching enabled by default. BO trials
+        often repeat the same prompts (same data, different cascade params),
+        so caching avoids redundant API calls and significantly speeds up
+        optimization.
+        """
+        def _wrap(adapter):
+            if adapter is None:
+                return None
+            if isinstance(adapter, CachingLLMAdapter):
+                return adapter
+            return CachingLLMAdapter(adapter, self._llm_cache)
+
+        if self.config.common.direct_exec_model is not None:
+            self.config.common.direct_exec_model = _wrap(self.config.common.direct_exec_model)
+        if self.config.common.oracle_model is not None:
+            self.config.common.oracle_model = _wrap(self.config.common.oracle_model)
 
     # ── Public API ────────────────────────────────────────────────────────────
 
@@ -223,13 +256,30 @@ class CadenzaOrchestrator:
 
         processing_cols_with_id = processing_cols + [TRACK_ID_COL]
 
+        # Initialize pipeline report
+        report = PipelineReport("sem_filter", instruction, df)
+
         # Synthesize oracle validation data
+        t_oracle = time.perf_counter()
         validation_data, ground_truth_data = self._synthesize_filter_validation_data(
             df=df_tracked,
             instruction=instruction,
             cols=processing_cols,
             config=config,
         )
+        oracle_latency = time.perf_counter() - t_oracle
+
+        if validation_data is not None and ground_truth_data is not None:
+            oracle_model = config.common.oracle_model
+            gt_ids = ground_truth_data[TRACK_ID_COL].tolist() if not ground_truth_data.empty else []
+            report.record_oracle(
+                model=getattr(oracle_model, "model", "unknown") if oracle_model else "none",
+                sample_size=len(validation_data),
+                total_rows=len(df),
+                n_positive=len(gt_ids),
+                positive_ids=gt_ids,
+                latency_sec=oracle_latency,
+            )
 
         # Build few-shot enriched instruction
         pos_docs, neg_docs = [], []
@@ -264,19 +314,38 @@ class CadenzaOrchestrator:
             validation_data=validation_data,
             ground_truth_data=ground_truth_data,
             config=config,
+            report=report,
         )
 
         if result_df.empty:
-            return df.iloc[:0].copy(), stats
+            final_df = df.iloc[:0].copy()
+        else:
+            surviving_ids = set(result_df[TRACK_ID_COL].tolist())
+            final_df = df_tracked[df_tracked[TRACK_ID_COL].isin(surviving_ids)].copy()
+            if TRACK_ID_COL not in df.columns:
+                final_df = final_df.drop(columns=[TRACK_ID_COL])
+            final_df = final_df.reset_index(drop=True)
 
-        surviving_ids = set(result_df[TRACK_ID_COL].tolist())
-        final_df = df_tracked[df_tracked[TRACK_ID_COL].isin(surviving_ids)].copy()
+        # Record summary
+        report.record_summary(SummaryRecord(
+            total_latency_sec=stats.get("summary", {}).get("total_latency_sec", 0),
+            latency_breakdown={k: v["latency_sec"] for k, v in stats.items() if isinstance(v, dict) and "latency_sec" in v},
+            output_rows=len(final_df),
+            input_rows=len(df),
+        ))
 
-        # Remove injected track_id if it wasn't in original df
-        if TRACK_ID_COL not in df.columns:
-            final_df = final_df.drop(columns=[TRACK_ID_COL])
+        # Save report if log_path configured
+        log_path = config.common.log_path
+        if log_path:
+            import os
+            ts = time.strftime("%Y%m%d_%H%M%S")
+            report.save(os.path.join(log_path, f"pipeline_report_{ts}.txt"), fmt="text")
+            report.save(os.path.join(log_path, f"pipeline_report_{ts}.json"), fmt="json")
 
-        return final_df.reset_index(drop=True), stats
+        # Attach report to stats for programmatic access
+        stats["report"] = report
+
+        return final_df, stats
 
     def sem_map(
         self,
@@ -349,19 +418,26 @@ class CadenzaOrchestrator:
         if result_df.empty:
             final_df[suffix] = None
         else:
-            # Find target column: prefer _INTERNAL_MAP_COL, else last new column
+            # Find target column: prefer _INTERNAL_MAP_COL, else first new non-score column
             target_col = _INTERNAL_MAP_COL
             if target_col not in result_df.columns:
-                new_cols = [c for c in result_df.columns if c not in set(processing_cols_with_id)]
-                target_col = new_cols[-1] if new_cols else None
+                skip = set(processing_cols_with_id) | {"score", "relevant"}
+                new_cols = [c for c in result_df.columns if c not in skip]
+                target_col = new_cols[0] if new_cols else None
 
-            if target_col and TRACK_ID_COL in result_df.columns:
-                map_result = result_df[[TRACK_ID_COL, target_col]].rename(columns={target_col: suffix})
-                if TRACK_ID_COL not in final_df.columns:
-                    final_df[TRACK_ID_COL] = final_df.index.tolist()
-                final_df = final_df.merge(map_result, on=TRACK_ID_COL, how="left")
-                if TRACK_ID_COL not in df.columns:
-                    final_df = final_df.drop(columns=[TRACK_ID_COL])
+            if target_col:
+                if TRACK_ID_COL in result_df.columns:
+                    map_result = result_df[[TRACK_ID_COL, target_col]].rename(columns={target_col: suffix})
+                    if TRACK_ID_COL not in final_df.columns:
+                        final_df[TRACK_ID_COL] = final_df.index.tolist()
+                    final_df = final_df.merge(map_result, on=TRACK_ID_COL, how="left")
+                    if TRACK_ID_COL not in df.columns:
+                        final_df = final_df.drop(columns=[TRACK_ID_COL])
+                elif len(result_df) == len(final_df):
+                    # Positional assignment when TRACK_ID_COL was dropped (e.g. by PROJECT)
+                    final_df[suffix] = result_df[target_col].values
+                else:
+                    final_df[suffix] = None
             else:
                 final_df[suffix] = None
 
@@ -773,16 +849,61 @@ class CadenzaOrchestrator:
         validation_data: Optional[pd.DataFrame],
         ground_truth_data: Optional[pd.DataFrame],
         config: CadenzaConfig,
+        report: Optional[PipelineReport] = None,
     ) -> Tuple[pd.DataFrame, dict]:
         stats: Dict[str, Any] = {}
 
-        # 1. Logical planning
+        # 1. Logical planning (B_log independent synthesis attempts)
         t0 = time.perf_counter()
-        logical_plan = self.logical_planner.plan(instruction, table_schemas)
-        stats["logical_planning"] = {"latency_sec": round(time.perf_counter() - t0, 4)}
+        seed_plans = self.logical_planner.plan_candidates(instruction, table_schemas)
+        if not seed_plans:
+            from cadenza.planner.logical.logical_planner import PlanningError
+            raise PlanningError(
+                f"Could not produce any valid plan after "
+                f"{self.config.logical.b_log} synthesis attempts."
+            )
+        logical_latency = round(time.perf_counter() - t0, 4)
+        stats["logical_planning"] = {
+            "latency_sec": logical_latency,
+            "n_seeds": len(seed_plans),
+        }
 
-        # 2. Rule enumeration
-        candidates = self._enumerator.enumerate(logical_plan, table_schemas)
+        if report is not None:
+            lp_record = LogicalPlanningRecord(
+                model=getattr(config.logical.planning_model, "model", "unknown"),
+                b_log=config.logical.b_log,
+                b_ref=config.logical.b_ref,
+                n_produced=len(seed_plans),
+                latency_sec=logical_latency,
+            )
+            for i, plan in enumerate(seed_plans):
+                ops = " → ".join(
+                    f"{n.op}({n.name})" if hasattr(n, "name") and n.op == "CATALOG" else n.op
+                    for n in plan.nodes
+                )
+                op_params = {}
+                for n in plan.nodes:
+                    if n.op == "CATALOG" and n.op_params:
+                        op_params = n.op_params
+                lp_record.seeds.append(SeedAttempt(
+                    seed_idx=i, phases=["draft → valid"],
+                    final_plan_summary=ops, op_params=op_params, success=True,
+                ))
+            report.record_logical_planning(lp_record)
+
+        # 2. Rule enumeration (expand each seed plan)
+        candidates = []
+        seed_candidate_counts = []
+        for seed_idx, seed in enumerate(seed_plans):
+            expanded = self._enumerator.enumerate(seed, table_schemas)
+            seed_candidate_counts.append((seed_idx, len(expanded), []))
+            candidates.extend(expanded)
+
+        if report is not None:
+            report.record_rule_exploration(RuleExplorationRecord(
+                seed_candidates=seed_candidate_counts,
+                total_candidates=len(candidates),
+            ))
 
         # 3. Physical planning
         t0 = time.perf_counter()
@@ -794,7 +915,11 @@ class CadenzaOrchestrator:
             ground_truth_data=gt_df,
             tables={_INPUT_TABLE: df},
         )
-        stats["physical_planning"] = {"latency_sec": round(time.perf_counter() - t0, 4)}
+        phys_latency = round(time.perf_counter() - t0, 4)
+        stats["physical_planning"] = {"latency_sec": phys_latency}
+
+        if report is not None:
+            self._record_optimization(report, physical_plan, config, phys_latency)
 
         # 4. Execution
         t0 = time.perf_counter()
@@ -804,7 +929,11 @@ class CadenzaOrchestrator:
             tables,
             router_fns=physical_plan.router_fns,
         )
-        stats["execution"] = {"latency_sec": round(time.perf_counter() - t0, 4)}
+        exec_latency = round(time.perf_counter() - t0, 4)
+        stats["execution"] = {"latency_sec": exec_latency}
+
+        if report is not None:
+            self._record_execution(report, physical_plan, exec_result, df, exec_latency)
 
         total = sum(v["latency_sec"] for v in stats.values())
         stats["summary"] = {"total_latency_sec": round(total, 4)}
@@ -836,14 +965,19 @@ class CadenzaOrchestrator:
         prompts = [
             [Message(
                 role="user",
-                content=f"Instruction: {instruction}\n\nRow: {json.dumps(doc, ensure_ascii=False)}",
+                content=(
+                    f"Instruction: {instruction}\n\n"
+                    f"Row: {json.dumps(doc, ensure_ascii=False)}\n\n"
+                    "Does this row satisfy the instruction? "
+                    "Answer with exactly 'true' or 'false'."
+                ),
             )]
             for doc in docs
         ]
 
         try:
             result = oracle.generate(prompts)
-            answers = ["true" in r.lower() for r in result.outputs]
+            answers = ["true" in r.strip().lower()[:20] for r in result.outputs]
             filtered_df = sample_df[[TRACK_ID_COL] + cols][answers].copy()
             return sample_df[[TRACK_ID_COL] + cols], filtered_df
         except Exception as e:
@@ -873,7 +1007,12 @@ class CadenzaOrchestrator:
         prompts = [
             [Message(
                 role="user",
-                content=f"Instruction: {instruction}\n\nRow: {json.dumps(doc, ensure_ascii=False)}",
+                content=(
+                    f"Instruction: {instruction}\n\n"
+                    f"Row: {json.dumps(doc, ensure_ascii=False)}\n\n"
+                    "Apply the instruction to this row. "
+                    "Output only the result value, nothing else."
+                ),
             )]
             for doc in docs
         ]
@@ -952,6 +1091,129 @@ class CadenzaOrchestrator:
         return header + examples
 
     # ── Helpers ───────────────────────────────────────────────────────────────
+
+    def _record_optimization(
+        self,
+        report: PipelineReport,
+        physical_plan: PhysicalPlan,
+        config: CadenzaConfig,
+        latency: float,
+    ) -> None:
+        """Populate optimization section of the report from optimizer history."""
+        plan_results = getattr(self.physical_planner, "last_plan_results", [])
+        best_idx = getattr(self.physical_planner, "last_best_idx", 0)
+
+        bo_plans: List[BOPlanRecord] = []
+        for i, result in enumerate(plan_results):
+            history = result.get("history", [])
+            # Find the operator name for this plan
+            plan_obj = result.get("plan")
+            op_name = ""
+            if plan_obj:
+                for n in plan_obj.plan.nodes:
+                    if n.op == "CATALOG" and hasattr(n, "name"):
+                        op_name = n.name
+                        break
+
+            trials = []
+            for h in history:
+                metrics = h.get("metrics", {})
+                params_nested = h.get("params", {})
+                # Flatten nested params {node_id: {param: val}} → {param: val}
+                flat_params = {}
+                for nid_params in params_nested.values():
+                    if isinstance(nid_params, dict):
+                        flat_params.update(nid_params)
+
+                trials.append(BOTrialRecord(
+                    trial_id=h.get("trial_id", 0),
+                    params=flat_params,
+                    quality=metrics.get("quality", 0),
+                    cost=metrics.get("cost", 0),
+                    latency=metrics.get("latency", 0),
+                    score=h.get("score", 0),
+                    selected=(h.get("trial_id") == result.get("selected_trial_id")),
+                ))
+
+            best_metrics = result.get("metrics", {})
+            bo_plans.append(BOPlanRecord(
+                plan_idx=i,
+                operator_name=op_name,
+                trials=trials,
+                best_trial_id=result.get("selected_trial_id", -1),
+                best_quality=best_metrics.get("quality", 0),
+                best_score=result.get("score", 0),
+            ))
+
+        winner_score = plan_results[best_idx].get("score", 0) if plan_results else 0
+
+        opt_record = OptimizationRecord(
+            baseline_cost=getattr(self.physical_planner.optimizer, "max_cost", 0),
+            baseline_latency=getattr(self.physical_planner.optimizer, "max_latency", 0),
+            objective=config.physical.objective_term,
+            weights={
+                "quality": config.physical.w_quality,
+                "cost": config.physical.w_cost,
+                "latency": config.physical.w_latency,
+            },
+            plans=bo_plans,
+            winner_idx=best_idx,
+            winner_score=winner_score,
+            total_latency_sec=latency,
+        )
+        report.record_optimization(opt_record)
+
+    def _record_execution(
+        self,
+        report: PipelineReport,
+        physical_plan: PhysicalPlan,
+        exec_result: Any,
+        input_df: pd.DataFrame,
+        latency: float,
+    ) -> None:
+        """Populate execution section of the report."""
+        plan_summary = " → ".join(
+            f"{n.op}({n.name})" if hasattr(n, "name") and n.op == "CATALOG" else n.op
+            for n in physical_plan.plan.nodes
+        )
+
+        # Collect cascade stats from execution result
+        cascade_stages = []
+        total_llm_calls = 0
+        for node_id, stage_list in getattr(exec_result, "cascade_stats", {}).items():
+            for cs in stage_list:
+                stage = CascadeStageStats(
+                    stage_idx=cs["stage_idx"],
+                    stage_role=cs["role"],
+                    rows_in=cs["rows_in"],
+                    rows_accepted=cs["accepted"],
+                    rows_cascaded=cs["cascaded"],
+                )
+                cascade_stages.append(stage)
+                if cs["role"] == "general_purpose":
+                    total_llm_calls += cs["rows_in"]
+
+        # Collect tuned params (only CATALOG nodes have tune)
+        params = {}
+        for node in physical_plan.plan.nodes:
+            if node.op == "CATALOG" and hasattr(node, "tune") and node.tune:
+                for k, v in node.tune.items():
+                    params[k] = v.effective()
+
+        output_df = exec_result.output
+        output_ids = output_df[TRACK_ID_COL].tolist() if TRACK_ID_COL in output_df.columns else []
+
+        report.record_execution(ExecutionRecord(
+            plan_summary=plan_summary,
+            params=params,
+            cascade_stages=cascade_stages,
+            total_llm_calls=total_llm_calls,
+            total_rows=len(input_df),
+            filter_in=len(input_df),
+            filter_out=len(output_df),
+            output_ids=output_ids,
+            latency_sec=latency,
+        ))
 
     def _build_tables(self, pp: PhysicalPlan, df: pd.DataFrame) -> Dict[str, pd.DataFrame]:
         """Map input df to all SCAN table names referenced in the plan."""

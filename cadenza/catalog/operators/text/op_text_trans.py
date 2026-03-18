@@ -27,17 +27,24 @@ from cadenza.resource.tasks import TextClassification, TextGeneration, Translati
 # ── FLORES language code mapping ──────────────────────────────────────────────
 
 _LANG_TO_FLORES: dict[str, str] = {
-    "en": "eng_Latn",
-    "ko": "kor_Hang",
-    "ja": "jpn_Jpan",
-    "zh": "zho_Hans",
-    "fr": "fra_Latn",
-    "es": "spa_Latn",
-    "de": "deu_Latn",
-    "ar": "arb_Arab",
-    "pt": "por_Latn",
-    "ru": "rus_Cyrl",
-    "it": "ita_Latn",
+    # Top 30 languages by web prevalence + NLLB coverage
+    "en": "eng_Latn",  "ko": "kor_Hang",  "ja": "jpn_Jpan",
+    "zh": "zho_Hans",  "fr": "fra_Latn",  "es": "spa_Latn",
+    "de": "deu_Latn",  "ar": "arb_Arab",  "pt": "por_Latn",
+    "ru": "rus_Cyrl",  "it": "ita_Latn",  "nl": "nld_Latn",
+    "pl": "pol_Latn",  "tr": "tur_Latn",  "vi": "vie_Latn",
+    "th": "tha_Thai",  "hi": "hin_Deva",  "id": "ind_Latn",
+    "ms": "zsm_Latn",  "sv": "swe_Latn",  "da": "dan_Latn",
+    "no": "nob_Latn",  "fi": "fin_Latn",  "cs": "ces_Latn",
+    "ro": "ron_Latn",  "hu": "hun_Latn",  "uk": "ukr_Cyrl",
+    "el": "ell_Grek",  "he": "heb_Hebr",  "bn": "ben_Beng",
+    "ta": "tam_Taml",  "te": "tel_Telu",  "ur": "urd_Arab",
+    "fa": "pes_Arab",  "sw": "swh_Latn",  "tl": "tgl_Latn",
+    "bg": "bul_Cyrl",  "hr": "hrv_Latn",  "sk": "slk_Latn",
+    "lt": "lit_Latn",  "lv": "lvs_Latn",  "et": "est_Latn",
+    "sr": "srp_Cyrl",  "ca": "cat_Latn",  "af": "afr_Latn",
+    "my": "mya_Mymr",  "km": "khm_Khmr",  "lo": "lao_Laoo",
+    "ne": "npi_Deva",  "si": "sin_Sinh",  "ka": "kat_Geor",
 }
 
 # Target language names for LLM prompt

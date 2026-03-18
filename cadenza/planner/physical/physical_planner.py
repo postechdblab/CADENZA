@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
@@ -107,6 +107,8 @@ class PhysicalPlanner:
 
         best_pp: Optional[PhysicalPlan] = None
         best_score: float = float("-inf")
+        best_idx: int = 0
+        self.last_plan_results: List[Dict] = []
 
         for i, pp in enumerate(physical_plans):
             logger.info(
@@ -119,10 +121,15 @@ class PhysicalPlanner:
             score = float(result.get("score", float("-inf")))
             logger.info("[PhysicalPlanner] Plan %d/%d score=%.4f", i + 1, len(physical_plans), score)
 
+            # Store per-plan results for report access
+            self.last_plan_results.append(result)
+
             if best_pp is None or score > best_score:
                 best_pp = result["plan"]
                 best_score = score
+                best_idx = i
 
+        self.last_best_idx = best_idx
         logger.info("[PhysicalPlanner] Best score=%.4f", best_score)
         assert best_pp is not None  # guaranteed: physical_plans is non-empty (checked above)
         return best_pp

@@ -50,6 +50,7 @@ from cadenza.catalog.catalog import CADENZA_CATALOG
 from cadenza.catalog.operators import register_all_operators
 from cadenza.common.config import CadenzaConfig, CommonConfig, LogicalConfig
 from cadenza.orchestrator import CadenzaOrchestrator
+from cadenza.planner.physical.config import PhysicalConfig
 from cadenza.resource.resource_manager import ResourceManager
 from openai import AzureOpenAI
 
@@ -58,32 +59,51 @@ from openai import AzureOpenAI
 
 @pytest.fixture(scope="module")
 def llm_adapter() -> AzureOpenAIChatAdapter:
+    """Execution LLM — gpt-4o-mini for classification/extraction tasks."""
     config = azure_common_config()
     client = AzureOpenAI(**config)
-    return AzureOpenAIChatAdapter(model="gpt-4o-mini", client=client)
+    return AzureOpenAIChatAdapter(model="gpt-4.1-mini", client=client)
 
 
 @pytest.fixture(scope="module")
-def live_config(llm_adapter) -> CadenzaConfig:
+def planning_adapter() -> AzureOpenAIChatAdapter:
+    """Planning LLM — gpt-4.1 for complex plan generation."""
+    config = azure_common_config()
+    client = AzureOpenAI(**config)
+    return AzureOpenAIChatAdapter(model="gpt-4.1", client=client)
+
+
+@pytest.fixture(scope="module")
+def live_config(llm_adapter, planning_adapter) -> CadenzaConfig:
     """CadenzaConfig with direct_exec DISABLED — forces full pipeline."""
     return CadenzaConfig(
         common=CommonConfig(
             direct_exec_threshold=0,
             direct_exec_model=llm_adapter,
+            oracle_model=planning_adapter,
+            sample_size=20,
         ),
         logical=LogicalConfig(
-            planning_model=llm_adapter,
-            n_loops=3,
+            planning_model=planning_adapter,
+            b_log=3,
+            b_ref=2,
+        ),
+        physical=PhysicalConfig(
+            bo_n_trials=20,
         ),
     )
 
 
 @pytest.fixture(scope="module")
 def resource_manager(llm_adapter) -> ResourceManager:
-    """ResourceManager with Azure LLM bridged as TextGeneration.default."""
+    """ResourceManager with Azure LLM bridged as TextGeneration.default.
+
+    auto_discover=True enables local NLI/BART models for cascade Stage 0.
+    If models aren't cached, first run will download them (~1.5GB).
+    """
     registry = ClientRegistry()
-    registry.register_llm("gpt-4o-mini", llm_adapter)
-    return ResourceManager(registry=registry, auto_discover=False)
+    registry.register_llm("gpt-4.1-mini", llm_adapter)
+    return ResourceManager(registry=registry, auto_discover=True)
 
 
 @pytest.fixture(scope="module")
@@ -98,14 +118,62 @@ def orchestrator(live_config, resource_manager) -> CadenzaOrchestrator:
 # ── Test data ─────────────────────────────────────────────────────────────────
 
 REVIEWS = pd.DataFrame({
-    "id": [1, 2, 3, 4, 5, 6],
+    "id": list(range(1, 21)),
     "text": [
-        "Battery dies by noon, terrible.",
-        "Amazing camera quality, love the photos.",
-        "Phone overheats and battery drains fast.",
-        "Sleek design, very comfortable to hold.",
-        "Battery lasted only 2 hours after full charge.",
-        "Great screen resolution and color accuracy.",
+        # ── Clear battery complaints (IDs 1-7) ──
+        "Battery dies by noon, terrible.",                          # 1
+        "Phone overheats and battery drains fast.",                 # 2
+        "Battery lasted only 2 hours after full charge.",           # 3
+        "Had to charge my phone three times today, unacceptable.", # 4
+        "Battery swelled up after six months of use.",              # 5
+        "Can't even last a short flight without dying.",            # 6
+        "Power consumption is awful, need a charger everywhere.",   # 7
+        # ── Borderline / ambiguous (IDs 8-10) ──
+        "Phone gets warm and seems to use a lot of power.",         # 8
+        "Decent phone overall but I wish it lasted longer.",        # 9
+        "The standby time could be better for the price.",          # 10
+        # ── Non-battery reviews (IDs 11-20) ──
+        "Amazing camera quality, love the photos.",                 # 11
+        "Sleek design, very comfortable to hold.",                  # 12
+        "Great screen resolution and color accuracy.",              # 13
+        "Speakers are loud and clear, perfect for music.",          # 14
+        "Face unlock is incredibly fast and reliable.",             # 15
+        "Software updates have been coming regularly.",             # 16
+        "The fingerprint sensor works through the screen!",         # 17
+        "Excellent build quality, feels premium.",                  # 18
+        "Night mode on the camera is stunning.",                    # 19
+        "Fast shipping and great packaging.",                       # 20
+    ],
+})
+
+# ── Recommendation-intent dataset (harder: requires inference, not keyword match)
+RESTAURANT_REVIEWS = pd.DataFrame({
+    "id": list(range(1, 21)),
+    "text": [
+        # ── Clear recommendation intent (IDs 1-6) ──
+        "Bring your friends here, you won't regret it.",                  # 1
+        "This is now my go-to spot, I keep telling everyone about it.",   # 2
+        "If you're in the area, you absolutely must try this place.",     # 3
+        "I've already booked a table for my parents next week.",          # 4
+        "Five stars, would drag anyone I know here in a heartbeat.",      # 5
+        "Best meal I've had in years — everyone needs to experience this.", # 6
+        # ── Clear anti-recommendation (IDs 7-10) ──
+        "Save your money and go somewhere else.",                         # 7
+        "I wouldn't send my worst enemy here.",                           # 8
+        "Never coming back, and I'll make sure my friends don't either.", # 9
+        "Do yourself a favor and avoid this restaurant entirely.",        # 10
+        # ── Borderline / ambiguous (IDs 11-13) ──
+        "Pretty good food but the wait was insane, hard to say.",         # 11
+        "Decent experience, though I'm not sure I'd make a special trip.", # 12
+        "The pasta was great but the service ruined it a bit.",           # 13
+        # ── Neutral, no recommendation signal (IDs 14-20) ──
+        "We visited on a Tuesday evening around 7pm.",                    # 14
+        "The restaurant is located near the central train station.",      # 15
+        "They offer a fixed lunch menu on weekdays.",                     # 16
+        "Parking is available behind the building.",                      # 17
+        "The interior was recently renovated in a modern style.",         # 18
+        "They accept reservations through their website.",                # 19
+        "The menu changes seasonally according to the chef.",             # 20
     ],
 })
 
@@ -137,13 +205,59 @@ def test_live_sem_filter(orchestrator):
         REVIEWS,
     )
     filtered_ids = set(filtered["id"].tolist())
-    # Rows 1, 3, 5 are battery complaints
-    assert len(filtered) >= 2, f"Too few rows filtered: {len(filtered)}"
-    assert len(filtered) <= 5, f"Too many rows kept: {len(filtered)}"
-    # At least one true battery complaint should be present
-    battery_ids = {1, 3, 5}
-    assert len(filtered_ids & battery_ids) >= 1, f"No battery rows found: {filtered_ids}"
+    # Clear battery complaints: IDs 1-7; borderline: 8-10; non-battery: 11-20
+    battery_ids = {1, 2, 3, 4, 5, 6, 7}
+    non_battery_ids = {11, 12, 13, 14, 15, 16, 17, 18, 19, 20}
+    # Should keep most battery complaints
+    recall = len(filtered_ids & battery_ids) / len(battery_ids)
+    assert recall >= 0.5, f"Recall too low ({recall:.2f}): {filtered_ids}"
+    # Should filter out most non-battery reviews
+    false_positives = len(filtered_ids & non_battery_ids)
+    assert false_positives <= 3, f"Too many false positives ({false_positives}): {filtered_ids & non_battery_ids}"
+    # Sanity bounds
+    assert len(filtered) >= 3, f"Too few rows: {len(filtered)}"
+    assert len(filtered) <= 14, f"Too many rows: {len(filtered)}"
     # Stats should show pipeline stages (not direct_exec)
+    assert "direct_exec" not in stats or stats.get("direct_exec") is not True
+
+
+# ── T-E2E-LIVE-01b: sem_filter — recommendation intent (harder) ──────────
+
+def test_live_sem_filter_recommend(orchestrator):
+    """Full pipeline: filter reviews that recommend the restaurant to others.
+
+    This is harder than battery-complaint filtering because:
+    - No single keyword signals recommendation (no "recommend" in any review)
+    - Requires understanding pragmatic intent, not just topic
+    - Anti-recommendations are strong negatives that must be excluded
+    - Neutral/factual reviews have zero recommendation signal
+    """
+    filtered, stats = orchestrator.sem_filter(
+        "keep only reviews where the writer would recommend this restaurant to others",
+        RESTAURANT_REVIEWS,
+    )
+    filtered_ids = set(filtered["id"].tolist())
+
+    recommend_ids = {1, 2, 3, 4, 5, 6}
+    anti_recommend_ids = {7, 8, 9, 10}
+    neutral_ids = {14, 15, 16, 17, 18, 19, 20}
+
+    # Should keep most actual recommendations
+    recall = len(filtered_ids & recommend_ids) / len(recommend_ids)
+    assert recall >= 0.5, f"Recall too low ({recall:.2f}): {filtered_ids}"
+
+    # Must NOT include anti-recommendations
+    anti_fp = len(filtered_ids & anti_recommend_ids)
+    assert anti_fp == 0, f"Anti-recommendations leaked through: {filtered_ids & anti_recommend_ids}"
+
+    # Should filter out most neutral reviews
+    neutral_fp = len(filtered_ids & neutral_ids)
+    assert neutral_fp <= 2, f"Too many neutral FPs ({neutral_fp}): {filtered_ids & neutral_ids}"
+
+    # Sanity bounds
+    assert len(filtered) >= 3, f"Too few rows: {len(filtered)}"
+    assert len(filtered) <= 12, f"Too many rows: {len(filtered)}"
+
     assert "direct_exec" not in stats or stats.get("direct_exec") is not True
 
 
@@ -158,10 +272,10 @@ def test_live_sem_map(orchestrator):
     )
     assert "_sentiment" in mapped.columns
     assert len(mapped) == len(REVIEWS)
-    # At least some should have valid labels
+    # At least half should have valid labels
     sentiments = [str(s).lower() for s in mapped["_sentiment"].tolist()]
     has_label = sum(1 for s in sentiments if "positive" in s or "negative" in s)
-    assert has_label >= 3, f"Too few valid labels: {sentiments}"
+    assert has_label >= 10, f"Too few valid labels ({has_label}/20): {sentiments}"
 
 
 # ── T-E2E-LIVE-03: sem_extract (always direct LLM) ──────────────────────────
@@ -212,7 +326,7 @@ def test_live_sem_topk(orchestrator):
     )
     assert len(result) == 2
     top_ids = set(result["id"].tolist())
-    battery_ids = {1, 3, 5}
+    battery_ids = {1, 2, 3, 4, 5, 6, 7}
     overlap = top_ids & battery_ids
     assert len(overlap) >= 1, f"Expected negative reviews, got ids {top_ids}"
 

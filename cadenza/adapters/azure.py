@@ -93,21 +93,51 @@ class AzureOpenAIChatAdapter:
 
     def generate(self, batch: list[list[Message]], **kwargs) -> GenerateResult:
         deployment = self.model.split("/")[-1]
-        outputs: list[str] = []
         usage = Usage()
 
-        for messages in batch:
-            api_messages = [_format_message(m) for m in messages]
-            resp = self._client.chat.completions.create(
-                model=deployment,
-                messages=api_messages,
-                **kwargs,
-            )
-            outputs.append(resp.choices[0].message.content or "")
-            if resp.usage:
-                usage.prompt_tokens += int(resp.usage.prompt_tokens or 0)
-                usage.completion_tokens += int(resp.usage.completion_tokens or 0)
-                usage.total_tokens += int(resp.usage.total_tokens or 0)
+        if len(batch) <= 1:
+            # Single request — no threading overhead
+            outputs: list[str] = []
+            for messages in batch:
+                api_messages = [_format_message(m) for m in messages]
+                resp = self._client.chat.completions.create(
+                    model=deployment,
+                    messages=api_messages,
+                    **kwargs,
+                )
+                outputs.append(resp.choices[0].message.content or "")
+                if resp.usage:
+                    usage.prompt_tokens += int(resp.usage.prompt_tokens or 0)
+                    usage.completion_tokens += int(resp.usage.completion_tokens or 0)
+                    usage.total_tokens += int(resp.usage.total_tokens or 0)
+        else:
+            # Parallel requests via thread pool
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+
+            def _call(idx_messages):
+                idx, messages = idx_messages
+                api_messages = [_format_message(m) for m in messages]
+                resp = self._client.chat.completions.create(
+                    model=deployment,
+                    messages=api_messages,
+                    **kwargs,
+                )
+                return idx, resp
+
+            results = [None] * len(batch)
+            with ThreadPoolExecutor(max_workers=min(len(batch), self.max_batch_size)) as pool:
+                futures = [pool.submit(_call, (i, msgs)) for i, msgs in enumerate(batch)]
+                for future in as_completed(futures):
+                    idx, resp = future.result()
+                    results[idx] = resp
+
+            outputs = []
+            for resp in results:
+                outputs.append(resp.choices[0].message.content or "")
+                if resp.usage:
+                    usage.prompt_tokens += int(resp.usage.prompt_tokens or 0)
+                    usage.completion_tokens += int(resp.usage.completion_tokens or 0)
+                    usage.total_tokens += int(resp.usage.total_tokens or 0)
 
         usage.requests = len(batch)
         return GenerateResult(outputs=outputs, usage=usage, model=self.model)

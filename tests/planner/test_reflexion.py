@@ -32,12 +32,13 @@ def _bad_plan() -> str:
     })
 
 
-def _planner(lm, use_reflexion: bool, max_retries: int = 3) -> LogicalPlanner:
+def _planner(lm, use_reflexion: bool, b_log: int = 1, b_ref: int = 2) -> LogicalPlanner:
     return LogicalPlanner(
         catalog=CadenzaCatalog(),
         lm=lm,
         use_reflexion=use_reflexion,
-        max_retries=max_retries,
+        b_log=b_log,
+        b_ref=b_ref,
     )
 
 
@@ -123,16 +124,15 @@ def test_reflexion_raises_planning_error_when_exhausted():
         _bad_plan(),   # correct (still bad) → attempt 2 exhausted
     ]
     with pytest.raises(PlanningError):
-        _planner(lm, use_reflexion=True, max_retries=2).plan("scan docs", _SCHEMAS)
+        _planner(lm, use_reflexion=True, b_log=1, b_ref=1).plan("scan docs", _SCHEMAS)
 
 
-def test_reflexion_total_call_count_bounded_by_max_retries():
-    # max_retries=3: each retry = bad + reflect + correct
-    # attempt 1: bad → no reflexion yet (first failure triggers reflect next)
-    # After max_retries=3 planning attempts, should stop
+def test_reflexion_total_call_count_bounded():
+    # b_log=1, b_ref=2, reflexion=True
+    # draft(bad) → reflect → refine(bad) → reflect → refine(bad) = 5 calls
     lm = MagicMock()
     lm.complete.side_effect = [_bad_plan()] * 10 + ["reflection"] * 10
     with pytest.raises(PlanningError):
-        _planner(lm, use_reflexion=True, max_retries=3).plan("scan docs", _SCHEMAS)
-    # Should not exceed 3 planning attempts worth of calls
-    assert lm.complete.call_count <= 7  # 3 attempts * (1 plan + 1 reflect + 1 correct) - last reflect/correct
+        _planner(lm, use_reflexion=True, b_log=1, b_ref=2).plan("scan docs", _SCHEMAS)
+    # 3 plan calls + 2 reflect calls = 5
+    assert lm.complete.call_count == 5

@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional
 from cadenza.catalog.catalog import CadenzaCatalog
 from cadenza.catalog.physical_operator import EnrichmentStage
 from cadenza.common.logical import Plan, TuneSpec
+from cadenza.common.params import IntParamSpec
 from cadenza.common.physical import PhysicalPlan
 from cadenza.planner.physical.config import PhysicalConfig
 from cadenza.planner.physical.router.router_factory import RouterFactory
@@ -90,9 +91,12 @@ class PhysicalPlanCompiler:
             for pname, spec in op.param_space.items():
                 if pname not in new_tune:
                     mid = (spec.low + spec.high) / 2.0
+                    is_int = isinstance(spec, IntParamSpec)
                     new_tune[pname] = TuneSpec(
                         default=mid,
                         range=(spec.low, spec.high),
+                        param_type="int" if is_int else "float",
+                        step=int(spec.step) if is_int else 1,
                     )
             tuned_node = node.model_copy(update={"tune": new_tune})
             new_nodes.append(tuned_node)

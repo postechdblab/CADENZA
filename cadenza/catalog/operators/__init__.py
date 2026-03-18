@@ -38,6 +38,7 @@ from cadenza.catalog.operators.text.op_text_keyphrase import make_op_text_keyphr
 from cadenza.catalog.operators.text.op_text_lang import make_op_text_lang
 from cadenza.catalog.operators.text.op_text_ner import make_op_text_ner
 from cadenza.catalog.operators.text.op_text_nli import make_op_text_nli
+from cadenza.catalog.operators.text.op_text_relevance import make_op_text_relevance
 from cadenza.catalog.operators.text.op_text_outline import make_op_text_outline
 from cadenza.catalog.operators.text.op_text_pair_score import make_op_text_pair_score
 from cadenza.catalog.operators.text.op_text_qa import make_op_text_qa
@@ -63,6 +64,7 @@ _OPERATOR_REGISTRY: Dict[str, Callable] = {
     "OpTextLang":      make_op_text_lang,
     "OpTextNER":       make_op_text_ner,
     "OpTextNLI":       make_op_text_nli,
+    "OpTextRelevance": make_op_text_relevance,
     "OpTextOutline":   make_op_text_outline,
     "OpTextPairScore": make_op_text_pair_score,
     "OpTextQA":        make_op_text_qa,

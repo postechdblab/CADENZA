@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import optuna
 import pandas as pd
 
-from cadenza.common.params import FloatParamSpec
+from cadenza.common.params import FloatParamSpec, IntParamSpec
 from cadenza.common.physical import PhysicalPlan
 from cadenza.execution.engine import CadenzaEngine
 from cadenza.planner.physical.config import PhysicalConfig
@@ -54,6 +54,51 @@ class PhysicalPlanOptimizer:
         self.config = config
         self.engine = engine
         self.rm = rm
+        self._is_profiled = False
+        self.max_cost = 1.0
+        self.max_latency = 1.0
+
+    # ── Baseline profiling ──────────────────────────────────────────────────
+
+    def _profile_baseline(self, val_df: pd.DataFrame) -> None:
+        """Estimate cost/latency baselines from a small LLM sample.
+
+        Sends 3 sample rows through the direct_exec_model to measure
+        per-row cost and latency, then scales to the full validation set.
+        These baselines are used for log-normalization in the BO objective.
+        """
+        if self._is_profiled or val_df.empty:
+            return
+
+        direct_model = getattr(self.config, "_direct_exec_model", None)
+        if direct_model is None:
+            return
+
+        from cadenza.adapters.types import Message
+        sample_df = val_df.head(min(3, len(val_df)))
+
+        start_time = time.time()
+        try:
+            prompts = [
+                [Message(role="user", content=str(row.values))]
+                for _, row in sample_df.iterrows()
+            ]
+            direct_model.generate(prompts)
+        except Exception:
+            return
+
+        sample_latency = time.time() - start_time
+        # Estimate cost from token usage (rough: $0.15/1M input + $0.60/1M output for gpt-4.1-mini)
+        scale_factor = len(val_df) / len(sample_df)
+        self.max_latency = max(sample_latency * scale_factor / 2, 0.1)
+        # Cost estimation: use latency as rough proxy scaled by typical $/s
+        self.max_cost = max(self.max_latency * 0.001, 0.0001)
+
+        self._is_profiled = True
+        logger.info(
+            "    > Baseline: MaxCost=$%.6f, MaxLat=%.2fs",
+            self.max_cost, self.max_latency,
+        )
 
     # ── Public API ────────────────────────────────────────────────────────────
 
@@ -157,9 +202,23 @@ class PhysicalPlanOptimizer:
         space_map = self._collect_param_space(pp)
 
         if not space_map:
-            logger.info("    > No tunable parameters. Skipping BO.")
+            logger.info("    > No tunable parameters. Running single evaluation.")
+            metrics = self._evaluate_plan(
+                pp, validation_data, ground_truth_data, tables=tables
+            )
+            q = float(metrics.get("quality", 0.0))
+            penalty = 10.0 if q < 0.01 else 0.0
+            score = (
+                self.config.w_quality * q
+                - self.config.w_cost * 0.0
+                - self.config.w_latency * 0.0
+                - penalty
+            )
+            logger.info(
+                "    > Single eval: Q=%.4f, Score=%.4f", q, score,
+            )
             return {
-                "plan": pp, "score": 0.0, "metrics": {},
+                "plan": pp, "score": score, "metrics": metrics,
                 "history": [], "pareto_set": [], "hv_curve": [],
                 "selected_trial_id": -1,
             }
@@ -170,8 +229,9 @@ class PhysicalPlanOptimizer:
             self.config.bo_n_trials, objective_term,
         )
 
-        log_max_cost = math.log1p(1.0)
-        log_max_latency = math.log1p(1.0)
+        self._profile_baseline(validation_data)
+        log_max_cost = math.log1p(self.max_cost)
+        log_max_latency = math.log1p(self.max_latency)
 
         def compute_norms(
             metrics: Dict[str, float]
@@ -195,9 +255,15 @@ class PhysicalPlanOptimizer:
             for nid, params_spec in space_map.items():
                 for pname, spec in params_spec.items():
                     flat_key = f"{nid}__{pname}"
-                    flat_params[flat_key] = trial.suggest_float(
-                        flat_key, float(spec.low), float(spec.high)
-                    )
+                    if isinstance(spec, IntParamSpec):
+                        flat_params[flat_key] = trial.suggest_int(
+                            flat_key, int(spec.low), int(spec.high),
+                            step=int(spec.step),
+                        )
+                    else:
+                        flat_params[flat_key] = trial.suggest_float(
+                            flat_key, float(spec.low), float(spec.high)
+                        )
             trial_pp = self._apply_optuna_params(pp, flat_params)
             metrics = self._evaluate_plan(
                 trial_pp, validation_data, ground_truth_data, tables=tables
@@ -231,6 +297,10 @@ class PhysicalPlanOptimizer:
                 from optuna.integration import BoTorchSampler
                 sampler = BoTorchSampler(n_startup_trials=n_startup, seed=42)
             except Exception:
+                logger.warning(
+                    "BoTorchSampler unavailable, falling back to TPESampler. "
+                    "Install botorch for better sample efficiency."
+                )
                 sampler = optuna.samplers.TPESampler(n_startup_trials=n_startup, seed=42)
 
             study = optuna.create_study(direction="maximize", sampler=sampler)
@@ -283,6 +353,11 @@ class PhysicalPlanOptimizer:
                 if best_t is None or u > best_u:
                     best_t, best_u = t, u
 
+            if not pareto_trials:
+                raise RuntimeError(
+                    "No completed trials in Pareto optimization. "
+                    "All trials failed during plan execution."
+                )
             selected_trial = best_t or pareto_trials[0]
             nm = (selected_trial.user_attrs or {}).get("normalized_metrics", {}) or {}
             selected_score = float(
@@ -367,7 +442,7 @@ class PhysicalPlanOptimizer:
             logger.warning("    > Failed to pretty-print trial summary: %s", e)
 
         history_logs = []
-        for t in completed:
+        for idx, t in enumerate(completed):
             history_logs.append({
                 "trial_id": t.number,
                 "score": float(
@@ -378,7 +453,7 @@ class PhysicalPlanOptimizer:
                 "normalized": (t.user_attrs or {}).get("normalized_metrics", {}),
                 "hv_point": (t.user_attrs or {}).get("hv_point", {}),
                 "is_pareto": t.number in {r["trial_id"] for r in pareto_set},
-                "hv_at_T": hv_curve[t.number] if t.number < len(hv_curve) else 0.0,
+                "hv_at_T": hv_curve[idx] if idx < len(hv_curve) else 0.0,
                 "duration_sec": (
                     (t.datetime_complete - t.datetime_start).total_seconds()
                     if t.datetime_complete and t.datetime_start else 0.0
@@ -408,16 +483,20 @@ class PhysicalPlanOptimizer:
 
     def _collect_param_space(
         self, pp: PhysicalPlan
-    ) -> Dict[str, Dict[str, FloatParamSpec]]:
-        """node_id → {param_name: FloatParamSpec} for CATALOG nodes with tune."""
-        result: Dict[str, Dict[str, FloatParamSpec]] = {}
+    ) -> Dict[str, Dict[str, Any]]:
+        """node_id → {param_name: FloatParamSpec|IntParamSpec} for CATALOG nodes with tune."""
+        from cadenza.common.params import IntParamSpec as _IntPS, FloatParamSpec as _FloatPS
+        result: Dict[str, Dict[str, Any]] = {}
         for node in pp.plan.nodes:
             if node.op != "CATALOG" or not node.tune:
                 continue
-            result[node.id] = {
-                k: FloatParamSpec(low=v.range[0], high=v.range[1])
-                for k, v in node.tune.items()
-            }
+            specs: Dict[str, Any] = {}
+            for k, v in node.tune.items():
+                if v.param_type == "int":
+                    specs[k] = _IntPS(low=int(v.range[0]), high=int(v.range[1]), step=v.step)
+                else:
+                    specs[k] = _FloatPS(low=v.range[0], high=v.range[1])
+            result[node.id] = specs
         return result
 
     def _collect_default_param_values(

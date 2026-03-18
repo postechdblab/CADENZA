@@ -40,3 +40,16 @@ def parse_first_number(text: str, default: float = 0.5) -> float:
     """
     nums = _NUM_RE.findall(str(text))
     return float(nums[0]) if nums else default
+
+
+def parse_bool(val) -> bool:
+    """Robustly parse a bool from LLM JSON output.
+
+    Handles: True, False, "true", "false", "yes", "no", 1, 0, etc.
+    Plain ``bool()`` is unsafe because ``bool("false") == True``.
+    """
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, str):
+        return val.strip().lower() in ("true", "yes", "1")
+    return bool(val)

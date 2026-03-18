@@ -96,9 +96,10 @@ def test_cfg_06_execution_batch_size_settable():
 
 # ── T-CFG-07 ──────────────────────────────────────────────────────────────────
 
-def test_cfg_07_logical_n_loops_default():
+def test_cfg_07_logical_b_log_default():
     cfg = LogicalConfig()
-    assert cfg.n_loops == 3
+    assert cfg.b_log == 3
+    assert cfg.b_ref == 2
 
 
 def test_cfg_07_logical_planning_model_default_none():

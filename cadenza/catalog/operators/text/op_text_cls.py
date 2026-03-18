@@ -60,7 +60,9 @@ def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
     """Parse LLM JSON response into label and score."""
-    valid_labels = set(params.get("labels", []))
+    valid_labels = sorted(params.get("labels", []))  # sorted for determinism
+    valid_set = set(valid_labels)
+    default_label = valid_labels[0] if valid_labels else ""
     labels, scores = [], []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         try:
@@ -68,10 +70,10 @@ def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFr
             lbl = str(obj.get("label", ""))
             sc = float(obj.get("score", 0.5))
             sc = max(0.0, min(1.0, sc))
-            if valid_labels and lbl not in valid_labels:
-                lbl = next(iter(valid_labels), lbl)
+            if valid_set and lbl not in valid_set:
+                lbl = default_label
         except Exception:
-            lbl = next(iter(valid_labels), "")
+            lbl = default_label
             sc = 0.5
         labels.append(lbl)
         scores.append(sc)

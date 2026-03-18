@@ -478,7 +478,7 @@ def build_default_catalog() -> CadenzaCatalog:
         op_type="MAP",
         modality="text",
         category="ATTRIBUTIVE",
-        description="Text classification (top-1). Output label is exactly one of const param labels (Output label must match one element of labels EXACTLY (case-sensitive). No normalization.).",
+        description="Assigns each text to one of N predefined categories (top-1). Best when the task requires distinguishing between multiple named classes. Output label is exactly one of const param labels (case-sensitive, no normalization).",
         bindings={"input": "string"},
         outputs=[
             ColumnSpec(
@@ -490,7 +490,7 @@ def build_default_catalog() -> CadenzaCatalog:
         ],
         const_params={
             "labels": StringListParamSpec(
-                item_pattern=r"^(?!(?:OTHER|OTHERS|ETC|MISC|UNKNOWN|NONE)(?:$|_))(?!(?:NOT|NO|NON|WITHOUT)(?:$|_))[A-Za-z0-9_]{1,64}$",
+                item_pattern=r"(?i)^(?!(?:OTHER|OTHERS|ETC|MISC|UNKNOWN|NONE)(?:$|_))(?!(?:NOT|NO|NON|WITHOUT)(?:$|_))[A-Za-z0-9_]{1,64}$",
                 max_items=8,
                 description=(
                     "Candidate labels for zero-shot/NLI classification. "
@@ -612,6 +612,31 @@ def build_default_catalog() -> CadenzaCatalog:
                 description="NLI label.",
                 enum=["ENTAILMENT", "CONTRADICTION", "NEUTRAL"],
                 style=UPPER_SNAKE,
+            ),
+            SCORE,
+        ],
+    ))
+
+    cat.register_logical(LogicalOpSpec(
+        name="OpTextRelevance",
+        op_type="MAP",
+        modality="text",
+        category="ASSOCIATIVE",
+        description=(
+            "Binary relevance judgment: does each text match a natural-language criterion? "
+            "Returns true/false per row. Best when the task is keep-or-discard based on meaning "
+            "(e.g. filtering, selecting, checking a condition)."
+        ),
+        bindings={"input": "string"},
+        const_params={
+            "query": StringParamSpec(
+                description="Natural language criterion to judge relevance against.",
+            ),
+        },
+        outputs=[
+            ColumnSpec(
+                "relevant", "bool",
+                description="Whether the text is relevant to the query.",
             ),
             SCORE,
         ],
@@ -818,7 +843,7 @@ def build_default_catalog() -> CadenzaCatalog:
         ],
         const_params={
             "labels": StringListParamSpec(
-                item_pattern=r"^(?!(?:OTHER|OTHERS|ETC|MISC|UNKNOWN|NONE)(?:$|_))(?!(?:NOT|NO|NON|WITHOUT)(?:$|_))[A-Za-z0-9_]{1,64}$",
+                item_pattern=r"(?i)^(?!(?:OTHER|OTHERS|ETC|MISC|UNKNOWN|NONE)(?:$|_))(?!(?:NOT|NO|NON|WITHOUT)(?:$|_))[A-Za-z0-9_]{1,64}$",
                 max_items=8,
                 description=(
                     "Candidate labels for zero-shot/NLI classification. "
@@ -1124,8 +1149,8 @@ def build_default_catalog() -> CadenzaCatalog:
         ],
     ))
 
-    if len(cat.logical_ops) != 40:
-        raise ValueError(f"Expected 40 logical ops, got {len(cat.logical_ops)}: {sorted(cat.logical_ops.keys())}")
+    if len(cat.logical_ops) != 41:
+        raise ValueError(f"Expected 41 logical ops, got {len(cat.logical_ops)}: {sorted(cat.logical_ops.keys())}")
 
     return cat
 

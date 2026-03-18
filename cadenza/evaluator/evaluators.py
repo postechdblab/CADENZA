@@ -154,19 +154,42 @@ class GenerationTokenF1Evaluator:
         rec = len(common) / len(gt_tokens)
         return 2 * (prec * rec) / (prec + rec)
 
+    def _resolve_target_col(self, df: pd.DataFrame) -> str:
+        """Find the target column in the DataFrame.
+
+        If self.target_col exists, use it.  Otherwise fall back to the first
+        column that is NOT TRACK_ID_COL and not a common input column (id, text, etc.).
+        This handles the case where a CATALOG operator produces output columns
+        with operator-specific names (e.g. 'label') instead of the generic
+        'map_output' name the orchestrator expects.
+        """
+        if self.target_col in df.columns:
+            return self.target_col
+        # Find new columns (not track id, not common input names)
+        skip = {TRACK_ID_COL, "id", "text", "input", "description"}
+        candidates = [c for c in df.columns if c not in skip]
+        if candidates:
+            return candidates[-1]  # last new column is typically the operator output
+        return self.target_col  # will raise KeyError downstream
+
     def __call__(self, prediction: pd.DataFrame, ground_truth: pd.DataFrame) -> float:
-        merged = pd.merge(
-            prediction[[TRACK_ID_COL, self.target_col]],
-            ground_truth[[TRACK_ID_COL, self.gt_col]],
-            on=TRACK_ID_COL,
-            suffixes=("_pred", "_gt"),
-            how="inner",
-        )
+        pred_target = self._resolve_target_col(prediction)
+
+        try:
+            merged = pd.merge(
+                prediction[[TRACK_ID_COL, pred_target]],
+                ground_truth[[TRACK_ID_COL, self.gt_col]],
+                on=TRACK_ID_COL,
+                suffixes=("_pred", "_gt"),
+                how="inner",
+            )
+        except KeyError:
+            return 0.0
 
         if merged.empty:
             return 0.0
 
-        pred_col = f"{self.target_col}_pred"
+        pred_col = f"{pred_target}_pred"
         gt_col = f"{self.gt_col}_gt"
 
         f1_scores = merged.apply(

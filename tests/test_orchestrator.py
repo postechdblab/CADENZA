@@ -64,7 +64,7 @@ def _make_orchestrator(
 
     # Replace auto-built components with mocks
     orch.logical_planner = MagicMock()
-    orch.logical_planner.plan.return_value = _minimal_plan()
+    orch.logical_planner.plan_candidates.return_value = [_minimal_plan()]
 
     orch.physical_planner = MagicMock()
     orch.physical_planner.plan.return_value = pp
@@ -347,7 +347,7 @@ def test_orch_14_direct_filter_keeps_true_rows():
 
     assert list(filtered["text"]) == ["good", "ok"]
     assert stats.get("direct_exec") is True
-    orch.logical_planner.plan.assert_not_called()
+    orch.logical_planner.plan_candidates.assert_not_called()
 
 
 def test_orch_14_direct_filter_removes_track_id_if_not_in_original():
@@ -373,7 +373,7 @@ def test_orch_14_direct_filter_not_triggered_above_threshold():
     orch.sem_filter("keep", df, cadenza_config=cfg)
 
     # 20 rows > threshold 10 → pipeline should be used
-    orch.logical_planner.plan.assert_called_once()
+    orch.logical_planner.plan_candidates.assert_called_once()
     model.generate.assert_not_called()
 
 
@@ -386,7 +386,7 @@ def test_orch_14_direct_filter_no_model_uses_pipeline():
 
     orch.sem_filter("keep", df, cadenza_config=cfg)
 
-    orch.logical_planner.plan.assert_called_once()
+    orch.logical_planner.plan_candidates.assert_called_once()
 
 
 # ── T-ORCH-15: direct map — below threshold uses LLM directly ────────────────
@@ -403,7 +403,7 @@ def test_orch_15_direct_map_adds_suffix_column():
     assert "_label" in mapped.columns
     assert list(mapped["_label"]) == ["greeting", "noun"]
     assert stats.get("direct_exec") is True
-    orch.logical_planner.plan.assert_not_called()
+    orch.logical_planner.plan_candidates.assert_not_called()
 
 
 def test_orch_15_direct_map_preserves_original_columns():
@@ -433,7 +433,7 @@ def test_orch_15_direct_map_not_triggered_above_threshold():
 
     orch.sem_map("classify", df, cadenza_config=cfg)
 
-    orch.logical_planner.plan.assert_called_once()
+    orch.logical_planner.plan_candidates.assert_called_once()
     model.generate.assert_not_called()
 
 

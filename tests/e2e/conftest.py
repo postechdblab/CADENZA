@@ -54,7 +54,8 @@ def _make_orchestrator(catalog: CadenzaCatalog, op_name: str) -> CadenzaOrchestr
     config = CadenzaConfig(
         logical=LogicalConfig(
             planning_model=MockLMAdapter(op_name),
-            n_loops=1,
+            b_log=1,
+            b_ref=0,
         ),
     )
     rm = MagicMock(name="rm")

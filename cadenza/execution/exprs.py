@@ -344,10 +344,21 @@ def _try_where_fn(df: pd.DataFrame, where: str) -> pd.Series | None:
 # Regex: match a single '=' that is NOT preceded or followed by another '=' or '!' or '<' or '>'
 _SINGLE_EQ_RE = re.compile(r"(?<![=!<>])=(?!=)")
 
+# Regex: match single- or double-quoted string literals (including escaped quotes)
+_STRING_LIT_RE = re.compile(r"""('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")""")
+
 
 def _normalize_eq(where: str) -> str:
-    """Convert SQL-style single '=' to pandas-compatible '=='."""
-    return _SINGLE_EQ_RE.sub("==", where)
+    """Convert SQL-style single '=' to pandas-compatible '=='.
+
+    Preserves string literals: ``label = 'a=b'`` becomes ``label == 'a=b'``
+    (the ``=`` inside quotes is NOT converted).
+    """
+    # Split into alternating [non-string, string, non-string, string, ...]
+    parts = _STRING_LIT_RE.split(where)
+    for i in range(0, len(parts), 2):  # only transform non-string parts
+        parts[i] = _SINGLE_EQ_RE.sub("==", parts[i])
+    return "".join(parts)
 
 
 def _apply_filter(

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from cadenza.catalog.operators._parse import parse_json_object
+from cadenza.catalog.operators._parse import parse_bool, parse_json_object
 from cadenza.catalog.physical_operator import (
     AlwaysStage,
     BinaryStage,
@@ -37,7 +37,7 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.Data
         raw.get("top_label", pd.Series(dtype=object)),
         raw.get("scores", pd.Series(dtype=object)),
     ):
-        is_toxic_list.append(bool(it) if it is not None else False)
+        is_toxic_list.append(parse_bool(it) if it is not None else False)
         raw_label = str(tl) if tl is not None else "non-toxic"
         norm_label = _normalise_label(raw_label)
         top_label_list.append(norm_label)
@@ -81,7 +81,7 @@ def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFr
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         try:
             obj = parse_json_object(resp)
-            it = bool(obj.get("is_toxic", False))
+            it = parse_bool(obj.get("is_toxic", False))
             tl = _normalise_label(str(obj.get("top_label", "NON_TOXIC")))
             if tl not in _VALID_LABELS:
                 tl = "NON_TOXIC"

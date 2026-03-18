@@ -53,8 +53,19 @@ def _split_chars(text: str) -> list[str]:
 
 
 def _split_markdown(text: str) -> list[str]:
-    titles = [m.group(1).strip() for m in _HEADER_RE.finditer(text)]
-    return titles if titles else [text.strip()]
+    """Split by markdown headers, returning 'heading: body' segments."""
+    matches = list(_HEADER_RE.finditer(text))
+    if not matches:
+        return [text.strip()]
+    segments = []
+    for i, m in enumerate(matches):
+        heading = m.group(1).strip()
+        body_start = m.end()
+        body_end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        body = text[body_start:body_end].strip()
+        seg = f"{heading}: {body}" if body else heading
+        segments.append(seg)
+    return segments if segments else [text.strip()]
 
 
 def _auto_split(text: str) -> list[str]:

@@ -86,6 +86,7 @@ class CadenzaEngine:
                         never mutated.
         """
         self._validate_plan(plan, tables)
+        self._cascade_stats: Dict[str, list] = {}
 
         pinned = self._pin_plan_resources(plan)
         try:
@@ -103,7 +104,11 @@ class CadenzaEngine:
                         level, node_map, buffers, tables, router_fns, stats,
                     )
 
-            return ExecutionResult(output=buffers[plan.output], stats=stats)
+            return ExecutionResult(
+                output=buffers[plan.output],
+                stats=stats,
+                cascade_stats=self._cascade_stats,
+            )
         finally:
             self._unpin_resources(pinned)
 
@@ -289,8 +294,12 @@ class CadenzaEngine:
             )
 
         if op == "MAP":
-            df = buffers[node.input]
-            return df.assign(**{col: eval_expr(df, expr) for col, expr in node.adds.items()})
+            # Sequential eval: each expression can reference columns added
+            # by earlier expressions in the same MAP node (matches original).
+            df = buffers[node.input].copy()
+            for col, expr in node.adds.items():
+                df[col] = eval_expr(df, expr)
+            return df
 
         if op == "FLAT_MAP":
             return _apply_flat_map(buffers[node.input], node.emit)
@@ -395,10 +404,18 @@ class CadenzaEngine:
                 node_id=node.id,
             )
 
-        # 4. MAP: merge only new columns back into in_df (preserves original columns)
+        # Capture cascade stats from the (possibly copied) operator
+        if hasattr(op, "last_cascade_stats") and op.last_cascade_stats:
+            self._cascade_stats[node.id] = op.last_cascade_stats
+
+        # 4. MAP: merge ALL output columns back into in_df.
+        # This preserves original columns AND picks up any modifications
+        # the operator made to existing columns (matching original LOTUS behavior).
         if op.op_type == "MAP" and len(out_df) == len(in_df):
-            new_cols = [c for c in out_df.columns if c not in in_df.columns]
-            out_df = in_df.assign(**{c: out_df[c].values for c in new_cols})
+            merged = in_df.reset_index(drop=True).copy()
+            for c in out_df.columns:
+                merged[c] = out_df[c].values
+            out_df = merged
 
         # 5. Apply output_prefix to new columns
         if node.output_prefix:

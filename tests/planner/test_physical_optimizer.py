@@ -302,7 +302,7 @@ def test_ppo_07_optimize_pareto_hv_returns_plan_and_curve():
 # ── T-PPO-08 ──────────────────────────────────────────────────────────────────
 
 def test_ppo_08_no_tunable_params_skips_bo():
-    """If no CATALOG nodes have tune entries, BO is skipped and original plan returned."""
+    """If no CATALOG nodes have tune entries, BO is skipped but a single eval runs."""
     pp = _make_pp_no_tune()
     opt = _make_optimizer(bo_n_trials=5)
     mock_eval = MagicMock(return_value={"quality": 0.9, "cost": 0.0, "latency": 0.0})
@@ -313,11 +313,11 @@ def test_ppo_08_no_tunable_params_skips_bo():
 
     result = opt.optimize(pp, val_df, gt_df)
 
-    # BO should be skipped → _evaluate_plan never called
-    mock_eval.assert_not_called()
-    # Original plan returned
+    # BO should be skipped → _evaluate_plan called exactly once for baseline eval
+    mock_eval.assert_called_once()
+    # Original plan returned with actual quality score
     assert result["plan"] is pp
-    assert result["score"] == 0.0
+    assert result["score"] > 0.0  # quality=0.9 → positive score
     assert result["history"] == []
 
 

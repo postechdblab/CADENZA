@@ -25,6 +25,7 @@ from cadenza.execution.capability import ENGINE_CAPABILITY, EngineCapabilitySpec
 from cadenza.execution.plan_validator import ValidationError
 
 if TYPE_CHECKING:
+    from cadenza.common.logical import Plan
     from cadenza.planner.logical.examples import ExamplePlan
 
 
@@ -99,6 +100,10 @@ class PromptBuilder:
             "relevance, topic detection), you MUST use a CATALOG operator instead.",
             "- When the intent requires understanding meaning, always plan: "
             "SCAN → CATALOG(appropriate operator) → FILTER on the operator's output column.",
+            "- Choose the most direct operator for the task. Read each operator's description "
+            "to find the one whose purpose best matches the intent. "
+            "Prefer an operator that solves the task in one step over one that requires "
+            "inventing intermediate categories or labels.",
             "- CATALOG output columns are named exactly as listed in 'outputs' above. "
             "If you use 'output_prefix', the column name becomes prefix+output_name "
             "(e.g., output_prefix='cls_' + output 'label' → column 'cls_label'). "
@@ -115,6 +120,7 @@ class PromptBuilder:
         intent: str,
         table_schemas: Dict[str, List[str]],
         prior_errors: Optional[List[ValidationError]] = None,
+        prior_plans: Optional[List["Plan"]] = None,
     ) -> str:
         """Build the user prompt for one planning attempt.
 
@@ -122,6 +128,7 @@ class PromptBuilder:
             intent        : natural language task description.
             table_schemas : {table_name: [col1, col2, ...]}
             prior_errors  : ValidationErrors from the previous attempt (retry only).
+            prior_plans   : Previously accepted seed plans (for diversity).
         """
         parts = [
             "## Tables",
@@ -129,6 +136,16 @@ class PromptBuilder:
             "",
             f"## Intent\n{intent.strip()}",
         ]
+
+        if prior_plans:
+            parts += ["", "## Previously generated plans (produce a structurally DIFFERENT alternative):"]
+            for i, p in enumerate(prior_plans, 1):
+                ops = " → ".join(
+                    f"{n.op}({n.name})" if hasattr(n, "name") and n.op == "CATALOG" else n.op
+                    for n in p.nodes
+                )
+                parts.append(f"  Plan {i}: {ops}")
+            parts.append("")
 
         if prior_errors:
             parts += ["", "## Errors in your previous plan — fix these:"]

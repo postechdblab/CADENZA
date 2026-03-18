@@ -57,6 +57,8 @@ class TuneSpec(BaseModel):
     default: float
     range: Tuple[float, float]
     value: Optional[float] = None
+    param_type: Literal["float", "int"] = "float"
+    step: int = 1  # only used when param_type == "int"
 
     def effective(self) -> float:
         return self.value if self.value is not None else self.default
