@@ -81,13 +81,17 @@ def test_scan_missing_table_raises(engine):
 # ── T3: PROJECT ───────────────────────────────────────────────────────────────
 
 def test_project_keep_and_rename(engine, tiny_tables):
+    from cadenza.common.constants import TRACK_ID_COL
     plan = _plan(
         ScanNode(id="n0", table="docs"),
         ProjectNode(id="n1", input="n0", keep=["id", "text"], rename={"id": "doc_id"}),
         output="n1",
     )
     result = engine.execute(plan, tiny_tables)
-    assert list(result.output.columns) == ["doc_id", "text"]
+    # PROJECT auto-preserves TRACK_ID_COL (system column, invisible to logical plan)
+    assert "doc_id" in result.output.columns
+    assert "text" in result.output.columns
+    assert TRACK_ID_COL in result.output.columns
     assert list(result.output["doc_id"]) == [1, 2, 3]
 
 

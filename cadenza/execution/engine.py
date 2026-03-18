@@ -283,7 +283,14 @@ class CadenzaEngine:
 
         if op == "PROJECT":
             df = buffers[node.input]
-            result = df[node.keep].copy()
+            # Auto-preserve TRACK_ID_COL: it's a system column invisible to the
+            # logical plan.  The LLM never sees it in table_schemas, so it won't
+            # include it in 'keep'.  We inject it silently so downstream evaluators
+            # and the orchestrator can still match rows back to the original input.
+            keep = list(node.keep)
+            if TRACK_ID_COL in df.columns and TRACK_ID_COL not in keep:
+                keep.append(TRACK_ID_COL)
+            result = df[[c for c in keep if c in df.columns]].copy()
             if node.rename:
                 result = result.rename(columns=node.rename)
             return result.reset_index(drop=True)

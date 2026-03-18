@@ -59,7 +59,8 @@ def test_pipeline_scan_catalog_filter_project(tiny_tables, rm):
         output="n3",
     )
     result = engine.execute(plan, tiny_tables)
-    assert set(result.output.columns) == {"id", "out"}
+    from cadenza.common.constants import TRACK_ID_COL
+    assert {"id", "out", TRACK_ID_COL} <= set(result.output.columns)
     assert list(result.output["out"]) == ["x", "x"]
     assert set(result.output["id"]) == {2, 3}
 
@@ -160,7 +161,7 @@ def test_pipeline_semi_join_then_project():
     )
     result = engine.execute(plan, {"left": left, "right": right})
     assert list(result.output["id"]) == [2, 3]
-    assert set(result.output.columns) == {"id", "val"}
+    assert {"id", "val"} <= set(result.output.columns)
     assert "extra_col" not in result.output.columns
     assert "_merge" not in result.output.columns
 

@@ -308,7 +308,8 @@ class CadenzaOrchestrator:
                 config.physical.quality_evaluator = RetrievalF1Evaluator()
 
         processing_df = df_tracked[processing_cols_with_id]
-        table_schemas = {_INPUT_TABLE: processing_cols_with_id}
+        # LLM planner sees only user columns — TRACK_ID is a system column
+        table_schemas = {_INPUT_TABLE: processing_cols}
 
         result_df, stats = self._run_pipeline(
             instruction=enriched_instruction,
@@ -405,7 +406,8 @@ class CadenzaOrchestrator:
 
         processing_df = df_tracked[processing_cols_with_id]
         output_cols = processing_cols_with_id + [_INTERNAL_MAP_COL]
-        table_schemas = {_INPUT_TABLE: processing_cols_with_id}
+        # LLM planner sees only user columns — TRACK_ID is a system column
+        table_schemas = {_INPUT_TABLE: processing_cols}
 
         result_df, stats = self._run_pipeline(
             instruction=enriched_instruction,
