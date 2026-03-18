@@ -382,13 +382,29 @@ class CadenzaOrchestrator:
 
         processing_cols_with_id = processing_cols + [TRACK_ID_COL]
 
+        # Initialize pipeline report
+        report = PipelineReport("sem_map", instruction, df)
+
         # Synthesize validation data
+        t_oracle = time.perf_counter()
         validation_data, ground_truth_data = self._synthesize_map_validation_data(
             df=df_tracked,
             instruction=instruction,
             cols=processing_cols,
             config=config,
         )
+        oracle_latency = time.perf_counter() - t_oracle
+
+        if validation_data is not None and ground_truth_data is not None:
+            oracle_model = config.common.oracle_model
+            report.record_oracle(
+                model=getattr(oracle_model, "model", "unknown") if oracle_model else "none",
+                sample_size=len(validation_data),
+                total_rows=len(df),
+                n_positive=len(ground_truth_data),
+                positive_ids=[],
+                latency_sec=oracle_latency,
+            )
 
         # Few-shot enrichment
         fewshot_docs, fewshot_answers = [], []
@@ -416,6 +432,7 @@ class CadenzaOrchestrator:
             validation_data=validation_data,
             ground_truth_data=ground_truth_data,
             config=config,
+            report=report,
         )
 
         final_df = df.copy()
@@ -449,6 +466,23 @@ class CadenzaOrchestrator:
             else:
                 final_df[suffix] = None
 
+        # Record summary
+        report.record_summary(SummaryRecord(
+            total_latency_sec=stats.get("summary", {}).get("total_latency_sec", 0),
+            latency_breakdown={k: v["latency_sec"] for k, v in stats.items() if isinstance(v, dict) and "latency_sec" in v},
+            output_rows=len(final_df),
+            input_rows=len(df),
+        ))
+
+        # Save report if log_path configured
+        log_path = config.common.log_path
+        if log_path:
+            import os
+            ts = time.strftime("%Y%m%d_%H%M%S")
+            report.save(os.path.join(log_path, f"pipeline_report_{ts}.txt"), fmt="text")
+            report.save(os.path.join(log_path, f"pipeline_report_{ts}.json"), fmt="json")
+
+        stats["report"] = report
         return final_df.reset_index(drop=True), stats
 
     def sem_join(
