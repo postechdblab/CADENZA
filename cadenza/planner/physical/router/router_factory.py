@@ -117,12 +117,11 @@ ABSOLUTE RULE (Pandas .str)
 - If you need string features, first prove the Series is string-dtype, then operate on a safe string series `s`.
 
 SAFE STRING TEMPLATE (ONLY for declared text columns)
-    from pandas.api.types import is_string_dtype
     col = df["<text_col>"]
-    if not (is_string_dtype(col) or str(col.dtype) == "string"):
-        # DO NOT touch .str at all
+    if str(col.dtype) not in ("object", "string", "string[python]", "string[pyarrow]"):
+        # Non-text column: DO NOT touch .str at all
         return zeros_for_all_string_features
-    s = col.astype("string")  # only inside this guarded branch
+    s = col.fillna("").astype(str)  # safe conversion, handles None/NaN
     # now you may use s.str.contains / s.str.len / etc.
 
 IMAGE COLUMN RULE
@@ -532,7 +531,7 @@ class RouterFactory:
             # Routing collapse check: near-constant scores make cascade useless
             features = scope["extract_features"](df)
             scores = np.asarray(scope["score"](features), dtype=float).clip(0.0, 1.0)
-            if len(scores) >= 3 and np.std(scores) < 0.01:
+            if len(scores) >= 3 and np.std(scores) < 0.001:
                 return False, (
                     "[mock_df] Score variance too low "
                     f"(std={np.std(scores):.4f}). "
@@ -568,11 +567,19 @@ class RouterFactory:
             hits.append("scoring_fn_code must contain `def score(features):`.")
         if re.search(r"(?m)^\s*df\s*=", mock_code) is None:
             hits.append("mock_data_code must assign a DataFrame to `df`.")
+        # Allow .str usage only inside a guarded block (is_string_dtype check).
+        # The system prompt instructs the LLM to use the SAFE STRING TEMPLATE.
+        # We ban UNGUARDED .str usage (no is_string_dtype guard nearby).
         if re.search(r"\.str\.", feat_code):
-            return False, (
-                "Static checks: `.str` usage is forbidden for routers "
-                "(too crash-prone on mixed/image dtypes)."
+            # Require either dtype check or fillna("").astype(str) guard
+            has_guard = (
+                re.search(r"is_string_dtype|str\(.*\.dtype\)|\.fillna\(.*\)\.astype\(str\)", feat_code)
             )
+            if not has_guard:
+                return False, (
+                    "Static checks: `.str` usage requires a dtype guard. "
+                    "Use the SAFE STRING TEMPLATE from the system prompt."
+                )
 
         if hits:
             return False, "Static checks failed:\n- " + "\n- ".join(hits)

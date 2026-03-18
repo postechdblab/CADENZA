@@ -114,8 +114,11 @@ class CadenzaOrchestrator:
             b_ref=self.config.logical.b_ref,
         )
 
-        # Build physical planner — pass direct_exec_model for baseline profiling
+        # Build physical planner — pass models for baseline profiling + router synthesis
         self.config.physical._direct_exec_model = self.config.common.direct_exec_model
+        if self.config.physical.planning_lm is None and planning_model is not None:
+            # Router factory expects LMAdapter.complete(), not LLMAdapter.generate()
+            self.config.physical.planning_lm = _LMAdapterBridge(planning_model)
         self.physical_planner = PhysicalPlanner(
             catalog,
             config=self.config.physical,
