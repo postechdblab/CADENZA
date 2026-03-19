@@ -33,6 +33,7 @@ def azure_common_config(
     default_api_version: str = "2024-12-01-preview",
 ) -> dict:
     import os
+    from httpx import Timeout
     endpoint = os.getenv(endpoint_env, default_endpoint)
     api_version = os.getenv(api_version_env, default_api_version)
     token_provider = get_azure_ad_token_provider()
@@ -40,6 +41,9 @@ def azure_common_config(
         "api_version": api_version,
         "azure_endpoint": endpoint,
         "azure_ad_token_provider": token_provider,
+        # Default connect=5s is too short when many parallel requests compete
+        # for TCP connections. 30s connect + 600s read handles large batches.
+        "timeout": Timeout(connect=30.0, read=600.0, write=600.0, pool=600.0),
     }
 
 
@@ -84,7 +88,7 @@ class AzureOpenAIChatAdapter:
     Supports text, image, and audio multimodal content.
     """
 
-    def __init__(self, model: str, client: "AzureOpenAI", max_batch_size: int = 32) -> None:
+    def __init__(self, model: str, client: "AzureOpenAI", max_batch_size: int = 16) -> None:
         if AzureOpenAI is None:
             raise RuntimeError("openai package is required for AzureOpenAIChatAdapter.") from _OPENAI_IMPORT_ERROR
         self.model = model
