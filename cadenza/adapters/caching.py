@@ -119,6 +119,18 @@ class CachingLLMAdapter:
                 outputs[i] = out
                 self._cache.set(key, out)
 
+        # Report ALL requests (including cache hits) so that cost/latency
+        # estimation in BO reflects production behavior (no cache).
+        # Estimate cached request tokens from average of actual calls.
+        n_hits = len(batch) - len(misses)
+        if n_hits > 0 and total_usage.requests > 0:
+            avg_prompt = total_usage.prompt_tokens / total_usage.requests
+            avg_completion = total_usage.completion_tokens / total_usage.requests
+            total_usage.prompt_tokens += int(avg_prompt * n_hits)
+            total_usage.completion_tokens += int(avg_completion * n_hits)
+            total_usage.total_tokens = total_usage.prompt_tokens + total_usage.completion_tokens
+        total_usage.requests = len(batch)  # all requests, not just misses
+
         return GenerateResult(outputs=cast(list[str], outputs), usage=total_usage, model=self.model)
 
 
