@@ -104,10 +104,11 @@ class PromptBuilder:
             "to find the one whose purpose best matches the intent. "
             "Prefer an operator that solves the task in one step over one that requires "
             "inventing intermediate categories or labels.",
-            "- CATALOG output columns are named exactly as listed in 'outputs' above. "
-            "If you use 'output_prefix', the column name becomes prefix+output_name "
-            "(e.g., output_prefix='cls_' + output 'label' → column 'cls_label'). "
-            "If no output_prefix, use the bare output name (e.g., 'label').",
+            "- Every CATALOG node MUST include 'output_prefix' (a short unique string ending "
+            "in '_'). Output columns become prefix+output_name. "
+            "Example: output_prefix='cls_' + output 'label' → column 'cls_label'. "
+            "Downstream FILTER/MAP/PROJECT must reference the prefixed column names. "
+            "This prevents column name collisions when multiple CATALOG nodes are used.",
             "- FILTER 'where' must use '==' for equality (not '='). "
             "Example: where: \"label == 'positive'\" (correct), "
             "where: \"label = 'positive'\" (incorrect).",

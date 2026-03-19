@@ -88,8 +88,8 @@ def _diamond_plan() -> Plan:
     return Plan(nodes=[
         ScanNode(id="sa", table="left"),
         ScanNode(id="sb", table="right"),
-        CatalogNode(id="cx", name="OpX", input="sa"),
-        CatalogNode(id="cy", name="OpY", input="sb"),
+        CatalogNode(id="cx", name="OpX", input="sa", output_prefix="x_"),
+        CatalogNode(id="cy", name="OpY", input="sb", output_prefix="y_"),
         JoinNode(id="j", left="cx", right="cy",
                  on=[JoinOn(left="id", right="id")]),
     ], output="j")
@@ -167,15 +167,15 @@ def test_par_04_serial_chain_no_overlap():
 
     plan = Plan(nodes=[
         ScanNode(id="s", table="data"),
-        CatalogNode(id="ca", name="OpA", input="s"),
-        CatalogNode(id="cb", name="OpB", input="ca"),
+        CatalogNode(id="ca", name="OpA", input="s", output_prefix="a_"),
+        CatalogNode(id="cb", name="OpB", input="ca", output_prefix="b_"),
     ], output="cb")
 
     result = CadenzaEngine(catalog=catalog, rm=MagicMock(), max_workers=4).execute(
         plan, {"data": pd.DataFrame({"id": [1], "text": ["hello"]})},
     )
 
-    assert "out" in result.output.columns
+    assert "b_out" in result.output.columns
     # a must finish before b starts
     if op_a.timings and op_b.timings:
         assert op_a.timings[0][1] <= op_b.timings[0][0] + 0.01
@@ -192,8 +192,8 @@ def test_par_05_error_propagation():
     plan = Plan(nodes=[
         ScanNode(id="sa", table="left"),
         ScanNode(id="sb", table="right"),
-        CatalogNode(id="ok", name="OkOp", input="sa"),
-        CatalogNode(id="fail", name="FailOp", input="sb"),
+        CatalogNode(id="ok", name="OkOp", input="sa", output_prefix="ok_"),
+        CatalogNode(id="fail", name="FailOp", input="sb", output_prefix="fail_"),
         JoinNode(id="j", left="ok", right="fail",
                  on=[JoinOn(left="id", right="id")]),
     ], output="j")
@@ -246,12 +246,12 @@ def test_par_08_three_way_parallel():
 
     plan = Plan(nodes=[
         ScanNode(id="s", table="data"),
-        CatalogNode(id="ca", name="OpA", input="s"),
-        CatalogNode(id="cb", name="OpB", input="s"),
-        CatalogNode(id="cc", name="OpC", input="s"),
+        CatalogNode(id="ca", name="OpA", input="s", output_prefix="a_"),
+        CatalogNode(id="cb", name="OpB", input="s", output_prefix="b_"),
+        CatalogNode(id="cc", name="OpC", input="s", output_prefix="c_"),
         UnionNode(id="u", inputs=["ca", "cb", "cc"],
                   **{"schema": ["id", "text", "out"]},
-                  align={"ca": {}, "cb": {}, "cc": {}}, all=True),
+                  align={"ca": {"out": "a_out"}, "cb": {"out": "b_out"}, "cc": {"out": "c_out"}}, all=True),
     ], output="u")
 
     t0 = time.monotonic()

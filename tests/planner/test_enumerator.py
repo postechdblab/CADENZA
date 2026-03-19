@@ -79,7 +79,7 @@ def test_re03_approximate_rule_returns_original_and_variant():
     plan = _plan([
         {"id": "n0", "op": "SCAN", "table": "docs"},
         {"id": "n1", "op": "CATALOG", "name": "OpTextCls",
-         "input": "n0", "bind": {"input": "text"}},
+         "input": "n0", "bind": {"input": "text"}, "output_prefix": "cls_"},
     ], "n1")
     enumerator = RuleEnumerator(cat, rules=[DecomposableExtractionRule()])
     result = enumerator.enumerate(plan, _SCHEMAS)
@@ -98,7 +98,7 @@ def test_re04_original_always_first():
     plan = _plan([
         {"id": "n0", "op": "SCAN", "table": "docs"},
         {"id": "n1", "op": "CATALOG", "name": "OpTextCls",
-         "input": "n0", "bind": {"input": "text"}},
+         "input": "n0", "bind": {"input": "text"}, "output_prefix": "cls_"},
     ], "n1")
     enumerator = RuleEnumerator(cat, rules=[DecomposableExtractionRule()])
     result = enumerator.enumerate(plan, _SCHEMAS)

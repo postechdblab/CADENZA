@@ -36,6 +36,7 @@ def _make_pp_with_tune() -> PhysicalPlan:
         id="n1",
         name="OpA",
         input="n0",
+        output_prefix="op_",
         tune={
             "router_p0": TuneSpec(default=0.0, range=(-5.0, 5.0)),
             "cascade_t0": TuneSpec(default=0.5, range=(0.0, 1.0)),
@@ -53,7 +54,7 @@ def _make_pp_no_tune() -> PhysicalPlan:
     plan = Plan(
         nodes=[
             ScanNode(id="n0", table="docs"),
-            CatalogNode(id="n1", name="OpA", input="n0"),
+            CatalogNode(id="n1", name="OpA", input="n0", output_prefix="op_"),
         ],
         output="n1",
     )
@@ -233,6 +234,7 @@ def test_ppo_05_build_router_warmup_trials_no_router_params():
         id="n1",
         name="OpA",
         input="n0",
+        output_prefix="op_",
         tune={"cascade_t0": TuneSpec(default=0.5, range=(0.0, 1.0))},
     )
     plan = Plan(nodes=[ScanNode(id="n0", table="docs"), node], output="n1")

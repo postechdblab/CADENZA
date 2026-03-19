@@ -83,7 +83,7 @@ def _make_catalog(name: str, op: Any) -> CadenzaCatalog:
 def _simple_plan(op_name: str) -> Plan:
     return Plan(nodes=[
         ScanNode(id="n0", table="data"),
-        CatalogNode(id="n1", name=op_name, input="n0"),
+        CatalogNode(id="n1", name=op_name, input="n0", output_prefix="op_"),
     ], output="n1")
 
 

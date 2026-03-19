@@ -53,15 +53,15 @@ def test_pipeline_scan_catalog_filter_project(tiny_tables, rm):
 
     plan = _plan(
         ScanNode(id="n0", table="docs"),
-        CatalogNode(id="n1", name="MockOp", input="n0"),
+        CatalogNode(id="n1", name="MockOp", input="n0", output_prefix="op_"),
         FilterNode(id="n2", input="n1", where="score > 0.5"),
-        ProjectNode(id="n3", input="n2", keep=["id", "out"]),
+        ProjectNode(id="n3", input="n2", keep=["id", "op_out"]),
         output="n3",
     )
     result = engine.execute(plan, tiny_tables)
     from cadenza.common.constants import TRACK_ID_COL
-    assert {"id", "out", TRACK_ID_COL} <= set(result.output.columns)
-    assert list(result.output["out"]) == ["x", "x"]
+    assert {"id", "op_out", TRACK_ID_COL} <= set(result.output.columns)
+    assert list(result.output["op_out"]) == ["x", "x"]
     assert set(result.output["id"]) == {2, 3}
 
 
@@ -74,12 +74,12 @@ def test_pipeline_scan_catalog_flatmap_reduce_topk(tiny_tables, rm):
 
     plan = _plan(
         ScanNode(id="n0", table="docs"),
-        CatalogNode(id="n1", name="FlatOp", input="n0"),
+        CatalogNode(id="n1", name="FlatOp", input="n0", output_prefix="op_"),
         ReduceNode(
             id="n2",
             input="n1",
             group_by=["id"],
-            measures=[Measure(agg="COUNT", input="out", output="cnt")],
+            measures=[Measure(agg="COUNT", input="op_out", output="cnt")],
         ),
         TopKNode(id="n3", input="n2", by=[SortBy(key="cnt", order="DESC")], k=2),
         output="n3",
@@ -105,14 +105,14 @@ def test_pipeline_two_scans_join_catalog_project(rm):
         ScanNode(id="l", table="left"),
         ScanNode(id="r", table="right"),
         JoinNode(id="j", left="l", right="r", on=on),
-        CatalogNode(id="c", name="MockOp", input="j"),
-        ProjectNode(id="p", input="c", keep=["id", "out"]),
+        CatalogNode(id="c", name="MockOp", input="j", output_prefix="op_"),
+        ProjectNode(id="p", input="c", keep=["id", "op_out"]),
         output="p",
     )
     result = engine.execute(plan, {"left": left, "right": right})
     assert len(result.output) == 1  # only id=2 joins
     assert result.output["id"].iloc[0] == 2
-    assert result.output["out"].iloc[0] == "x"
+    assert result.output["op_out"].iloc[0] == "x"
 
 
 # ── T34: SCAN×2 → UNION → FILTER ─────────────────────────────────────────────

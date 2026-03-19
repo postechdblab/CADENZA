@@ -225,7 +225,7 @@ class TestStage2Columns:
         plan = _plan(
             ScanNode(id="s", table="docs"),
             CatalogNode(id="c", name="Op", input="s",
-                        bind={"input": "ghost"}),
+                        bind={"input": "ghost"}, output_prefix="op_"),
             output="c",
         )
         errs = PlanValidator(cat).validate(plan, _SCHEMAS)
@@ -260,7 +260,7 @@ class TestStage3Catalog:
     def test_unknown_operator(self):
         plan = _plan(
             ScanNode(id="s", table="docs"),
-            CatalogNode(id="c", name="NoSuchOp", input="s"),
+            CatalogNode(id="c", name="NoSuchOp", input="s", output_prefix="op_"),
             output="c",
         )
         errs = PlanValidator(_EMPTY_CAT).validate(plan, _SCHEMAS)
@@ -273,7 +273,7 @@ class TestStage3Catalog:
         plan = _plan(
             ScanNode(id="s", table="docs"),
             CatalogNode(id="c", name="MyOp", input="s",
-                        bind={"input": "text"}),
+                        bind={"input": "text"}, output_prefix="op_"),
             output="c",
         )
         errs = PlanValidator(cat).validate(plan, _SCHEMAS)
@@ -285,7 +285,7 @@ class TestStage3Catalog:
         plan = _plan(
             ScanNode(id="s", table="docs"),
             CatalogNode(id="c", name="MyOp", input="s",
-                        bind={"wrong_slot": "text"}),
+                        bind={"wrong_slot": "text"}, output_prefix="op_"),
             output="c",
         )
         errs = PlanValidator(cat).validate(plan, _SCHEMAS)
@@ -303,8 +303,8 @@ class TestStage3Catalog:
     def test_multiple_catalog_nodes_both_checked(self):
         plan = _plan(
             ScanNode(id="s", table="docs"),
-            CatalogNode(id="c1", name="Op1", input="s"),
-            CatalogNode(id="c2", name="Op2", input="c1"),
+            CatalogNode(id="c1", name="Op1", input="s", output_prefix="a_"),
+            CatalogNode(id="c2", name="Op2", input="c1", output_prefix="b_"),
             output="c2",
         )
         errs = PlanValidator(_EMPTY_CAT).validate(plan, _SCHEMAS)

@@ -69,6 +69,7 @@ def _minimal_plan(op_name: str, tune: dict | None = None) -> Plan:
             id="n1",
             name=op_name,
             input="n0",
+            output_prefix="op_",
             tune=tune or {
                 "router_p0": TuneSpec(default=0.0, range=(-5.0, 5.0), value=0.0),
                 "cascade_t0": TuneSpec(default=0.5, range=(0.0, 1.0), value=0.5),
@@ -105,7 +106,7 @@ def test_erf_01_injected_router_fn_is_used():
 
     assert len(router_calls) == 1, "custom router_fn should have been called once"
     assert router_calls[0] == 2  # 2 rows in the table
-    assert "out" in result.output.columns
+    assert "op_out" in result.output.columns
 
 
 # ── T-ERF-02 ──────────────────────────────────────────────────────────────────
@@ -151,7 +152,7 @@ def test_erf_03_no_router_fns_uses_default_router():
     result = engine.execute(plan, _small_tables())
 
     assert len(router_calls) == 1
-    assert "out" in result.output.columns
+    assert "op_out" in result.output.columns
 
 
 def test_erf_03_router_fns_none_and_router_fns_empty_dict_same_as_default():
@@ -165,4 +166,4 @@ def test_erf_03_router_fns_none_and_router_fns_empty_dict_same_as_default():
     result_none = engine.execute(plan, tables, router_fns=None)
     result_empty = engine.execute(plan, tables, router_fns={})
 
-    assert list(result_none.output["out"]) == list(result_empty.output["out"])
+    assert list(result_none.output["op_out"]) == list(result_empty.output["op_out"])

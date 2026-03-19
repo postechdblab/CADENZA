@@ -160,7 +160,7 @@ def _image_plan():
         {"id": "n0", "op": "SCAN", "table": "data"},
         {"id": "n1", "op": "CATALOG", "name": "OpImageCls",
          "input": "n0", "bind": {"image": "img"},
-         "op_params": {"labels": ["cat", "dog"]}},
+         "op_params": {"labels": ["cat", "dog"]}, "output_prefix": "cls_"},
     ], "n1")
 
 
@@ -168,7 +168,7 @@ def _audio_plan():
     return _plan([
         {"id": "n0", "op": "SCAN", "table": "data"},
         {"id": "n1", "op": "CATALOG", "name": "OpAudioCls",
-         "input": "n0", "bind": {"audio": "audio_path"}},
+         "input": "n0", "bind": {"audio": "audio_path"}, "output_prefix": "cls_"},
     ], "n1")
 
 
@@ -176,7 +176,7 @@ def _audio_senti_plan():
     return _plan([
         {"id": "n0", "op": "SCAN", "table": "data"},
         {"id": "n1", "op": "CATALOG", "name": "OpAudioSenti",
-         "input": "n0", "bind": {"audio": "audio_path"}},
+         "input": "n0", "bind": {"audio": "audio_path"}, "output_prefix": "senti_"},
     ], "n1")
 
 
@@ -253,7 +253,7 @@ def test_cm05_not_applicable_for_text_op():
     plan = _plan([
         {"id": "n0", "op": "SCAN", "table": "data"},
         {"id": "n1", "op": "CATALOG", "name": "OpTextCls",
-         "input": "n0", "bind": {"input": "id"}},
+         "input": "n0", "bind": {"input": "id"}, "output_prefix": "cls_"},
     ], "n1")
     oracle = ColumnOracle(plan, _SCHEMAS, cat)
     rule = CrossModalProxyRule()
@@ -307,7 +307,7 @@ def test_cm08_unknown_params_not_carried():
         {"id": "n0", "op": "SCAN", "table": "data"},
         {"id": "n1", "op": "CATALOG", "name": "OpImageCls",
          "input": "n0", "bind": {"image": "img"},
-         "op_params": {"labels": ["a"], "unknown_param": 42}},
+         "op_params": {"labels": ["a"], "unknown_param": 42}, "output_prefix": "cls_"},
     ], "n1")
     oracle = ColumnOracle(plan, _SCHEMAS, cat)
     rule = CrossModalProxyRule()

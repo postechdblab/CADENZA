@@ -39,12 +39,12 @@ def test_catalog_map_adds_columns(tiny_tables, rm):
 
     plan = _plan(
         ScanNode(id="n0", table="docs"),
-        CatalogNode(id="n1", name="MockOp", input="n0"),
+        CatalogNode(id="n1", name="MockOp", input="n0", output_prefix="op_"),
         output="n1",
     )
     result = engine.execute(plan, tiny_tables)
-    assert "out" in result.output.columns
-    assert list(result.output["out"]) == ["x", "x", "x"]
+    assert "op_out" in result.output.columns
+    assert list(result.output["op_out"]) == ["x", "x", "x"]
     # Original columns preserved
     assert "id" in result.output.columns
 
@@ -58,7 +58,7 @@ def test_catalog_bind_wired(tiny_tables, rm):
 
     plan = _plan(
         ScanNode(id="n0", table="docs"),
-        CatalogNode(id="n1", name="MockOp", input="n0", bind={"input": "text"}),
+        CatalogNode(id="n1", name="MockOp", input="n0", bind={"input": "text"}, output_prefix="op_"),
         output="n1",
     )
     engine.execute(plan, tiny_tables)
@@ -78,13 +78,13 @@ def test_catalog_flat_map_expands_rows(tiny_tables, rm):
 
     plan = _plan(
         ScanNode(id="n0", table="docs"),
-        CatalogNode(id="n1", name="FlatOp", input="n0"),
+        CatalogNode(id="n1", name="FlatOp", input="n0", output_prefix="op_"),
         output="n1",
     )
     result = engine.execute(plan, tiny_tables)
     # 3 input rows × 2 = 6 output rows
     assert len(result.output) == 6
-    assert "out" in result.output.columns
+    assert "op_out" in result.output.columns
 
 
 # ── T27: op_params passed to operator ─────────────────────────────────────────
@@ -101,6 +101,7 @@ def test_catalog_op_params_passed(tiny_tables, rm):
             name="MockOp",
             input="n0",
             op_params={"labels": ["pos", "neg"], "lang": "ko"},
+            output_prefix="op_",
         ),
         output="n1",
     )
@@ -128,6 +129,7 @@ def test_catalog_tune_effective_value(tiny_tables, rm):
                 "router_p0": TuneSpec(default=0.0, range=(-5.0, 5.0), value=1.5),
                 "cascade_t0": TuneSpec(default=0.5, range=(0.0, 1.0)),  # uses default
             },
+            output_prefix="op_",
         ),
         output="n1",
     )
@@ -164,7 +166,7 @@ def test_validate_plan_raises_when_rm_none():
 
     plan = _plan(
         ScanNode(id="n0", table="docs"),
-        CatalogNode(id="n1", name="MockOp", input="n0"),
+        CatalogNode(id="n1", name="MockOp", input="n0", output_prefix="op_"),
         output="n1",
     )
     with pytest.raises(ExecutionError, match="rm=None"):

@@ -174,12 +174,12 @@ class TestInlineNodes:
 
 class TestCatalogNode:
     def test_basic(self):
-        n = CatalogNode(id="c0", name="OpTextCls", input="n0")
+        n = CatalogNode(id="c0", name="OpTextCls", input="n0", output_prefix="cls_")
         assert n.op == "CATALOG"
         assert n.bind == {}
         assert n.op_params == {}
         assert n.tune == {}
-        assert n.output_prefix is None
+        assert n.output_prefix == "cls_"
 
     def test_with_all_fields(self):
         n = CatalogNode(
@@ -228,7 +228,7 @@ class TestNodeInputs:
             FilterNode(id="n", input="n0", where="x > 1"),
             LimitNode(id="n", input="n0", n=5),
             DistinctNode(id="n", input="n0"),
-            CatalogNode(id="n", name="Op", input="n0"),
+            CatalogNode(id="n", name="Op", input="n0", output_prefix="op_"),
         ]:
             assert node_inputs(node) == ["n0"]
 
@@ -363,9 +363,9 @@ class TestTopoLevels:
         id_map = {
             "sa":  ScanNode(id="sa", table="a"),
             "sb":  ScanNode(id="sb", table="b"),
-            "ca":  CatalogNode(id="ca", name="OpA", input="sa"),
+            "ca":  CatalogNode(id="ca", name="OpA", input="sa", output_prefix="a_"),
             "fb":  FilterNode(id="fb", input="sb", where="x > 1"),
-            "cb":  CatalogNode(id="cb", name="OpB", input="fb"),
+            "cb":  CatalogNode(id="cb", name="OpB", input="fb", output_prefix="b_"),
             "j":   JoinNode(id="j", left="ca", right="cb", on=on),
         }
         levels = topo_levels(id_map)

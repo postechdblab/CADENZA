@@ -181,27 +181,26 @@ class PlanValidator:
                         ))
 
             elif op == "CATALOG":
-                # Check for output column collision: if this CATALOG node produces
-                # columns that already exist (from a prior CATALOG node), and no
-                # output_prefix is set, the second will silently overwrite the first.
-                # This is the LLM equivalent of ambiguous column references in SQL.
+                # Every CATALOG node must have output_prefix to prevent column
+                # name collisions (like SQL table aliases for self-joins).
                 if not getattr(node, "output_prefix", None):
                     spec = self.catalog.logical_ops.get(node.name)
-                    if spec:
-                        op_outputs = {o.name for o in spec.outputs}
-                        collisions = op_outputs & before_set
-                        if collisions:
-                            errors.append(ValidationError(
-                                stage=2,
-                                node_id=node_id,
-                                error_code="OUTPUT_COLLISION",
-                                detail=(
-                                    f"CATALOG node '{node.name}' outputs {sorted(op_outputs)} "
-                                    f"but columns {sorted(collisions)} already exist from upstream. "
-                                    f"Set 'output_prefix' to disambiguate "
-                                    f"(e.g., output_prefix='{node_id}_')."
-                                ),
-                            ))
+                    outputs = [o.name for o in spec.outputs] if spec else []
+                    errors.append(ValidationError(
+                        stage=2,
+                        node_id=node_id,
+                        error_code="MISSING_PREFIX",
+                        detail=(
+                            f"CATALOG node '{node.name}' must have 'output_prefix' "
+                            f"(e.g., output_prefix='{node_id}_'). "
+                            f"Outputs {outputs} will become ['{node_id}_' + name] "
+                            f"and downstream nodes must reference the prefixed names."
+                        ),
+                    ))
+                # Check bind source columns exist in upstream schema
+                for _slot, src_col in node.bind.items():
+                    if src_col not in before_set:
+                        errors.append(_col_err(src_col, before))
 
             elif op in {"SORT", "TOPK"}:
                 for b in node.by:
@@ -224,11 +223,6 @@ class PlanValidator:
                     else:
                         if m.input and m.input not in before_set:
                             errors.append(_col_err(m.input, before))
-
-            elif op == "CATALOG":
-                for _slot, src_col in node.bind.items():
-                    if src_col not in before_set:
-                        errors.append(_col_err(src_col, before))
 
         return errors
 

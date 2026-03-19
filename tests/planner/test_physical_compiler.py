@@ -82,7 +82,7 @@ def test_ppc_01_catalog_node_tune_filled_with_param_space():
     )
     plan = _plan(
         ScanNode(id="n0", table="docs"),
-        CatalogNode(id="n1", name="TwoStageOp", input="n0"),
+        CatalogNode(id="n1", name="TwoStageOp", input="n0", output_prefix="op_"),
         output="n1",
     )
     pp = compiler.compile_plan(plan)
@@ -113,7 +113,7 @@ def test_ppc_01_existing_tune_preserved():
     pre_tune = {"router_p0": TuneSpec(default=1.0, range=(-5.0, 5.0))}
     plan = _plan(
         ScanNode(id="n0", table="docs"),
-        CatalogNode(id="n1", name="TwoStageOp", input="n0", tune=pre_tune),
+        CatalogNode(id="n1", name="TwoStageOp", input="n0", tune=pre_tune, output_prefix="op_"),
         output="n1",
     )
     pp = compiler.compile_plan(plan)
@@ -137,7 +137,7 @@ def test_ppc_02_single_routable_stage_uses_constant_router():
     )
     plan = _plan(
         ScanNode(id="n0", table="docs"),
-        CatalogNode(id="n1", name="SingleStageOp", input="n0"),
+        CatalogNode(id="n1", name="SingleStageOp", input="n0", output_prefix="op_"),
         output="n1",
     )
     pp = compiler.compile_plan(plan)
@@ -166,7 +166,7 @@ def test_ppc_03_multi_stage_generative_calls_create_generative():
         )
         plan = _plan(
             ScanNode(id="n0", table="docs"),
-            CatalogNode(id="n1", name="TwoStageOp", input="n0"),
+            CatalogNode(id="n1", name="TwoStageOp", input="n0", output_prefix="op_"),
             output="n1",
         )
         pp = compiler.compile_plan(plan)
@@ -195,7 +195,7 @@ def test_ppc_04_random_strategy_uses_create_random():
         )
         plan = _plan(
             ScanNode(id="n0", table="docs"),
-            CatalogNode(id="n1", name="TwoStageOp", input="n0"),
+            CatalogNode(id="n1", name="TwoStageOp", input="n0", output_prefix="op_"),
             output="n1",
         )
         pp = compiler.compile_plan(plan)
@@ -222,7 +222,7 @@ def test_ppc_04_no_planning_lm_falls_back_to_random():
         )
         plan = _plan(
             ScanNode(id="n0", table="docs"),
-            CatalogNode(id="n1", name="TwoStageOp", input="n0"),
+            CatalogNode(id="n1", name="TwoStageOp", input="n0", output_prefix="op_"),
             output="n1",
         )
         compiler.compile_plan(plan)
@@ -254,8 +254,8 @@ def test_ppc_05_same_op_multiple_nodes_router_synthesized_once():
         )
         plan = _plan(
             ScanNode(id="n0", table="docs"),
-            CatalogNode(id="n1", name="TwoStageOp", input="n0"),
-            CatalogNode(id="n2", name="TwoStageOp", input="n1"),
+            CatalogNode(id="n1", name="TwoStageOp", input="n0", output_prefix="a_"),
+            CatalogNode(id="n2", name="TwoStageOp", input="n1", output_prefix="b_"),
             output="n2",
         )
         pp = compiler.compile_plan(plan)
@@ -278,7 +278,7 @@ def test_ppc_06_non_catalog_nodes_untouched():
     plan = _plan(
         ScanNode(id="n0", table="docs"),
         FilterNode(id="n1", input="n0", where="score > 0.5"),
-        CatalogNode(id="n2", name="TwoStageOp", input="n1"),
+        CatalogNode(id="n2", name="TwoStageOp", input="n1", output_prefix="op_"),
         output="n2",
     )
     pp = compiler.compile_plan(plan)

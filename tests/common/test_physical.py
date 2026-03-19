@@ -17,7 +17,7 @@ from cadenza.common.physical import build_catalog_params
 
 
 def _node(**kwargs) -> CatalogNode:
-    defaults = dict(id="c0", name="OpTextCls", input="n0")
+    defaults = dict(id="c0", name="OpTextCls", input="n0", output_prefix="cls_")
     defaults.update(kwargs)
     return CatalogNode(**defaults)
 
