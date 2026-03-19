@@ -531,8 +531,24 @@ class CadenzaOrchestrator:
             len(l1), len(l2), len(cartesian_df), semantic_cols,
         )
 
+        # Rewrite instruction to be pair-aware.
+        # The user's instruction describes a relationship between the two tables,
+        # but sem_filter evaluates each cartesian row independently. Without
+        # context, the operator interprets it as "is this row topically relevant?"
+        # instead of "does this specific pair satisfy the relationship?"
+        left_cols = [c for c in semantic_cols if c.startswith("left_")]
+        right_cols = [c for c in semantic_cols if c.startswith("right_")]
+        pair_instruction = (
+            f"Each row contains a pair: columns {left_cols} from the left table "
+            f"and columns {right_cols} from the right table.\n"
+            f"Condition: {instruction}\n"
+            f"Keep ONLY rows where the left text is specifically and directly "
+            f"about the right text. Reject pairs that are merely in the same "
+            f"general domain or topic but not directly related."
+        )
+
         filtered_result_df, stats = self.sem_filter(
-            instruction=instruction,
+            instruction=pair_instruction,
             df=cartesian_semantic,
             cols=semantic_cols,
             cadenza_config=config,
