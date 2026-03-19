@@ -522,12 +522,25 @@ class CadenzaOrchestrator:
         cartesian_semantic = cartesian_df[semantic_cols].copy()
         cartesian_semantic[TRACK_ID_COL] = cartesian_semantic.index.tolist()
 
+        logger.info(
+            "[sem_join] Cartesian: %d x %d = %d pairs, semantic_cols=%s",
+            len(l1), len(l2), len(cartesian_df), semantic_cols,
+        )
+
         filtered_result_df, stats = self.sem_filter(
             instruction=instruction,
             df=cartesian_semantic,
             cols=semantic_cols,
             cadenza_config=config,
         )
+
+        # Update report to reflect sem_join context
+        report = stats.get("report")
+        if report is not None:
+            report.operation = "sem_join"
+            report.instruction = instruction
+            report.input_rows = len(cartesian_df)
+            report.input_cols = semantic_cols
 
         if filtered_result_df.empty:
             return self._create_empty_result_schema(l1, l2), stats
@@ -549,6 +562,16 @@ class CadenzaOrchestrator:
             .drop(columns=["_left_id", "_right_id"])
             .reset_index(drop=True)
         )
+
+        # Update report summary with join-specific info
+        if report is not None:
+            report.record_summary(SummaryRecord(
+                total_latency_sec=stats.get("summary", {}).get("total_latency_sec", 0),
+                latency_breakdown={k: v["latency_sec"] for k, v in stats.items() if isinstance(v, dict) and "latency_sec" in v},
+                output_rows=len(final_df),
+                input_rows=len(cartesian_df),
+            ))
+
         return final_df, stats
 
     # ── sem_extract ────────────────────────────────────────────────────────
@@ -627,8 +650,18 @@ class CadenzaOrchestrator:
             raise ValueError("sem_extract requires at least one model configured "
                              "(direct_exec_model or planning_model)")
 
+        t0 = time.perf_counter()
         result = self._direct_extract(df, input_cols, output_cols, model)
-        return result.reset_index(drop=True), {"direct_exec": True}
+        latency = time.perf_counter() - t0
+
+        report = PipelineReport("sem_extract", str(output_cols), df)
+        report.record_summary(SummaryRecord(
+            total_latency_sec=latency,
+            latency_breakdown={"execution": latency},
+            output_rows=len(result), input_rows=len(df),
+        ))
+        stats = {"direct_exec": True, "report": report}
+        return result.reset_index(drop=True), stats
 
     # ── sem_agg ──────────────────────────────────────────────────────────
 
@@ -726,8 +759,15 @@ class CadenzaOrchestrator:
             return pd.DataFrame(results).reset_index(drop=True), {"direct_exec": True, "groups": len(results)}
 
         docs = _df_to_text_list(df, processing_cols)
+        t0 = time.perf_counter()
         summary = self._direct_agg(instruction, docs, model)
-        return pd.DataFrame([{suffix: summary}]), {"direct_exec": True}
+        latency = time.perf_counter() - t0
+        report = PipelineReport("sem_agg", instruction, df)
+        report.record_summary(SummaryRecord(
+            total_latency_sec=latency, latency_breakdown={"execution": latency},
+            output_rows=1, input_rows=len(df),
+        ))
+        return pd.DataFrame([{suffix: summary}]), {"direct_exec": True, "report": report}
 
     # ── sem_topk ─────────────────────────────────────────────────────────
 
@@ -879,7 +919,12 @@ class CadenzaOrchestrator:
             sorted_indices = self._quicksort_topk(docs, instruction, actual_k, model)
 
         result_df = df.iloc[sorted_indices[:actual_k]].reset_index(drop=True)
-        return result_df, {"direct_exec": True, "k": actual_k, "n": n}
+        report = PipelineReport("sem_topk", instruction, df)
+        report.record_summary(SummaryRecord(
+            total_latency_sec=0, latency_breakdown={},
+            output_rows=len(result_df), input_rows=len(df),
+        ))
+        return result_df, {"direct_exec": True, "k": actual_k, "n": n, "report": report}
 
     # ── Pipeline ──────────────────────────────────────────────────────────────
 
