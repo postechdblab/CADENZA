@@ -384,12 +384,17 @@ class CadenzaEngine:
     ) -> pd.DataFrame:
         in_df = buffers[node.input]
 
-        # 1. Bind slots (assign without full copy)
-        slot_data = {
-            slot: in_df[col] if col in in_df.columns else None
-            for slot, col in node.bind.items()
-        }
-        df_view = in_df.assign(**slot_data) if slot_data else in_df
+        # 1. Bind slots: rename user columns → operator slot names.
+        # Use rename (not assign) to avoid duplicate columns when
+        # bind maps "text" → "input" and the stage later maps "input" → "text".
+        bind_rename = {}
+        for slot, col in node.bind.items():
+            if col in in_df.columns and slot != col:
+                bind_rename[col] = slot
+        if bind_rename:
+            df_view = in_df.rename(columns=bind_rename)
+        else:
+            df_view = in_df
 
         # 2. Build params: op_params + tune.effective() + meta keys
         params = build_catalog_params(node)
