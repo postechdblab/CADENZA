@@ -22,70 +22,63 @@ SCAN → CATALOG(OpTextSenti, bind=review_x) → CATALOG(OpTextSenti, bind=revie
 
 Current workaround: `output_prefix`. But LLM must remember to use it — fragile.
 
-## Design: System-level Auto-Prefix (like SQL table qualification)
+## Design: Mandatory output_prefix Rule
 
-In SQL, `SELECT * FROM t1 JOIN t2` automatically qualifies columns as `t1.col`, `t2.col`.
-We do the same: the **compiler** detects column collisions and auto-assigns `output_prefix`
-before the LLM ever sees the schema. The LLM plans against already-qualified column names.
+Like SQL requires table aliases for self-joins, every CATALOG node must have an
+`output_prefix`. This is a **plan generation rule** that the LLM follows, making
+column name collisions impossible by construction.
 
-```
-Flow:
-  1. LLM generates plan: CATALOG(OpTextSenti) → CATALOG(OpTextSenti) → FILTER
-  2. Compiler detects collision: both produce {polarity, score}
-  3. Compiler auto-assigns: node n1 → output_prefix="n1_", node n2 → output_prefix="n2_"
-  4. ColumnOracle reports downstream schema: [review_x, review_y, n1_polarity, n1_score, n2_polarity, n2_score]
-  5. Validator checks FILTER references against this schema
-  6. If FILTER says "polarity == polarity" → MISSING_COLUMN (polarity doesn't exist, n1_polarity does)
-  7. LLM retries with "n1_polarity == n2_polarity"
+```json
+// RULE: every CATALOG node MUST have output_prefix
+{"op": "CATALOG", "name": "OpTextSenti", "output_prefix": "left_",
+ "bind": {"input": "review_x"}, "op_params": {"granularity": "binary"}},
+{"op": "CATALOG", "name": "OpTextSenti", "output_prefix": "right_",
+ "bind": {"input": "review_y"}, "op_params": {"granularity": "binary"}},
+{"op": "FILTER", "where": "left_polarity == right_polarity"}
 ```
 
-Key: LLM doesn't need to assign prefixes — the system does it. LLM only needs to
-reference the correct prefixed names, which the validator will guide via error messages.
+Output columns are always `{prefix}{output_name}`:
+- `left_polarity`, `left_score` (from first CATALOG)
+- `right_polarity`, `right_score` (from second CATALOG)
+
+No ambiguity, no collision, no compiler magic needed.
 
 ## Implementation Plan
 
-### Step 1: Compiler — auto-assign output_prefix on collision
-**File**: `cadenza/planner/physical/compiler.py`
-- In `compile_plan()`, after populating node.tune:
-  - Track which columns have been produced by prior CATALOG nodes
-  - If a new CATALOG node's output columns collide with existing ones AND no output_prefix set:
-    → auto-assign `output_prefix = f"{node.id}_"`
-  - This happens at compile time, so ColumnOracle and Validator see the prefixed schema
-
-### Step 2: Validator — OUTPUT_COLLISION as guidance
-**File**: `cadenza/execution/plan_validator.py`
-- Keep the OUTPUT_COLLISION check in `_stage2_columns`
-- Refine: only flag collision from **CATALOG-produced** columns, not from original table columns
-  (SCAN → CATALOG producing same col as table is intentional overwrite/enrichment)
-- Error message includes the auto-assigned prefixed names so LLM can fix FILTER/MAP references
-- **Status**: partially implemented (needs refinement for CATALOG-vs-table distinction)
-
-**Affected tests**:
-1. `test_par_04_serial_chain_no_overlap` — serial CATALOG chain (OpA → OpB) both produce `out`
-   - This is an intentional transform chain (OpB takes OpA's output and transforms it)
-   - Fix: collision check should only fire when the colliding column came from another
-     CATALOG node (tracked via ColumnOracle), not from any upstream source
-2. `test_catalog_bind_source_missing` — validator ordering issue
-   - Fix: run bind-source check before output collision check
-
-### Step 3: Prompt rules
+### Step 1: Prompt rule — mandatory output_prefix
 **File**: `cadenza/planner/logical/prompt.py`
-- Add rule: "When the same CATALOG operator appears multiple times, the system will
-  auto-prefix outputs with the node ID (e.g., n1_polarity, n2_polarity). Use these
-  prefixed names in downstream FILTER/MAP/PROJECT nodes."
-- Add rule: "Check the operator's 'outputs' list to know the column names. If
-  output_prefix is set, prepend it to each output name."
+- Add to Rules section:
+  "Every CATALOG node MUST include 'output_prefix' (a short unique string ending in '_').
+   Output columns become prefix+output_name (e.g., output_prefix='cls_' + output 'label'
+   → column 'cls_label'). Downstream FILTER/MAP/PROJECT must reference the prefixed names."
+- This is already partially documented but not enforced as mandatory.
 
-### Step 4: ColumnOracle verification
+### Step 2: Validator — reject CATALOG without output_prefix
+**File**: `cadenza/execution/plan_validator.py`
+- In `_stage3_catalog` or `_stage2_columns`:
+  if CATALOG node has no `output_prefix` → ValidationError("MISSING_PREFIX")
+  with detail: "CATALOG node '{name}' must have output_prefix. Outputs {outputs}
+  will be named {prefix}{output_name}."
+- Remove the OUTPUT_COLLISION check (unnecessary when prefix is mandatory)
+
+### Step 3: ColumnOracle — always apply prefix
 **File**: `cadenza/execution/oracle.py`
-- Verify `schema_after(CATALOG)` correctly applies output_prefix
-- Ensure downstream nodes see prefixed column names
-- **Status**: needs verification
+- `schema_after(CATALOG)` must apply output_prefix when computing downstream columns
+- Verify this already works correctly
 
-### Step 5: Test updates
-- `test_par_04`: adjust validator to allow transform-chain pattern (non-CATALOG collision OK)
-- `test_catalog_bind_source_missing`: fix validation ordering
-- Add new test: two same-operator CATALOG nodes → auto-prefix → FILTER on prefixed cols
+### Step 4: Test updates
+**Files to update**:
+- `test_par_04_serial_chain_no_overlap`: add output_prefix to both CATALOG nodes
+- `test_catalog_bind_source_missing`: add output_prefix
+- `test_pipeline_scan_catalog_filter_project`: add output_prefix
+- All tests with CatalogNode: add output_prefix
+- Grep: `CatalogNode.*name=` in tests/ to find all instances
+
+### Step 5: Existing plan generation
+- LogicalPlanner-generated plans won't have output_prefix initially
+- Validator will reject → LLM retries with prefix
+- Alternatively: compiler can auto-assign prefix if missing (safety net)
+  But the primary mechanism is the LLM rule.
 
 ---
 
