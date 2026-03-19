@@ -1,11 +1,100 @@
-# Current Milestone: SemFilter 목표 성능 달성
+# Current Milestone: Qualified Column References in Plan Format
 
 ## Goal
-Azure OpenAI 실제 연동 시 full pipeline (LogicalPlanner → PlanValidator → PhysicalPlanner → CadenzaEngine + CATALOG operators)이 정상 동작하고, **목표 성능치를 달성**하도록 수정.
+Introduce qualified column references (node-scoped) into the plan format to eliminate
+column name collisions when the same CATALOG operator is used multiple times in a plan.
+This is the fundamental solution — analogous to SQL's `table.column` qualification.
 
-핵심 가치: LLM에 데이터를 최대한 보내지 않으면서, 충분히 높은 Quality를 달성.
+## Status: Design Phase
 
-## Status: In Progress — sem_filter 벤치마크 준비 완료, Azure 실행 대기
+---
+
+## Problem
+
+When a plan has two CATALOG nodes producing the same output columns (e.g., two OpTextSenti
+nodes each producing `polarity` and `score`), the second silently overwrites the first.
+This breaks FILTER conditions that try to compare the two.
+
+```
+SCAN → CATALOG(OpTextSenti, bind=review_x) → CATALOG(OpTextSenti, bind=review_y) → FILTER
+                 ↓ polarity, score                    ↓ polarity, score (OVERWRITES!)
+```
+
+Current workaround: `output_prefix`. But LLM must remember to use it — fragile.
+
+## Design: Qualified Column References
+
+### Option A: `node_id.column` syntax (SQL-like)
+```json
+{"op": "FILTER", "where": "n1.polarity == n2.polarity"}
+```
+- Pros: clean, familiar, unambiguous
+- Cons: requires changes to expression evaluator, ColumnOracle, all operators
+
+### Option B: Validator enforcement + output_prefix (current infra)
+```json
+{"op": "CATALOG", "name": "OpTextSenti", "output_prefix": "left_"},
+{"op": "CATALOG", "name": "OpTextSenti", "output_prefix": "right_"},
+{"op": "FILTER", "where": "left_polarity == right_polarity"}
+```
+- Pros: works with existing engine, no expression parser changes
+- Cons: LLM must generate correct prefixes, validator catches collisions on retry
+
+### Recommendation: Option B (pragmatic) → Option A (future)
+Option B is implementable now with minimal changes. Option A is the long-term goal
+but requires deeper refactoring of the expression evaluation layer.
+
+## Implementation Plan (Option B)
+
+### Step 1: Validator — OUTPUT_COLLISION detection
+**File**: `cadenza/execution/plan_validator.py`
+- In `_stage2_columns`, when processing a CATALOG node:
+  - Get the operator's output column names from the catalog spec
+  - Check if any already exist in `columns_before(node_id)`
+  - If collision AND no `output_prefix` set → ValidationError("OUTPUT_COLLISION")
+  - Error message tells LLM to add `output_prefix`
+- **Status**: ✅ Implemented
+
+**Affected tests**:
+1. `test_par_04_serial_chain_no_overlap` — serial CATALOG chain where both produce `out`
+   - This test intentionally chains two operators with same output. The second is meant to
+     overwrite the first (transform pipeline pattern).
+   - Fix: only flag collision when the colliding columns are from a **different** CATALOG node
+     upstream (not from the input table). The intent is to catch `CATALOG → CATALOG` same-output,
+     not `SCAN(table with "out") → CATALOG(produces "out")`.
+
+2. `test_catalog_bind_source_missing` — validator now returns OUTPUT_COLLISION before reaching
+   the MISSING_COLUMN check for bind source.
+   - Fix: order validation so bind-source check comes before output collision check, OR
+     make output collision a warning that doesn't prevent other checks.
+
+### Step 2: Prompt rule for output_prefix
+**File**: `cadenza/planner/logical/prompt.py`
+- Add rule: "When using the same CATALOG operator twice in a plan, each must have a
+  distinct output_prefix (e.g., 'left_', 'right_') to avoid column name collisions."
+
+### Step 3: ColumnOracle — track prefixed columns
+**File**: `cadenza/execution/oracle.py`
+- Ensure `schema_after(CATALOG)` applies output_prefix when computing downstream columns.
+- **Status**: Already implemented (check existing code).
+
+### Step 4: Test updates
+**Files**: `tests/execution/test_engine_parallel.py`, `tests/execution/test_plan_validator.py`
+- Update `test_par_04`: add `output_prefix` to second CATALOG node, or adjust validator
+  to allow intentional overwrite in transform chains.
+- Update `test_catalog_bind_source_missing`: ensure bind-source error is still detected.
+
+---
+
+## Previous Milestone: SemFilter/SemMap/SemJoin 목표 성능 달성 ✅
+
+### Achieved
+- sem_filter: 100% recall, 5% LLM, Q=1.000
+- sem_map: 100% accuracy, 5% LLM, Q=1.000
+- sem_join: 200/400 pairs, 94% precision
+- Pipeline report for all operations
+- Generative router working
+- Model upgrades (MoritzLaurer NLI/zero-shot)
 
 ---
 

@@ -180,6 +180,29 @@ class PlanValidator:
                             available_columns=sorted(right_set),
                         ))
 
+            elif op == "CATALOG":
+                # Check for output column collision: if this CATALOG node produces
+                # columns that already exist (from a prior CATALOG node), and no
+                # output_prefix is set, the second will silently overwrite the first.
+                # This is the LLM equivalent of ambiguous column references in SQL.
+                if not getattr(node, "output_prefix", None):
+                    spec = self.catalog.logical_ops.get(node.name)
+                    if spec:
+                        op_outputs = {o.name for o in spec.outputs}
+                        collisions = op_outputs & before_set
+                        if collisions:
+                            errors.append(ValidationError(
+                                stage=2,
+                                node_id=node_id,
+                                error_code="OUTPUT_COLLISION",
+                                detail=(
+                                    f"CATALOG node '{node.name}' outputs {sorted(op_outputs)} "
+                                    f"but columns {sorted(collisions)} already exist from upstream. "
+                                    f"Set 'output_prefix' to disambiguate "
+                                    f"(e.g., output_prefix='{node_id}_')."
+                                ),
+                            ))
+
             elif op in {"SORT", "TOPK"}:
                 for b in node.by:
                     if b.key not in before_set:
