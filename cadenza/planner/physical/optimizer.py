@@ -695,14 +695,20 @@ class PhysicalPlanOptimizer:
             # Each LLM generate() call accumulates estimated_latency_sec
             # (= max(per-request latency) for the batch, even for cache hits).
             estimated_llm_latency = 0.0
+            actual_llm_runtime = 0.0
             for resource in self.rm._registry.values():
                 if isinstance(resource, LLMAdapterResource):
                     estimated_llm_latency += getattr(resource, '_accumulated_estimated_latency', 0.0)
+                    actual_llm_runtime += resource._accumulated_runtime_seconds
 
-            # Production latency = wall_time + estimated LLM time that was skipped by cache.
-            # wall_time already includes local model time + actual (cached) LLM time (~0).
-            # Add estimated LLM time to get what production would look like.
-            latency = wall_time + estimated_llm_latency
+            # Production latency = (wall_time - actual_llm) + estimated_llm
+            # wall_time includes local model + actual LLM (fast if cached).
+            # Replace actual LLM portion with estimated production LLM time.
+            if estimated_llm_latency > 0:
+                latency = (wall_time - actual_llm_runtime) + estimated_llm_latency
+                latency = max(latency, 0.01)  # guard against negative
+            else:
+                latency = wall_time
 
             quality = 0.0
             if self.config.quality_evaluator is not None:
