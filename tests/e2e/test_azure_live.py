@@ -527,39 +527,67 @@ def test_live_sem_join_sentiment(orchestrator, live_config):
 # ── T-E2E-LIVE-06c: sem_join — complaint-to-feature matching (harder) ────────
 
 COMPLAINTS = pd.DataFrame({
-    "cid": list(range(1, 11)),
+    "cid": list(range(1, 21)),
     "complaint": [
-        "My phone dies before lunch every single day.",           # battery
-        "The screen shattered from a two-foot drop.",             # display
-        "Photos look grainy and blurry in low light.",            # camera
-        "It takes forever to download apps.",                     # performance
-        "Can't hear the other person during calls.",              # speaker
-        "Face recognition fails when I wear glasses.",            # biometrics
-        "WiFi keeps dropping in my own house.",                   # connectivity
-        "Charging takes over three hours to reach full.",         # charging
-        "The phone gets burning hot while gaming.",               # thermal
-        "Storage ran out after installing just a few apps.",      # storage
+        # ── 10 categories, 2 complaints each ──
+        "My phone dies before lunch every single day.",           # 1  battery
+        "Had to carry a power bank everywhere I went.",           # 2  battery
+        "The screen shattered from a two-foot drop.",             # 3  display
+        "Colors look washed out compared to my old phone.",       # 4  display
+        "Photos look grainy and blurry in low light.",            # 5  camera
+        "Video recording stutters and drops frames.",             # 6  camera
+        "It takes forever to download apps.",                     # 7  performance
+        "Apps freeze and crash constantly during multitasking.",  # 8  performance
+        "Can't hear the other person during calls.",              # 9  speaker
+        "Music sounds tinny with no bass at all.",                # 10 speaker
+        "Face recognition fails when I wear glasses.",            # 11 biometrics
+        "Fingerprint sensor only works one out of five tries.",   # 12 biometrics
+        "WiFi keeps dropping in my own house.",                   # 13 connectivity
+        "Bluetooth disconnects every few minutes.",               # 14 connectivity
+        "Charging takes over three hours to reach full.",         # 15 charging
+        "Wireless charging pad doesn't even recognize the phone.",# 16 charging
+        "The phone gets burning hot while gaming.",               # 17 thermal
+        "Overheats just from watching YouTube for an hour.",      # 18 thermal
+        "Storage ran out after installing just a few apps.",      # 19 storage
+        "Can't move apps to the SD card, phone is always full.",  # 20 storage
     ],
 })
 
 FEATURES = pd.DataFrame({
-    "fid": list(range(101, 111)),
+    "fid": list(range(101, 121)),
     "feature": [
-        "Battery: 4000mAh Li-ion, up to 18h talk time.",         # battery
-        "Display: 6.5 inch AMOLED, Gorilla Glass 6.",            # display
-        "Camera: 48MP main sensor, f/1.8, Night Mode.",          # camera
-        "Processor: Snapdragon 778G, 6GB RAM.",                  # performance
-        "Audio: Stereo speakers, Dolby Atmos support.",           # speaker
-        "Security: Face unlock, under-display fingerprint.",      # biometrics
-        "Connectivity: WiFi 6, Bluetooth 5.2, NFC.",             # connectivity
-        "Charging: 25W fast charging, wireless charging.",        # charging
-        "Thermal: Vapor chamber cooling system.",                 # thermal
-        "Storage: 128GB internal, microSD expandable.",           # storage
+        # ── 10 categories, 2 feature descriptions each ──
+        "Battery: 4000mAh Li-ion, up to 18h talk time.",         # 101 battery
+        "Power management: Adaptive battery with AI optimization.",# 102 battery
+        "Display: 6.5 inch AMOLED, Gorilla Glass 6.",            # 103 display
+        "Screen: HDR10+ support, 120Hz refresh rate.",            # 104 display
+        "Camera: 48MP main sensor, f/1.8, Night Mode.",          # 105 camera
+        "Video: 4K recording at 60fps, OIS stabilization.",      # 106 camera
+        "Processor: Snapdragon 778G, 6GB RAM.",                  # 107 performance
+        "Performance: UFS 3.1 storage, virtual RAM expansion.",  # 108 performance
+        "Audio: Stereo speakers, Dolby Atmos support.",           # 109 speaker
+        "Sound: Hi-Res Audio certified, 3.5mm jack included.",   # 110 speaker
+        "Security: Face unlock, under-display fingerprint.",      # 111 biometrics
+        "Biometrics: Side-mounted fingerprint, 2D face scan.",   # 112 biometrics
+        "Connectivity: WiFi 6, Bluetooth 5.2, NFC.",             # 113 connectivity
+        "Network: 5G sub-6GHz, dual-band GPS.",                  # 114 connectivity
+        "Charging: 25W fast charging, wireless charging.",        # 115 charging
+        "Power delivery: USB-C PD 3.0, reverse wireless.",       # 116 charging
+        "Thermal: Vapor chamber cooling system.",                 # 117 thermal
+        "Cooling: Graphene heat spreader, AI thermal throttle.", # 118 thermal
+        "Storage: 128GB internal, microSD expandable.",           # 119 storage
+        "Memory: Dedicated microSD slot, up to 1TB expansion.",  # 120 storage
     ],
 })
 
-# Ground truth: complaint i should match feature i (1↔101, 2↔102, ..., 10↔110)
-COMPLAINT_FEATURE_GT = {(i, 100+i) for i in range(1, 11)}
+# Ground truth: complaint category maps to feature category
+# cid 1,2 (battery) ↔ fid 101,102 (battery)
+# cid 3,4 (display) ↔ fid 103,104 (display) ... etc.
+COMPLAINT_FEATURE_GT = set()
+for i in range(10):
+    for ci in [2*i+1, 2*i+2]:
+        for fi in [101+2*i, 102+2*i]:
+            COMPLAINT_FEATURE_GT.add((ci, fi))
 
 
 def test_live_sem_join_complaint_feature(orchestrator, live_config):
@@ -569,7 +597,7 @@ def test_live_sem_join_complaint_feature(orchestrator, live_config):
     - Requires understanding what aspect the complaint is about
     - No shared keywords ("phone dies" → "Battery: 4000mAh")
     - Cross-domain: informal complaint text vs technical spec
-    - 10×10 = 100 pairs, only 10 correct matches (sparse)
+    - 20×20 = 400 pairs, 40 correct matches (10 categories × 2×2)
     """
     joined, stats = orchestrator.sem_join(
         COMPLAINTS,
