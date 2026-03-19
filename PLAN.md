@@ -22,67 +22,70 @@ SCAN → CATALOG(OpTextSenti, bind=review_x) → CATALOG(OpTextSenti, bind=revie
 
 Current workaround: `output_prefix`. But LLM must remember to use it — fragile.
 
-## Design: Qualified Column References
+## Design: System-level Auto-Prefix (like SQL table qualification)
 
-### Option A: `node_id.column` syntax (SQL-like)
-```json
-{"op": "FILTER", "where": "n1.polarity == n2.polarity"}
+In SQL, `SELECT * FROM t1 JOIN t2` automatically qualifies columns as `t1.col`, `t2.col`.
+We do the same: the **compiler** detects column collisions and auto-assigns `output_prefix`
+before the LLM ever sees the schema. The LLM plans against already-qualified column names.
+
 ```
-- Pros: clean, familiar, unambiguous
-- Cons: requires changes to expression evaluator, ColumnOracle, all operators
-
-### Option B: Validator enforcement + output_prefix (current infra)
-```json
-{"op": "CATALOG", "name": "OpTextSenti", "output_prefix": "left_"},
-{"op": "CATALOG", "name": "OpTextSenti", "output_prefix": "right_"},
-{"op": "FILTER", "where": "left_polarity == right_polarity"}
+Flow:
+  1. LLM generates plan: CATALOG(OpTextSenti) → CATALOG(OpTextSenti) → FILTER
+  2. Compiler detects collision: both produce {polarity, score}
+  3. Compiler auto-assigns: node n1 → output_prefix="n1_", node n2 → output_prefix="n2_"
+  4. ColumnOracle reports downstream schema: [review_x, review_y, n1_polarity, n1_score, n2_polarity, n2_score]
+  5. Validator checks FILTER references against this schema
+  6. If FILTER says "polarity == polarity" → MISSING_COLUMN (polarity doesn't exist, n1_polarity does)
+  7. LLM retries with "n1_polarity == n2_polarity"
 ```
-- Pros: works with existing engine, no expression parser changes
-- Cons: LLM must generate correct prefixes, validator catches collisions on retry
 
-### Recommendation: Option B (pragmatic) → Option A (future)
-Option B is implementable now with minimal changes. Option A is the long-term goal
-but requires deeper refactoring of the expression evaluation layer.
+Key: LLM doesn't need to assign prefixes — the system does it. LLM only needs to
+reference the correct prefixed names, which the validator will guide via error messages.
 
-## Implementation Plan (Option B)
+## Implementation Plan
 
-### Step 1: Validator — OUTPUT_COLLISION detection
+### Step 1: Compiler — auto-assign output_prefix on collision
+**File**: `cadenza/planner/physical/compiler.py`
+- In `compile_plan()`, after populating node.tune:
+  - Track which columns have been produced by prior CATALOG nodes
+  - If a new CATALOG node's output columns collide with existing ones AND no output_prefix set:
+    → auto-assign `output_prefix = f"{node.id}_"`
+  - This happens at compile time, so ColumnOracle and Validator see the prefixed schema
+
+### Step 2: Validator — OUTPUT_COLLISION as guidance
 **File**: `cadenza/execution/plan_validator.py`
-- In `_stage2_columns`, when processing a CATALOG node:
-  - Get the operator's output column names from the catalog spec
-  - Check if any already exist in `columns_before(node_id)`
-  - If collision AND no `output_prefix` set → ValidationError("OUTPUT_COLLISION")
-  - Error message tells LLM to add `output_prefix`
-- **Status**: ✅ Implemented
+- Keep the OUTPUT_COLLISION check in `_stage2_columns`
+- Refine: only flag collision from **CATALOG-produced** columns, not from original table columns
+  (SCAN → CATALOG producing same col as table is intentional overwrite/enrichment)
+- Error message includes the auto-assigned prefixed names so LLM can fix FILTER/MAP references
+- **Status**: partially implemented (needs refinement for CATALOG-vs-table distinction)
 
 **Affected tests**:
-1. `test_par_04_serial_chain_no_overlap` — serial CATALOG chain where both produce `out`
-   - This test intentionally chains two operators with same output. The second is meant to
-     overwrite the first (transform pipeline pattern).
-   - Fix: only flag collision when the colliding columns are from a **different** CATALOG node
-     upstream (not from the input table). The intent is to catch `CATALOG → CATALOG` same-output,
-     not `SCAN(table with "out") → CATALOG(produces "out")`.
+1. `test_par_04_serial_chain_no_overlap` — serial CATALOG chain (OpA → OpB) both produce `out`
+   - This is an intentional transform chain (OpB takes OpA's output and transforms it)
+   - Fix: collision check should only fire when the colliding column came from another
+     CATALOG node (tracked via ColumnOracle), not from any upstream source
+2. `test_catalog_bind_source_missing` — validator ordering issue
+   - Fix: run bind-source check before output collision check
 
-2. `test_catalog_bind_source_missing` — validator now returns OUTPUT_COLLISION before reaching
-   the MISSING_COLUMN check for bind source.
-   - Fix: order validation so bind-source check comes before output collision check, OR
-     make output collision a warning that doesn't prevent other checks.
-
-### Step 2: Prompt rule for output_prefix
+### Step 3: Prompt rules
 **File**: `cadenza/planner/logical/prompt.py`
-- Add rule: "When using the same CATALOG operator twice in a plan, each must have a
-  distinct output_prefix (e.g., 'left_', 'right_') to avoid column name collisions."
+- Add rule: "When the same CATALOG operator appears multiple times, the system will
+  auto-prefix outputs with the node ID (e.g., n1_polarity, n2_polarity). Use these
+  prefixed names in downstream FILTER/MAP/PROJECT nodes."
+- Add rule: "Check the operator's 'outputs' list to know the column names. If
+  output_prefix is set, prepend it to each output name."
 
-### Step 3: ColumnOracle — track prefixed columns
+### Step 4: ColumnOracle verification
 **File**: `cadenza/execution/oracle.py`
-- Ensure `schema_after(CATALOG)` applies output_prefix when computing downstream columns.
-- **Status**: Already implemented (check existing code).
+- Verify `schema_after(CATALOG)` correctly applies output_prefix
+- Ensure downstream nodes see prefixed column names
+- **Status**: needs verification
 
-### Step 4: Test updates
-**Files**: `tests/execution/test_engine_parallel.py`, `tests/execution/test_plan_validator.py`
-- Update `test_par_04`: add `output_prefix` to second CATALOG node, or adjust validator
-  to allow intentional overwrite in transform chains.
-- Update `test_catalog_bind_source_missing`: ensure bind-source error is still detected.
+### Step 5: Test updates
+- `test_par_04`: adjust validator to allow transform-chain pattern (non-CATALOG collision OK)
+- `test_catalog_bind_source_missing`: fix validation ordering
+- Add new test: two same-operator CATALOG nodes → auto-prefix → FILTER on prefixed cols
 
 ---
 
