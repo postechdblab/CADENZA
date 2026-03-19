@@ -101,14 +101,18 @@ class AzureOpenAIChatAdapter:
 
         if len(batch) <= 1:
             # Single request — no threading overhead
+            import time as _time
             outputs: list[str] = []
+            latencies: list[float] = []
             for messages in batch:
                 api_messages = [_format_message(m) for m in messages]
+                t0 = _time.perf_counter()
                 resp = self._client.chat.completions.create(
                     model=deployment,
                     messages=api_messages,
                     **kwargs,
                 )
+                latencies.append(_time.perf_counter() - t0)
                 outputs.append(resp.choices[0].message.content or "")
                 if resp.usage:
                     usage.prompt_tokens += int(resp.usage.prompt_tokens or 0)
@@ -151,7 +155,7 @@ class AzureOpenAIChatAdapter:
         usage.requests = len(batch)
         return GenerateResult(
             outputs=outputs, usage=usage, model=self.model,
-            per_request_latencies=latencies if len(batch) > 1 else [],
+            per_request_latencies=latencies,
         )
 
 
