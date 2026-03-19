@@ -88,7 +88,7 @@ class AzureOpenAIChatAdapter:
     Supports text, image, and audio multimodal content.
     """
 
-    def __init__(self, model: str, client: "AzureOpenAI", max_batch_size: int = 16) -> None:
+    def __init__(self, model: str, client: "AzureOpenAI", max_batch_size: int = 20) -> None:
         if AzureOpenAI is None:
             raise RuntimeError("openai package is required for AzureOpenAIChatAdapter.") from _OPENAI_IMPORT_ERROR
         self.model = model
