@@ -524,6 +524,80 @@ def test_live_sem_join_sentiment(orchestrator, live_config):
     )
 
 
+# ── T-E2E-LIVE-06c: sem_join — complaint-to-feature matching (harder) ────────
+
+COMPLAINTS = pd.DataFrame({
+    "cid": list(range(1, 11)),
+    "complaint": [
+        "My phone dies before lunch every single day.",           # battery
+        "The screen shattered from a two-foot drop.",             # display
+        "Photos look grainy and blurry in low light.",            # camera
+        "It takes forever to download apps.",                     # performance
+        "Can't hear the other person during calls.",              # speaker
+        "Face recognition fails when I wear glasses.",            # biometrics
+        "WiFi keeps dropping in my own house.",                   # connectivity
+        "Charging takes over three hours to reach full.",         # charging
+        "The phone gets burning hot while gaming.",               # thermal
+        "Storage ran out after installing just a few apps.",      # storage
+    ],
+})
+
+FEATURES = pd.DataFrame({
+    "fid": list(range(101, 111)),
+    "feature": [
+        "Battery: 4000mAh Li-ion, up to 18h talk time.",         # battery
+        "Display: 6.5 inch AMOLED, Gorilla Glass 6.",            # display
+        "Camera: 48MP main sensor, f/1.8, Night Mode.",          # camera
+        "Processor: Snapdragon 778G, 6GB RAM.",                  # performance
+        "Audio: Stereo speakers, Dolby Atmos support.",           # speaker
+        "Security: Face unlock, under-display fingerprint.",      # biometrics
+        "Connectivity: WiFi 6, Bluetooth 5.2, NFC.",             # connectivity
+        "Charging: 25W fast charging, wireless charging.",        # charging
+        "Thermal: Vapor chamber cooling system.",                 # thermal
+        "Storage: 128GB internal, microSD expandable.",           # storage
+    ],
+})
+
+# Ground truth: complaint i should match feature i (1↔101, 2↔102, ..., 10↔110)
+COMPLAINT_FEATURE_GT = {(i, 100+i) for i in range(1, 11)}
+
+
+def test_live_sem_join_complaint_feature(orchestrator, live_config):
+    """sem_join: match customer complaints to the product feature they relate to.
+
+    Harder than sentiment matching because:
+    - Requires understanding what aspect the complaint is about
+    - No shared keywords ("phone dies" → "Battery: 4000mAh")
+    - Cross-domain: informal complaint text vs technical spec
+    - 10×10 = 100 pairs, only 10 correct matches (sparse)
+    """
+    joined, stats = orchestrator.sem_join(
+        COMPLAINTS,
+        FEATURES,
+        "match each complaint to the product feature it is complaining about",
+        left_on_map={"complaint": "complaint"},
+        right_on_map={"feature": "feature"},
+        cadenza_config=live_config,
+    )
+
+    assert len(joined) >= 3, f"Too few matches: {len(joined)}"
+
+    if "cid:left" in joined.columns:
+        lc, rc = "cid:left", "fid:right"
+    else:
+        lc, rc = "cid_x", "fid_y"
+
+    matched_pairs = {(row[lc], row[rc]) for _, row in joined.iterrows()}
+    correct = len(matched_pairs & COMPLAINT_FEATURE_GT)
+    precision = correct / len(matched_pairs) if matched_pairs else 0
+    recall = correct / len(COMPLAINT_FEATURE_GT)
+
+    assert recall >= 0.3, (
+        f"Recall too low: {correct}/{len(COMPLAINT_FEATURE_GT)} ({recall:.0%}). "
+        f"Matched: {sorted(matched_pairs)}"
+    )
+
+
 # ── T-E2E-LIVE-07: adapter generate directly ─────────────────────────────────
 
 def test_live_adapter_generate(llm_adapter):
