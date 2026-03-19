@@ -512,8 +512,12 @@ class CadenzaOrchestrator:
         real_left_cols = list(left_on_map.keys())
         real_right_cols = list(right_on_map.keys())
 
-        l1_proj = l1_full[real_left_cols + ["_left_id"]].rename(columns=left_on_map)
-        l2_proj = l2_full[real_right_cols + ["_right_id"]].rename(columns=right_on_map)
+        # Rename with explicit left_/right_ prefix to avoid pandas _x/_y suffix
+        # which confuses the LLM planner into thinking there are two tables.
+        l1_rename = {orig: f"left_{proj}" for orig, proj in left_on_map.items()}
+        l2_rename = {orig: f"right_{proj}" for orig, proj in right_on_map.items()}
+        l1_proj = l1_full[real_left_cols + ["_left_id"]].rename(columns=l1_rename)
+        l2_proj = l2_full[real_right_cols + ["_right_id"]].rename(columns=l2_rename)
 
         cartesian_df = pd.merge(l1_proj, l2_proj, how="cross")
         semantic_cols = [c for c in cartesian_df.columns if c not in {"_left_id", "_right_id"}]
