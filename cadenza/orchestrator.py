@@ -146,6 +146,15 @@ class CadenzaOrchestrator:
         if self.config.common.oracle_model is not None:
             self.config.common.oracle_model = _wrap(self.config.common.oracle_model)
 
+        # Also wrap LLM adapters inside ResourceManager's LLMAdapterResource
+        # so BO trial cascade LLM calls (Stage 1) are cached across trials.
+        if self.rm is not None and hasattr(self.rm, '_registry'):
+            from cadenza.resource.bridges import LLMAdapterResource
+            for resource in self.rm._registry.values():
+                if isinstance(resource, LLMAdapterResource):
+                    if not isinstance(resource._adapter, CachingLLMAdapter):
+                        resource._adapter = _wrap(resource._adapter)
+
     # ── Public API ────────────────────────────────────────────────────────────
 
     @staticmethod
