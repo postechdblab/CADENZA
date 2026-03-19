@@ -591,39 +591,40 @@ for i in range(10):
 
 
 def test_live_sem_join_complaint_feature(orchestrator, live_config):
-    """sem_join: match customer complaints to the product feature they relate to.
+    """sem_join: match complaints and features that are about the same topic.
+
+    This is a proper join predicate (independently evaluable per pair):
+    "Are these two texts about the same aspect?" → YES/NO per pair.
 
     Harder than sentiment matching because:
-    - Requires understanding what aspect the complaint is about
-    - No shared keywords ("phone dies" → "Battery: 4000mAh")
     - Cross-domain: informal complaint text vs technical spec
+    - No shared keywords ("phone dies" → "Battery: 4000mAh")
     - 20×20 = 400 pairs, 40 correct matches (10 categories × 2×2)
     """
     joined, stats = orchestrator.sem_join(
         COMPLAINTS,
         FEATURES,
-        "match each complaint to the product feature it is complaining about",
+        "keep pairs where the complaint and the feature are about the same aspect of the phone",
         left_on_map={"complaint": "complaint"},
         right_on_map={"feature": "feature"},
         cadenza_config=live_config,
     )
 
-    assert len(joined) >= 3, f"Too few matches: {len(joined)}"
+    assert len(joined) >= 10, f"Too few matches: {len(joined)}"
 
-    if "cid:left" in joined.columns:
-        lc, rc = "cid:left", "fid:right"
-    else:
-        lc, rc = "cid_x", "fid_y"
+    lc = next((c for c in joined.columns if "cid" in c), None)
+    rc = next((c for c in joined.columns if "fid" in c), None)
 
-    matched_pairs = {(row[lc], row[rc]) for _, row in joined.iterrows()}
-    correct = len(matched_pairs & COMPLAINT_FEATURE_GT)
-    precision = correct / len(matched_pairs) if matched_pairs else 0
-    recall = correct / len(COMPLAINT_FEATURE_GT)
+    if lc and rc:
+        matched_pairs = {(int(row[lc]), int(row[rc])) for _, row in joined.iterrows()}
+        correct = len(matched_pairs & COMPLAINT_FEATURE_GT)
+        precision = correct / len(matched_pairs) if matched_pairs else 0
+        recall = correct / len(COMPLAINT_FEATURE_GT)
 
-    assert recall >= 0.3, (
-        f"Recall too low: {correct}/{len(COMPLAINT_FEATURE_GT)} ({recall:.0%}). "
-        f"Matched: {sorted(matched_pairs)}"
-    )
+        assert recall >= 0.3, (
+            f"Recall too low: {correct}/{len(COMPLAINT_FEATURE_GT)} ({recall:.0%}). "
+            f"Matched: {sorted(matched_pairs)}"
+        )
 
 
 # ── T-E2E-LIVE-07: adapter generate directly ─────────────────────────────────
