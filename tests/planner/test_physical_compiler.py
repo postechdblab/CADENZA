@@ -292,3 +292,35 @@ def test_ppc_06_non_catalog_nodes_untouched():
     # CatalogNode has tune (may be populated by compiler), but non-CATALOG nodes don't
     catalog_node = next(n for n in pp.plan.nodes if n.id == "n2")
     assert "router_p0" in catalog_node.tune or "cascade_t0" in catalog_node.tune
+
+
+# ── T-PPC-09: Router cache — same operator reuses cached router ─────────────
+
+def test_ppc_09_router_cache_same_operator():
+    """Two plans using the same operator should synthesize the router only once."""
+    op = PhysicalOperator(
+        stages=[AlwaysStage(role="gp", backend=FnBackend(fn=_identity_fn))],
+        op_type="MAP",
+    )
+    cat = _make_catalog("TestOp", op)
+    config = PhysicalConfig(router_strategy="random")
+    compiler = PhysicalPlanCompiler(config=config, catalog=cat)
+
+    plan_a = Plan(nodes=[
+        ScanNode(id="s", table="t"),
+        CatalogNode(id="c", name="TestOp", input="s", output_prefix="a_",
+                    op_params={"query": "hello"}),
+    ], output="c")
+
+    plan_b = Plan(nodes=[
+        ScanNode(id="s", table="t"),
+        CatalogNode(id="c", name="TestOp", input="s", output_prefix="b_",
+                    op_params={"query": "world"}),
+    ], output="c")
+
+    pp_a = compiler.compile_plan(plan_a)
+    pp_b = compiler.compile_plan(plan_b)
+
+    # Both should use the same cached router (keyed by op_name, not op_params)
+    assert pp_a.router_fns["c"] is pp_b.router_fns["c"]
+    assert len(compiler._router_cache) == 1

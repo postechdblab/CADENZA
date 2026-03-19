@@ -45,10 +45,12 @@ class PhysicalPlanCompiler:
         catalog: CadenzaCatalog,
         executor: Optional[ThreadPoolExecutor] = None,
     ) -> None:
+        import threading
         self.config = config
         self.catalog = catalog
         self.executor = executor or ThreadPoolExecutor(max_workers=config.max_workers)
         self._router_cache: Dict[str, Callable] = {}
+        self._router_lock = threading.Lock()
 
     # ── Public API ────────────────────────────────────────────────────────────
 
@@ -113,14 +115,25 @@ class PhysicalPlanCompiler:
     def _get_or_synthesize_router(
         self, op_name: str, op_params: Dict[str, Any], op: Any
     ) -> Callable:
-        """Return cached or newly synthesized router_fn for this (op_name, op_params) key."""
-        cache_key = f"{op_name}::{json.dumps(op_params, sort_keys=True, default=str)}"
-        if cache_key in self._router_cache:
-            return self._router_cache[cache_key]
+        """Return cached or newly synthesized router_fn for this operator.
 
-        router_fn = self._synthesize_router(op_name, op)
-        self._router_cache[cache_key] = router_fn
-        return router_fn
+        Cache key is op_name only (not op_params) because the router is based
+        on the operator's data contract (schema/stages), not the specific params.
+        Thread-safe: uses a lock to prevent duplicate synthesis when compile_plans
+        runs in parallel.
+        """
+        if op_name in self._router_cache:
+            return self._router_cache[op_name]
+
+        # Synthesize under lock to prevent race conditions in parallel compilation
+        with self._router_lock:
+            # Double-check after acquiring lock
+            if op_name in self._router_cache:
+                return self._router_cache[op_name]
+
+            router_fn = self._synthesize_router(op_name, op)
+            self._router_cache[op_name] = router_fn
+            return router_fn
 
     def _synthesize_router(self, op_name: str, op: Any) -> Callable:
         """Synthesize a router_fn for a PhysicalOperator."""
