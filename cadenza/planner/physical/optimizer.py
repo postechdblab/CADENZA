@@ -677,13 +677,32 @@ class PhysicalPlanOptimizer:
                     if k not in scan_tables:
                         tables_map[k] = v
 
+            # Reset estimated latency accumulator on LLM resources before trial
+            from cadenza.resource.bridges import LLMAdapterResource
+            for resource in self.rm._registry.values():
+                if isinstance(resource, LLMAdapterResource):
+                    resource._accumulated_estimated_latency = 0.0
+
             with self.rm.track_cost() as tracker:
                 result = self.engine.execute(
                     pp.plan, tables_map, router_fns=pp.router_fns
                 )
             profile = tracker.profile()
             cost = float(profile.total_cost_usd)
-            latency = time.time() - start_time
+            wall_time = time.time() - start_time
+
+            # Collect estimated production LLM latency from cache layer.
+            # Each LLM generate() call accumulates estimated_latency_sec
+            # (= max(per-request latency) for the batch, even for cache hits).
+            estimated_llm_latency = 0.0
+            for resource in self.rm._registry.values():
+                if isinstance(resource, LLMAdapterResource):
+                    estimated_llm_latency += getattr(resource, '_accumulated_estimated_latency', 0.0)
+
+            # Production latency = wall_time + estimated LLM time that was skipped by cache.
+            # wall_time already includes local model time + actual (cached) LLM time (~0).
+            # Add estimated LLM time to get what production would look like.
+            latency = wall_time + estimated_llm_latency
 
             quality = 0.0
             if self.config.quality_evaluator is not None:

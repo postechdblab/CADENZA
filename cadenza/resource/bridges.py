@@ -91,6 +91,10 @@ class LLMAdapterResource(BaseAPIResource[LLMResourceInput, LLMResourceOutput]):
         self._accumulated_cost_usd += result.usage.cost
         self._accumulated_prompt_tokens += result.usage.prompt_tokens
         self._accumulated_completion_tokens += result.usage.completion_tokens
+        # Accumulate estimated production latency from cache layer
+        if not hasattr(self, '_accumulated_estimated_latency'):
+            self._accumulated_estimated_latency = 0.0
+        self._accumulated_estimated_latency += result.usage.estimated_latency_sec
         return [LLMResourceOutput(response=r) for r in result.outputs]
 
 
