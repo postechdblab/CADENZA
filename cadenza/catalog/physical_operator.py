@@ -421,7 +421,17 @@ class PhysicalOperator:
             routable = [s for s in self.stages if not isinstance(s, EnrichmentStage)]
             n_routable = len(routable)
 
-            scores = self.router_fn(working_df)
+            try:
+                scores = self.router_fn(working_df)
+            except Exception:
+                # Generative router failed on real data (e.g., index misalignment
+                # after bind rename). Fall back to all-cheap: send everything to
+                # Stage 0 and let cascade_t handle quality.
+                logger.warning(
+                    "Router crashed on real data, falling back to all-Stage-0."
+                )
+                scores = np.ones(len(working_df))  # high score → Stage 0
+
             logits = [
                 float(params.get(f"router_p{i}", 0.0))
                 for i in range(n_routable - 1)

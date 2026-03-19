@@ -531,6 +531,14 @@ class RouterFactory:
             if not ok:
                 return False, msg
 
+            # Stress test: non-contiguous index (simulates bind rename + iloc)
+            # Real execution often has index [0,2,5,7,...] after filtering/slicing
+            if len(df) >= 4:
+                stress_df = df.iloc[[0, 2, 1, 3]].copy()  # shuffle + non-contiguous
+                ok2, msg2 = _run_once(stress_df, "stress_df")
+                if not ok2:
+                    return False, msg2
+
             # Routing collapse check: near-constant scores make cascade useless
             features = scope["extract_features"](df)
             scores = np.asarray(scope["score"](features), dtype=float).clip(0.0, 1.0)
