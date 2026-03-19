@@ -36,20 +36,30 @@ def _emb_cache_key(model: str, text: str, kwargs: dict) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
+class _CachedResponse:
+    """Cached LLM response with recorded token usage."""
+    __slots__ = ("text", "prompt_tokens", "completion_tokens")
+
+    def __init__(self, text: str, prompt_tokens: int = 0, completion_tokens: int = 0):
+        self.text = text
+        self.prompt_tokens = prompt_tokens
+        self.completion_tokens = completion_tokens
+
+
 class InMemoryLLMCache:
     def __init__(self, max_entries: int = 2048) -> None:
         self.max_entries = max_entries
-        self._data: OrderedDict[str, str] = OrderedDict()
+        self._data: OrderedDict[str, _CachedResponse] = OrderedDict()
         self.hits: int = 0
 
-    def get(self, key: str) -> Optional[str]:
+    def get(self, key: str) -> Optional[_CachedResponse]:
         if key in self._data:
             self._data.move_to_end(key)
             self.hits += 1
             return self._data[key]
         return None
 
-    def set(self, key: str, value: str) -> None:
+    def set(self, key: str, value: _CachedResponse) -> None:
         self._data[key] = value
         self._data.move_to_end(key)
         while len(self._data) > self.max_entries:
@@ -100,36 +110,54 @@ class CachingLLMAdapter:
 
         outputs: list[Optional[str]] = [None] * len(batch)
         misses: list[tuple[int, list[Message], str]] = []
+        hit_usage = Usage()  # accumulated usage from cached (recorded) responses
 
         for i, messages in enumerate(batch):
             key = _llm_cache_key(self.model, messages, kwargs)
             cached = self._cache.get(key)
             if cached is not None:
-                outputs[i] = cached
+                if isinstance(cached, _CachedResponse):
+                    outputs[i] = cached.text
+                    hit_usage.prompt_tokens += cached.prompt_tokens
+                    hit_usage.completion_tokens += cached.completion_tokens
+                    hit_usage.total_tokens += cached.prompt_tokens + cached.completion_tokens
+                else:
+                    # Backward compat: old cache entries are plain strings
+                    outputs[i] = cached
             else:
                 misses.append((i, messages, key))
 
-        total_usage = Usage()
+        miss_usage = Usage()
         if misses:
             miss_messages = [m for _, m, _ in misses]
             result = self._inner.generate(miss_messages, **kwargs)
-            total_usage = result.usage
+            miss_usage = result.usage
+
+            # Per-request token estimate for caching
+            n = len(misses)
+            avg_prompt = miss_usage.prompt_tokens // max(n, 1)
+            avg_completion = miss_usage.completion_tokens // max(n, 1)
+
             for pos, (i, _, key) in enumerate(misses):
                 out = result.outputs[pos]
                 outputs[i] = out
-                self._cache.set(key, out)
+                self._cache.set(key, _CachedResponse(
+                    text=out,
+                    prompt_tokens=avg_prompt,
+                    completion_tokens=avg_completion,
+                ))
 
-        # Report ALL requests (including cache hits) so that cost/latency
-        # estimation in BO reflects production behavior (no cache).
-        # Estimate cached request tokens from average of actual calls.
+        # Combine: real API usage + replayed cached usage
+        # Cost from misses is real; estimate cached cost proportionally
         n_hits = len(batch) - len(misses)
-        if n_hits > 0 and total_usage.requests > 0:
-            avg_prompt = total_usage.prompt_tokens / total_usage.requests
-            avg_completion = total_usage.completion_tokens / total_usage.requests
-            total_usage.prompt_tokens += int(avg_prompt * n_hits)
-            total_usage.completion_tokens += int(avg_completion * n_hits)
-            total_usage.total_tokens = total_usage.prompt_tokens + total_usage.completion_tokens
-        total_usage.requests = len(batch)  # all requests, not just misses
+        hit_cost = (miss_usage.cost / max(len(misses), 1)) * n_hits if miss_usage.cost > 0 else 0.0
+        total_usage = Usage(
+            prompt_tokens=miss_usage.prompt_tokens + hit_usage.prompt_tokens,
+            completion_tokens=miss_usage.completion_tokens + hit_usage.completion_tokens,
+            total_tokens=miss_usage.total_tokens + hit_usage.total_tokens,
+            requests=len(batch),
+            cost=miss_usage.cost + hit_cost,
+        )
 
         return GenerateResult(outputs=cast(list[str], outputs), usage=total_usage, model=self.model)
 
