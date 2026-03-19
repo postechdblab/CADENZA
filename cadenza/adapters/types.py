@@ -41,6 +41,7 @@ class Usage:
     total_tokens: int = 0   # if 0, normalized() fills it with prompt+completion
     cost: float = 0.0       # calculated directly by the adapter (USD)
     requests: int = 0
+    estimated_latency_sec: float = 0.0  # estimated production latency (for cache-aware BO)
 
     def __post_init__(self) -> None:
         if self.prompt_tokens < 0:
@@ -64,6 +65,7 @@ class Usage:
             total_tokens=self.total_tokens + other.total_tokens,
             cost=self.cost + other.cost,
             requests=self.requests + other.requests,
+            estimated_latency_sec=self.estimated_latency_sec + other.estimated_latency_sec,
         )
 
     def __iadd__(self, other: "Usage") -> "Usage":
@@ -72,6 +74,7 @@ class Usage:
         self.total_tokens += other.total_tokens
         self.cost += other.cost
         self.requests += other.requests
+        self.estimated_latency_sec += other.estimated_latency_sec
         return self
 
     def __sub__(self, other: "Usage") -> "Usage":
@@ -81,6 +84,7 @@ class Usage:
             total_tokens=self.total_tokens - other.total_tokens,
             cost=self.cost - other.cost,
             requests=self.requests - other.requests,
+            estimated_latency_sec=self.estimated_latency_sec - other.estimated_latency_sec,
         )
 
 
@@ -89,6 +93,8 @@ class GenerateResult:
     outputs: list[str]
     usage: Usage
     model: str
+    per_request_latencies: list[float] = field(default_factory=list)
+    # Per-request wall time in seconds. Empty = not measured.
 
 
 @dataclass

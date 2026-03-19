@@ -119,21 +119,26 @@ class AzureOpenAIChatAdapter:
             from concurrent.futures import ThreadPoolExecutor, as_completed
 
             def _call(idx_messages):
+                import time as _time
                 idx, messages = idx_messages
                 api_messages = [_format_message(m) for m in messages]
+                t0 = _time.perf_counter()
                 resp = self._client.chat.completions.create(
                     model=deployment,
                     messages=api_messages,
                     **kwargs,
                 )
-                return idx, resp
+                latency = _time.perf_counter() - t0
+                return idx, resp, latency
 
             results = [None] * len(batch)
+            latencies = [0.0] * len(batch)
             with ThreadPoolExecutor(max_workers=min(len(batch), self.max_batch_size)) as pool:
                 futures = [pool.submit(_call, (i, msgs)) for i, msgs in enumerate(batch)]
                 for future in as_completed(futures):
-                    idx, resp = future.result()
+                    idx, resp, lat = future.result()
                     results[idx] = resp
+                    latencies[idx] = lat
 
             outputs = []
             for resp in results:
@@ -144,7 +149,10 @@ class AzureOpenAIChatAdapter:
                     usage.total_tokens += int(resp.usage.total_tokens or 0)
 
         usage.requests = len(batch)
-        return GenerateResult(outputs=outputs, usage=usage, model=self.model)
+        return GenerateResult(
+            outputs=outputs, usage=usage, model=self.model,
+            per_request_latencies=latencies if len(batch) > 1 else [],
+        )
 
 
 class AzureOpenAIEmbeddingAdapter:

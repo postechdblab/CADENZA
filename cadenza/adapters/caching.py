@@ -37,13 +37,15 @@ def _emb_cache_key(model: str, text: str, kwargs: dict) -> str:
 
 
 class _CachedResponse:
-    """Cached LLM response with recorded token usage."""
-    __slots__ = ("text", "prompt_tokens", "completion_tokens")
+    """Cached LLM response with recorded token usage and latency."""
+    __slots__ = ("text", "prompt_tokens", "completion_tokens", "latency_sec")
 
-    def __init__(self, text: str, prompt_tokens: int = 0, completion_tokens: int = 0):
+    def __init__(self, text: str, prompt_tokens: int = 0, completion_tokens: int = 0,
+                 latency_sec: float = 0.0):
         self.text = text
         self.prompt_tokens = prompt_tokens
         self.completion_tokens = completion_tokens
+        self.latency_sec = latency_sec
 
 
 class InMemoryLLMCache:
@@ -110,7 +112,8 @@ class CachingLLMAdapter:
 
         outputs: list[Optional[str]] = [None] * len(batch)
         misses: list[tuple[int, list[Message], str]] = []
-        hit_usage = Usage()  # accumulated usage from cached (recorded) responses
+        hit_usage = Usage()
+        hit_latencies: list[float] = []
 
         for i, messages in enumerate(batch):
             key = _llm_cache_key(self.model, messages, kwargs)
@@ -121,34 +124,46 @@ class CachingLLMAdapter:
                     hit_usage.prompt_tokens += cached.prompt_tokens
                     hit_usage.completion_tokens += cached.completion_tokens
                     hit_usage.total_tokens += cached.prompt_tokens + cached.completion_tokens
+                    hit_latencies.append(cached.latency_sec)
                 else:
-                    # Backward compat: old cache entries are plain strings
                     outputs[i] = cached
             else:
                 misses.append((i, messages, key))
 
         miss_usage = Usage()
+        all_latencies: list[float] = list(hit_latencies)  # start with cached latencies
         if misses:
             miss_messages = [m for _, m, _ in misses]
             result = self._inner.generate(miss_messages, **kwargs)
             miss_usage = result.usage
 
-            # Per-request token estimate for caching
+            # Per-request token/latency for caching
             n = len(misses)
             avg_prompt = miss_usage.prompt_tokens // max(n, 1)
             avg_completion = miss_usage.completion_tokens // max(n, 1)
+            miss_latencies = result.per_request_latencies or []
+            avg_latency = (
+                sum(miss_latencies) / len(miss_latencies) if miss_latencies
+                else 0.0
+            )
 
             for pos, (i, _, key) in enumerate(misses):
                 out = result.outputs[pos]
+                lat = miss_latencies[pos] if pos < len(miss_latencies) else avg_latency
                 outputs[i] = out
+                all_latencies.append(lat)
                 self._cache.set(key, _CachedResponse(
                     text=out,
                     prompt_tokens=avg_prompt,
                     completion_tokens=avg_completion,
+                    latency_sec=lat,
                 ))
 
+        # Estimated production batch latency = max(all individual latencies)
+        # because parallel execution is bounded by the slowest request.
+        estimated_batch_latency = max(all_latencies) if all_latencies else 0.0
+
         # Combine: real API usage + replayed cached usage
-        # Cost from misses is real; estimate cached cost proportionally
         n_hits = len(batch) - len(misses)
         hit_cost = (miss_usage.cost / max(len(misses), 1)) * n_hits if miss_usage.cost > 0 else 0.0
         total_usage = Usage(
@@ -157,6 +172,7 @@ class CachingLLMAdapter:
             total_tokens=miss_usage.total_tokens + hit_usage.total_tokens,
             requests=len(batch),
             cost=miss_usage.cost + hit_cost,
+            estimated_latency_sec=estimated_batch_latency,
         )
 
         return GenerateResult(outputs=cast(list[str], outputs), usage=total_usage, model=self.model)
