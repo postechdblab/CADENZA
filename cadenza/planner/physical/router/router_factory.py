@@ -95,6 +95,9 @@ Forbidden patterns (common failure modes)
   * NO list/loop token counting per row
 * NO over-normalization for semantic markers:
   * Avoid dividing small counts by large char lengths; prefer word_count normalization.
+* NO pandas math functions (pd.log1p, pd.exp — these don't exist):
+  * Use np.log1p(), np.exp(), np.clip() instead.
+* NO .str.encode() or .str.decode() — crash-prone on mixed dtypes.
 
 I/O contract (MUST follow exactly)
 * extract_features(df) -> Dict[str, vector]
