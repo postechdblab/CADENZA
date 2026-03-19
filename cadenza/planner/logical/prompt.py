@@ -112,6 +112,11 @@ class PromptBuilder:
             "- FILTER 'where' must use '==' for equality (not '='). "
             "Example: where: \"label == 'positive'\" (correct), "
             "where: \"label = 'positive'\" (incorrect).",
+            "- FILTER 'where' supports: (1) arithmetic comparisons (score > 0.5), "
+            "(2) a SINGLE function call (contains, isin), "
+            "(3) boolean column reference (relevant == True). "
+            "Do NOT combine multiple function calls with AND/OR in a single FILTER. "
+            "Instead, use separate FILTER nodes or a MAP node to compute a boolean column.",
         ]
 
         return "\n".join(parts)

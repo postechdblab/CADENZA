@@ -1010,6 +1010,7 @@ class CadenzaOrchestrator:
         stats["physical_planning"] = {"latency_sec": phys_latency}
 
         if report is not None:
+            self._record_compilation(report)
             self._record_optimization(report, physical_plan, config, phys_latency)
 
         # 4. Execution
@@ -1187,6 +1188,55 @@ class CadenzaOrchestrator:
         return header + examples
 
     # ── Helpers ───────────────────────────────────────────────────────────────
+
+    def _record_compilation(self, report: PipelineReport) -> None:
+        """Populate the compilation section of the report from physical planner results."""
+        plan_results = getattr(self.physical_planner, "last_plan_results", [])
+        entries: List[PhysicalCompilationEntry] = []
+
+        for i, result in enumerate(plan_results):
+            pp = result.get("plan")
+            if pp is None:
+                continue
+
+            # Find CATALOG node info
+            op_name = ""
+            param_space: Dict[str, str] = {}
+            for n in pp.plan.nodes:
+                if n.op == "CATALOG" and hasattr(n, "name"):
+                    op_name = n.name
+                    for pname, tspec in n.tune.items():
+                        rng = getattr(tspec, "range", None)
+                        ptype = getattr(tspec, "param_type", "float")
+                        if rng:
+                            param_space[pname] = f"{ptype.capitalize()}[{rng[0]},{rng[1]}]"
+                        else:
+                            param_space[pname] = ptype
+                    break
+
+            # Router strategy
+            router_strategy = getattr(
+                self.physical_planner.compiler.config, "router_strategy", ""
+            )
+
+            # Stages from the physical operator
+            stages: List[str] = []
+            phys_op = self.catalog.get_operator(op_name) if op_name else None
+            if phys_op is not None:
+                for s in phys_op.stages:
+                    role = getattr(s, "role", type(s).__name__)
+                    stages.append(f"{type(s).__name__}({role})")
+
+            entries.append(PhysicalCompilationEntry(
+                plan_idx=i,
+                operator_name=op_name,
+                param_space=param_space,
+                router_strategy=router_strategy,
+                stages=stages,
+            ))
+
+        if entries:
+            report.record_compilation(entries)
 
     def _record_optimization(
         self,
