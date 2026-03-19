@@ -665,11 +665,17 @@ class PhysicalPlanOptimizer:
     ) -> Dict[str, float]:
         start_time = time.time()
         try:
-            # Build tables_map: user-supplied tables + val_df for all SCAN tables
+            # Build tables_map: val_df for all SCAN tables.
+            # BO must evaluate on the validation sample (not full data) so that
+            # the quality evaluator can compare against the oracle GT which was
+            # generated from the same sample.
             scan_tables = {n.table for n in pp.plan.nodes if n.op == "SCAN"}
             tables_map: Dict[str, Any] = {name: val_df for name in scan_tables}
+            # Only add user tables that aren't already covered by val_df
             if tables:
-                tables_map.update(tables)
+                for k, v in tables.items():
+                    if k not in scan_tables:
+                        tables_map[k] = v
 
             with self.rm.track_cost() as tracker:
                 result = self.engine.execute(
