@@ -37,7 +37,7 @@ class MockLMAdapter:
             "version": "cadenza_plan_v1",
             "nodes": [
                 {"id": "n0", "op": "SCAN", "table": "input"},
-                {"id": "n1", "op": "CATALOG", "name": self.op_name, "input": "n0"},
+                {"id": "n1", "op": "CATALOG", "name": self.op_name, "input": "n0", "output_prefix": "m_"},
             ],
             "output": "n1",
         }

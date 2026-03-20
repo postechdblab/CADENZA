@@ -342,3 +342,78 @@ def test_ppo_09_evaluate_plan_failure_returns_zero_metrics():
     assert metrics["quality"] == 0.0
     assert metrics["cost"] == 0.0
     assert metrics["latency"] == 0.0
+
+
+# ── T-PPO-10: Early termination ─────────────────────────────────────────────
+
+def test_ppo_10_early_stop_scalar_all_zero_quality():
+    """Scalar: if all startup trials produce Q=0, remaining trials are skipped."""
+    pp = _make_pp_with_tune()
+
+    call_count = {"n": 0}
+
+    def fake_evaluate(trial_pp, val_df, gt_df, *, tables=None):
+        call_count["n"] += 1
+        return {"quality": 0.0, "cost": 0.0, "latency": 0.1}
+
+    opt = _make_optimizer(bo_n_trials=20)
+    opt._evaluate_plan = fake_evaluate
+
+    val_df = pd.DataFrame({"text": ["a", "b"]})
+    gt_df = pd.DataFrame({"label": [1, 0]})
+
+    result = opt.optimize(pp, val_df, gt_df)
+
+    # Should stop well before 20 trials (after ~3 startup trials)
+    assert call_count["n"] <= 5, (
+        f"Expected early stop but ran {call_count['n']} trials"
+    )
+    assert result["score"] < 0
+
+
+def test_ppo_10_early_stop_scalar_nonzero_continues():
+    """Scalar: if at least one startup trial has Q>0, all trials run."""
+    pp = _make_pp_with_tune()
+
+    call_count = {"n": 0}
+
+    def fake_evaluate(trial_pp, val_df, gt_df, *, tables=None):
+        call_count["n"] += 1
+        # Third trial produces Q > 0
+        q = 0.8 if call_count["n"] == 3 else 0.0
+        return {"quality": q, "cost": 0.0, "latency": 0.1}
+
+    opt = _make_optimizer(bo_n_trials=10)
+    opt._evaluate_plan = fake_evaluate
+
+    val_df = pd.DataFrame({"text": ["a", "b"]})
+    gt_df = pd.DataFrame({"label": [1, 0]})
+
+    result = opt.optimize(pp, val_df, gt_df)
+
+    # Should run all 10 trials since Q > 0 was observed
+    assert call_count["n"] == 10
+
+
+def test_ppo_10_early_stop_pareto_all_zero_quality():
+    """Pareto: if all startup trials produce Q=0, remaining trials are skipped."""
+    pp = _make_pp_with_tune()
+
+    call_count = {"n": 0}
+
+    def fake_evaluate(trial_pp, val_df, gt_df, *, tables=None):
+        call_count["n"] += 1
+        return {"quality": 0.0, "cost": 0.0, "latency": 0.1}
+
+    opt = _make_optimizer(bo_n_trials=20, objective_term="pareto_hv")
+    opt._evaluate_plan = fake_evaluate
+
+    val_df = pd.DataFrame({"text": ["a", "b"]})
+    gt_df = pd.DataFrame({"label": [1, 0]})
+
+    result = opt.optimize(pp, val_df, gt_df)
+
+    # Should stop well before 20 trials
+    assert call_count["n"] <= 5, (
+        f"Expected early stop but ran {call_count['n']} trials"
+    )

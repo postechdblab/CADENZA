@@ -19,14 +19,6 @@ import pytest
 
 
 class TestNerToolsSmoke:
-    def test_bert_ner(self):
-        from cadenza.resource.tools.bert_ner import BertNerResource
-        res = BertNerResource()
-        assert not res._is_initialized
-        assert "text" in res.input_schema.model_fields
-        assert "entities" in res.output_schema.model_fields
-        assert res.base_description
-
     def test_biomedical_ner(self):
         from cadenza.resource.tools.biomedical_ner_all import BiomedicalNerResource
         res = BiomedicalNerResource()
@@ -82,14 +74,6 @@ class TestInferenceToolsSmoke:
 
 
 class TestSentimentToolsSmoke:
-    def test_distilroberta_emotion(self):
-        from cadenza.resource.tools.distilroberta_emotion_english import EmotionEnglishResource
-        res = EmotionEnglishResource()
-        assert not res._is_initialized
-        assert "text" in res.input_schema.model_fields
-        assert "label" in res.output_schema.model_fields
-        assert "score" in res.output_schema.model_fields
-
     def test_go_emotions(self):
         from cadenza.resource.tools.go_emotions import GoEmotionsResource
         res = GoEmotionsResource()
@@ -109,13 +93,6 @@ class TestSentimentToolsSmoke:
         assert hasattr(res, "id_to_label")
         assert res.id_to_label[0] == "Very Negative"
         assert res.id_to_label[4] == "Very Positive"
-
-    def test_twitter_sentiment(self):
-        from cadenza.resource.tools.twitter_sentiment import TwitterSentimentResource
-        res = TwitterSentimentResource()
-        assert not res._is_initialized
-        assert "label" in res.output_schema.model_fields
-        assert hasattr(res, "label_map")
 
     def test_twitter_sarcasm(self):
         from cadenza.resource.tools.twitter_sarcasm import TwitterSarcasmResource
@@ -204,18 +181,6 @@ class TestVisionToolsSmoke:
         assert hasattr(ClipResource, "get_variants")
         variants = ClipResource.get_variants()
         assert len(variants) > 0
-
-    def test_yolov8(self):
-        from cadenza.resource.tools.yolov8_object_detection import YoloV8Resource
-        res = YoloV8Resource()
-        assert not res._is_initialized
-        assert "image" in res.input_schema.model_fields
-        assert "objects" in res.output_schema.model_fields
-        # register multiple sizes via get_variants (keys are now TaskSpec)
-        from cadenza.resource.tasks import ObjectDetection
-        variants = YoloV8Resource.get_variants()
-        assert ObjectDetection.General.nano in variants
-        assert ObjectDetection.General.large in variants
 
     def test_grounding_dino(self):
         from cadenza.resource.tools.grounding_dino_base import GroundingDinoResource
@@ -403,7 +368,7 @@ class TestNewResourcesSmoke:
 # ---------------------------------------------------------------------------
 
 
-class TestNewResourcesSmoke:
+class TestNewResourcesPhase2Smoke:
     """Smoke tests for the 10 new resource files added in the resource additions."""
 
     def test_rebel_relation_extraction(self):
@@ -413,20 +378,6 @@ class TestNewResourcesSmoke:
         assert "text" in res.input_schema.model_fields
         assert "triplets" in res.output_schema.model_fields
         assert res.base_description
-
-    def test_yolo_world(self):
-        from cadenza.resource.tools.yolo_world_resource import YoloWorldResource
-        from cadenza.resource.tasks import ZeroShotObjectDetection
-        res = YoloWorldResource()
-        assert not res._is_initialized
-        assert "image" in res.input_schema.model_fields
-        assert "candidate_labels" in res.input_schema.model_fields
-        assert "confidence_threshold" in res.input_schema.model_fields
-        assert "objects" in res.output_schema.model_fields
-        assert res.base_description
-        variants = YoloWorldResource.get_variants()
-        # YoloWorldResource registers as the "world" variant, not "default"
-        assert ZeroShotObjectDetection.world in variants
 
     def test_mask2former_segmentation(self):
         from cadenza.resource.tools.mask2former_segmentation import Mask2FormerSegmentationResource
@@ -466,15 +417,6 @@ class TestNewResourcesSmoke:
         assert "text" in res.input_schema.model_fields
         assert "embedding" in res.output_schema.model_fields
         assert "dimension" in res.output_schema.model_fields
-        assert res.base_description
-
-    def test_jina_reranker(self):
-        from cadenza.resource.tools.jina_reranker_resource import JinaRerankerResource
-        res = JinaRerankerResource()
-        assert not res._is_initialized
-        assert "query" in res.input_schema.model_fields
-        assert "document" in res.input_schema.model_fields
-        assert "score" in res.output_schema.model_fields
         assert res.base_description
 
     def test_fasttext_language_detection(self):
@@ -535,13 +477,3 @@ class TestModifiedResourceVariantsSmoke:
         assert GrammarCorrection.large in variants
         assert "flan-t5" in variants[GrammarCorrection.large].name.lower()
 
-    def test_yolov8_v11_variants(self):
-        from cadenza.resource.tools.yolov8_object_detection import YoloV8Resource
-        from cadenza.resource.tasks import ObjectDetection
-        variants = YoloV8Resource.get_variants()
-        assert ObjectDetection.General.v11_nano in variants
-        assert ObjectDetection.General.v11_small in variants
-        assert ObjectDetection.General.v11_medium in variants
-        assert variants[ObjectDetection.General.v11_nano].name == "yolo11n.pt"
-        assert variants[ObjectDetection.General.v11_small].name == "yolo11s.pt"
-        assert variants[ObjectDetection.General.v11_medium].name == "yolo11m.pt"

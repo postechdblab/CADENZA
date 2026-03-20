@@ -306,7 +306,34 @@ class PhysicalPlanOptimizer:
             study = optuna.create_study(direction="maximize", sampler=sampler)
             for w in warmups[: max(0, self.config.bo_n_trials)]:
                 study.enqueue_trial(w)
-            study.optimize(objective_scalar, n_trials=self.config.bo_n_trials)
+
+            # Early-terminate plans where all startup trials produce Q=0.
+            # These plans are fundamentally broken (e.g. wrong operator for
+            # the task) and additional trials cannot improve them.
+            n_warmup = len(warmups)
+            n_early_check = max(n_warmup, n_startup, 3)
+
+            def _early_stop_callback(study, trial):
+                if trial.number + 1 < n_early_check:
+                    return
+                if trial.number + 1 == n_early_check:
+                    all_zero = all(
+                        (t.user_attrs.get("normalized_metrics") or {}).get("q", 0.0) < 0.01
+                        for t in study.trials
+                        if t.state == optuna.trial.TrialState.COMPLETE
+                    )
+                    if all_zero:
+                        logger.info(
+                            "      Early-stop: first %d trials all Q≈0, skipping remaining.",
+                            n_early_check,
+                        )
+                        study.stop()
+
+            study.optimize(
+                objective_scalar,
+                n_trials=self.config.bo_n_trials,
+                callbacks=[_early_stop_callback],
+            )
 
             selected_trial = study.best_trial
             selected_score = float(selected_trial.value)
@@ -333,7 +360,29 @@ class PhysicalPlanOptimizer:
                 directions=["maximize", "maximize", "maximize"],
                 sampler=sampler,
             )
-            study.optimize(objective_pareto, n_trials=self.config.bo_n_trials)
+
+            def _pareto_early_stop(study, trial):
+                n_check = 3
+                if trial.number + 1 < n_check:
+                    return
+                if trial.number + 1 == n_check:
+                    all_zero = all(
+                        (t.user_attrs.get("normalized_metrics") or {}).get("q", 0.0) < 0.01
+                        for t in study.trials
+                        if t.state == optuna.trial.TrialState.COMPLETE
+                    )
+                    if all_zero:
+                        logger.info(
+                            "      Early-stop: first %d trials all Q≈0, skipping remaining.",
+                            n_check,
+                        )
+                        study.stop()
+
+            study.optimize(
+                objective_pareto,
+                n_trials=self.config.bo_n_trials,
+                callbacks=[_pareto_early_stop],
+            )
 
             pareto_trials = list(getattr(study, "best_trials", []))
             if not pareto_trials:
@@ -677,11 +726,13 @@ class PhysicalPlanOptimizer:
                     if k not in scan_tables:
                         tables_map[k] = v
 
-            # Reset estimated latency accumulator on LLM resources before trial
+            # Reset latency accumulators on LLM resources before each trial
+            # so that both estimated and actual are scoped to this trial only.
             from cadenza.resource.bridges import LLMAdapterResource
             for resource in self.rm._registry.values():
                 if isinstance(resource, LLMAdapterResource):
                     resource._accumulated_estimated_latency = 0.0
+                    resource._accumulated_runtime_seconds = 0.0
 
             with self.rm.track_cost() as tracker:
                 result = self.engine.execute(
@@ -696,10 +747,16 @@ class PhysicalPlanOptimizer:
             # (= max(per-request latency) for the batch, even for cache hits).
             estimated_llm_latency = 0.0
             actual_llm_runtime = 0.0
-            for resource in self.rm._registry.values():
+            for rname, resource in self.rm._registry.items():
                 if isinstance(resource, LLMAdapterResource):
-                    estimated_llm_latency += getattr(resource, '_accumulated_estimated_latency', 0.0)
-                    actual_llm_runtime += resource._accumulated_runtime_seconds
+                    est = getattr(resource, '_accumulated_estimated_latency', 0.0)
+                    act = resource._accumulated_runtime_seconds
+                    logger.debug(
+                        "LLM resource %s: estimated_latency=%.4f, actual_runtime=%.4f",
+                        rname, est, act,
+                    )
+                    estimated_llm_latency += est
+                    actual_llm_runtime += act
 
             # Production latency = (wall_time - actual_llm) + estimated_llm
             # wall_time includes local model + actual LLM (fast if cached).
@@ -709,7 +766,6 @@ class PhysicalPlanOptimizer:
                 latency = max(latency, 0.01)  # guard against negative
             else:
                 latency = wall_time
-
             quality = 0.0
             if self.config.quality_evaluator is not None:
                 quality = float(self.config.quality_evaluator(result.output, gt_df))

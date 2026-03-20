@@ -104,6 +104,12 @@ class PromptBuilder:
             "to find the one whose purpose best matches the intent. "
             "Prefer an operator that solves the task in one step over one that requires "
             "inventing intermediate categories or labels.",
+            "- When the intent describes a CRITERION for filtering or matching rows, "
+            "you MUST choose an operator that has a 'query' parameter so the criterion "
+            "can be passed to it. Operators WITHOUT a 'query' parameter (e.g. similarity/"
+            "scoring operators) measure inherent text-pair relationships and CANNOT "
+            "incorporate the task's criterion — they will produce context-free scores "
+            "that ignore the intent.",
             "- Every CATALOG node MUST include 'output_prefix' (a short unique string ending "
             "in '_'). Output columns become prefix+output_name. "
             "Example: output_prefix='cls_' + output 'label' → column 'cls_label'. "
