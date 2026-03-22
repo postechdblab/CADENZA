@@ -1,0 +1,99 @@
+Hello. We'll be demonstrating CADENZA.
+
+[I-0: What are Semantic Queries?]
+
+Semantic operators extend SQL with natural-language conditions over multimodal data.
+
+Instead of hand-writing WHERE clauses, you can write something like SemFilter('black running shoes with white soles and no visible logo', image) — and the system reasons over the actual pixels to find matching products.
+
+This is incredibly powerful — but as we'll see, it comes at a serious cost.
+
+[I-1: The Problem]
+
+5,000 product images. Find running shoes that are black, have white soles, and no visible logo.
+
+Existing systems use general-purpose strategies. GPT-4V for every image — accurate, but $50 and 6 minutes. Or CLIP similarity — fast, but can't capture part-level attributes like "white soles" or negation like "no logo."
+
+Either way, one fixed execution. No intermediate results, no per-input adaptation.
+
+[I-2: Our Key Idea — Decompose]
+
+But this query is really five sub-decisions: Is it a shoe? A running shoe? Black body? White soles? No visible logo?
+
+Decompose the intent into these steps — each one uses the cheapest tool that works. 
+
+CLIP classifier, color model, object detector, boolean logic. 
+
+$50 becomes $1.50. And each step produces a visible intermediate result — black box becomes white box.
+
+[I-3: CADENZA]
+
+CADENZA automates this — logical plan, physical plan, execution, just like a database query optimizer.
+
+The logical planner decomposes the intent into a DAG of task-specific operators. 
+
+The physical planner compiles each operator with a data-aware router across symbolic, specialized, and general-purpose backends, and tunes routing thresholds via Bayesian optimization. Most inputs are easy, so most go to the cheapest backend.
+
+[I-4: Demo Overview]
+
+In our demo, you'll walk through this pipeline: pick a query and plan preference, explore the generated logical plans, inspect physical compilation with data-aware routing, run Bayesian optimization, and compare results.
+
+Let's try it.
+
+[D-1: Data]
+
+We're using E-Commerce Fashion — 5,000 products with text descriptions, structured attributes, and images. 
+
+You can click any table or product to inspect the actual data.
+
+[D-2: Query]
+
+Users can pick a preset or write a custom query — choose an operator, type an intent, select columns. 
+
+Advanced settings let you control planner parameters like the number of seed plans or BO trials.
+
+We're asking: "match each product description to its most fitting product image" — a SemJoin across text and images.
+
+We set the plan preference to Balanced and compile with CADENZA.
+
+[D-3: Logical Plans]
+
+CADENZA generated three completely different strategies from the same intent. 
+
+Plan A uses direct CLIP embeddings — fast but loses detail. 
+
+Plan B generates captions from images and compares as text. 
+
+Plan C extracts attributes from text, classifies the image, and verifies with VQA — the most precise.
+
+The operator catalog on the left shows all available operators. 
+
+Click any node in the DAG to inspect its bindings and outputs.
+
+[D-4: Physical Compilation]
+
+Each operator gets compiled with concrete backend implementations. 
+
+Looking at Plan C — OpImgCls has three backends: CLIP zero-shot, fine-tuned ResNet, and GPT-4V. 
+
+OpTextNLI has string match, DeBERTa, and GPT-4.
+
+You can expand each backend to see the synthesized code. 
+
+The routing distribution hasn't been decided yet — that's what BO determines next.
+
+[D-5: Optimization]
+
+CADENZA prepares a validation set, then runs 20 BO trials per plan. Each trial tunes all router thresholds simultaneously.
+
+You can click each operator to see how its routing distribution evolves during optimization. 
+
+Plan C wins under Balanced priority — but switch to Budget and BO picks a completely different plan.
+
+[D-6: Results]
+
+CADENZA executes the optimized Plan C across all 5,000 products. Quality 0.89, latency 62 seconds, cost under a dollar.
+
+You can click operators in the final plan to see the optimized routing distribution.
+
+Thank you.
