@@ -106,7 +106,6 @@ export const PLANS: Record<string, PlanDef> = {
       { source: 'ner', target: 'nli' },
       { source: 'img_cls', target: 'nli' },
       { source: 'nli', target: 'vqa' },
-      { source: 'scan_img', target: 'vqa' },
       { source: 'vqa', target: 'sigma' },
     ],
   },
@@ -403,6 +402,7 @@ export const PRIORITY_PRESETS = [
   { id: 'quality', label: 'Quality First', wq: 1.0, wl: 0.2, wc: 0.1, bars: [5, 2, 1] },
   { id: 'balanced', label: 'Balanced', wq: 1.0, wl: 0.4, wc: 0.3, bars: [4, 3, 2] },
   { id: 'budget', label: 'Budget', wq: 0.6, wl: 0.4, wc: 1.0, bars: [3, 4, 5] },
+  { id: 'custom', label: 'Custom', wq: 1.0, wl: 0.4, wc: 0.3, bars: [0, 0, 0] },
 ] as const;
 
 // ─── Comparison Metrics ─────────────────────────────────────────────────────
@@ -421,8 +421,6 @@ export const QUERY_PRESETS: QueryPreset[] = [
   { id: 'q1', operator: 'SemFilter', intent: 'Find backpacks from Reebok', dataset: 'E-Commerce Fashion', columns: ['productDisplayName', 'productDescriptors'], implemented: false },
   { id: 'q2', operator: 'SemFilter', intent: 'Find black running shoes with white soles and no visible logo', dataset: 'E-Commerce Fashion', columns: ['productImage'], implemented: false },
   { id: 'q3', operator: 'SemMap', intent: 'Extract brand name from description', dataset: 'E-Commerce Fashion', columns: ['productDisplayName', 'productDescriptors'], implemented: false },
-  { id: 'q8', operator: 'SemJoin', intent: 'Match each product description to its most fitting product image', dataset: 'E-Commerce Fashion', columns: ['productDisplayName', 'productDescriptors'], implemented: true, rightColumns: ['productImage'] },
-  { id: 'q9', operator: 'SemJoin', intent: 'Find same-color same-category product pairs from images', dataset: 'E-Commerce Fashion', columns: ['productImage'], implemented: false },
 ];
 
 export const PLAN_COLORS: Record<string, string> = {

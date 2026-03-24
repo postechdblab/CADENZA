@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import React, { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 
 interface ColumnDef { name: string; type: "TEXT" | "IMAGE" | "NUM"; }
@@ -20,21 +20,17 @@ interface DatasetDef {
   samples: SampleProduct[];
 }
 
-const DATASETS: DatasetDef[] = [
-  {
+// E-Commerce kept separate for the "Add Dataset" demo trick
+const ECOMM_DATASET: DatasetDef = {
     id: "ecomm", name: "E-Commerce Fashion", active: true,
     desc: "Myntra product catalog — images, descriptions, structured attributes",
     tables: [
-      { name: "StyleDetails", rows: "5,000", modality: "Text + Image", columns: [
-        { name: "productDisplayName", type: "TEXT" }, { name: "brandName", type: "TEXT" }, { name: "articleType", type: "TEXT" },
-        { name: "baseColour", type: "TEXT" }, { name: "price", type: "NUM" }, { name: "productDescriptors", type: "TEXT" }, { name: "productImage", type: "IMAGE" },
+      { name: "StyleDetails", rows: "5,000", modality: "Text", columns: [
+        { name: "id", type: "NUM" }, { name: "productDisplayName", type: "TEXT" }, { name: "brandName", type: "TEXT" },
+        { name: "articleType", type: "TEXT" }, { name: "baseColour", type: "TEXT" }, { name: "price", type: "NUM" }, { name: "productDescriptors", type: "TEXT" },
       ]},
-      { name: "Styles", rows: "5,000", modality: "Text", columns: [
-        { name: "id", type: "NUM" }, { name: "gender", type: "TEXT" }, { name: "masterCategory", type: "TEXT" },
-        { name: "subCategory", type: "TEXT" }, { name: "articleType", type: "TEXT" }, { name: "baseColour", type: "TEXT" }, { name: "productDisplayName", type: "TEXT" },
-      ]},
-      { name: "ImageMapping", rows: "5,000", modality: "Text", columns: [
-        { name: "id", type: "NUM" }, { name: "filename", type: "TEXT" }, { name: "link", type: "TEXT" },
+      { name: "ImageMapping", rows: "5,000", modality: "Image", columns: [
+        { name: "id", type: "NUM" }, { name: "filename", type: "TEXT" }, { name: "images", type: "IMAGE" },
       ]},
     ],
     samples: [
@@ -48,23 +44,54 @@ const DATASETS: DatasetDef[] = [
       { id: "12418", emoji: "👛", name: "Reid & Taylor Wallet", brand: "Reid & Taylor", type: "Wallets", colour: "Black", price: "₹1,095", desc: "Genuine leather casual wallet..." },
       { id: "30179", emoji: "⌚", name: "Esprit Chrono Night Watch", brand: "Esprit", type: "Watches", colour: "Black", price: "₹7,995", desc: "Chronograph with stainless steel case..." },
     ],
-  },
+};
+
+const DATASETS: DatasetDef[] = [
   {
-    id: "movie", name: "Movie Reviews", active: false,
+    id: "movie", name: "Movie Reviews", active: true,
     desc: "IMDB movie reviews with sentiment and metadata",
     tables: [
-      { name: "Movies", rows: "2,000", modality: "Text", columns: [{ name: "title", type: "TEXT" }, { name: "genres", type: "TEXT" }, { name: "year", type: "NUM" }] },
-      { name: "Reviews", rows: "20,000", modality: "Text", columns: [{ name: "reviewText", type: "TEXT" }, { name: "rating", type: "NUM" }, { name: "movieId", type: "NUM" }] },
+      { name: "Movies", rows: "2,000", modality: "Text", columns: [
+        { name: "movieId", type: "NUM" }, { name: "title", type: "TEXT" }, { name: "genres", type: "TEXT" },
+        { name: "year", type: "NUM" }, { name: "director", type: "TEXT" }, { name: "cast", type: "TEXT" },
+      ]},
+      { name: "Reviews", rows: "20,000", modality: "Text", columns: [
+        { name: "reviewId", type: "NUM" }, { name: "movieId", type: "NUM" }, { name: "reviewText", type: "TEXT" },
+        { name: "rating", type: "NUM" }, { name: "author", type: "TEXT" },
+      ]},
     ],
-    samples: [],
+    samples: [
+      { id: "m1", emoji: "🎬", name: "The Dark Knight", brand: "Action, Crime", type: "Movie", colour: "2008", price: "★ 9.0", desc: "When the menace known as the Joker wreaks havoc on Gotham..." },
+      { id: "m2", emoji: "🎬", name: "Inception", brand: "Sci-Fi, Thriller", type: "Movie", colour: "2010", price: "★ 8.8", desc: "A thief who steals corporate secrets through dream-sharing technology..." },
+      { id: "m3", emoji: "🎬", name: "Parasite", brand: "Thriller, Drama", type: "Movie", colour: "2019", price: "★ 8.5", desc: "Greed and class discrimination threaten the symbiotic relationship..." },
+      { id: "m4", emoji: "🎬", name: "Interstellar", brand: "Sci-Fi, Adventure", type: "Movie", colour: "2014", price: "★ 8.7", desc: "A team of explorers travel through a wormhole in space..." },
+      { id: "m5", emoji: "🎬", name: "The Godfather", brand: "Crime, Drama", type: "Movie", colour: "1972", price: "★ 9.2", desc: "The aging patriarch of an organized crime dynasty transfers control..." },
+      { id: "m6", emoji: "🎬", name: "Pulp Fiction", brand: "Crime, Drama", type: "Movie", colour: "1994", price: "★ 8.9", desc: "The lives of two mob hitmen, a boxer, and a pair of bandits intertwine..." },
+      { id: "m7", emoji: "📝", name: "Great movie!", brand: "Positive", type: "Review", colour: "★ 9", price: "user42", desc: "Absolutely stunning cinematography and storytelling..." },
+      { id: "m8", emoji: "📝", name: "Disappointing", brand: "Negative", type: "Review", colour: "★ 3", price: "user87", desc: "The plot was predictable and the acting felt forced..." },
+      { id: "m9", emoji: "📝", name: "A masterpiece", brand: "Positive", type: "Review", colour: "★ 10", price: "user15", desc: "One of the best films ever made, every scene is perfect..." },
+    ],
   },
   {
-    id: "wildlife", name: "Wildlife Camera Traps", active: false,
+    id: "wildlife", name: "Wildlife Camera Traps", active: true,
     desc: "Camera-trap images with species labels and geolocation",
     tables: [
-      { name: "ImageTable", rows: "4,000", modality: "Image + Text", columns: [{ name: "Image", type: "IMAGE" }, { name: "City", type: "TEXT" }, { name: "StationID", type: "TEXT" }] },
+      { name: "ImageTable", rows: "4,000", modality: "Image + Text", columns: [
+        { name: "imageId", type: "NUM" }, { name: "Image", type: "IMAGE" }, { name: "City", type: "TEXT" },
+        { name: "StationID", type: "TEXT" }, { name: "species", type: "TEXT" }, { name: "timestamp", type: "TEXT" },
+      ]},
     ],
-    samples: [],
+    samples: [
+      { id: "w1", emoji: "🦌", name: "White-tailed Deer", brand: "Cervidae", type: "Herbivore", colour: "Denver", price: "Stn-12", desc: "Adult female deer, nocturnal capture at forest edge..." },
+      { id: "w2", emoji: "🐻", name: "Black Bear", brand: "Ursidae", type: "Omnivore", colour: "Boulder", price: "Stn-7", desc: "Large male bear foraging near creek, daytime..." },
+      { id: "w3", emoji: "🦅", name: "Bald Eagle", brand: "Accipitridae", type: "Raptor", colour: "Lakewood", price: "Stn-3", desc: "Adult eagle perched on dead tree near lake..." },
+      { id: "w4", emoji: "🐺", name: "Gray Wolf", brand: "Canidae", type: "Carnivore", colour: "Estes Park", price: "Stn-19", desc: "Pack of three wolves crossing meadow at dusk..." },
+      { id: "w5", emoji: "🦊", name: "Red Fox", brand: "Canidae", type: "Omnivore", colour: "Fort Collins", price: "Stn-5", desc: "Fox hunting in snow-covered field, early morning..." },
+      { id: "w6", emoji: "🦉", name: "Great Horned Owl", brand: "Strigidae", type: "Raptor", colour: "Aurora", price: "Stn-14", desc: "Owl on fence post, infrared night capture..." },
+      { id: "w7", emoji: "🐇", name: "Cottontail Rabbit", brand: "Leporidae", type: "Herbivore", colour: "Denver", price: "Stn-12", desc: "Rabbit near burrow entrance, motion triggered..." },
+      { id: "w8", emoji: "🦃", name: "Wild Turkey", brand: "Phasianidae", type: "Omnivore", colour: "Boulder", price: "Stn-8", desc: "Flock of six turkeys in open grassland..." },
+      { id: "w9", emoji: "🐍", name: "Prairie Rattlesnake", brand: "Viperidae", type: "Carnivore", colour: "Pueblo", price: "Stn-22", desc: "Snake basking on rocky outcrop, midday sun..." },
+    ],
   },
 ];
 
@@ -83,39 +110,120 @@ const fade = (delay: number) => ({
 // Table sample rows for table-click popup
 const TABLE_SAMPLES: Record<string, Record<string, string>[]> = {
   StyleDetails: [
-    { productDisplayName: "Reebok Verona Supreme 2", brandName: "Reebok", articleType: "Sports Shoes", baseColour: "Black", price: "₹6,999", productImage: "👟" },
-    { productDisplayName: "Puma Men Polo Tshirt", brandName: "Puma", articleType: "Tshirts", baseColour: "Black", price: "₹699", productImage: "👕" },
-    { productDisplayName: "Arrow Stripes Shirt", brandName: "Arrow", articleType: "Shirts", baseColour: "Grey", price: "₹1,899", productImage: "👔" },
-  ],
-  Styles: [
-    { id: "10102", gender: "Men", masterCategory: "Footwear", subCategory: "Shoes", articleType: "Sports Shoes", baseColour: "Black", productDisplayName: "Reebok Verona Supreme 2" },
-    { id: "10579", gender: "Men", masterCategory: "Apparel", subCategory: "Topwear", articleType: "Tshirts", baseColour: "Black", productDisplayName: "Puma Men Polo Tshirt" },
-    { id: "59263", gender: "Women", masterCategory: "Accessories", subCategory: "Watches", articleType: "Watches", baseColour: "Silver", productDisplayName: "Titan Women Watch" },
+    { id: "10102", productDisplayName: "Reebok Verona Supreme 2", brandName: "Reebok", articleType: "Sports Shoes", baseColour: "Black", price: "₹6,999", productDescriptors: "Lightweight running shoe..." },
+    { id: "10579", productDisplayName: "Puma Men Polo Tshirt", brandName: "Puma", articleType: "Tshirts", baseColour: "Black", price: "₹699", productDescriptors: "100% cotton polo..." },
+    { id: "14737", productDisplayName: "Arrow Stripes Shirt", brandName: "Arrow", articleType: "Shirts", baseColour: "Grey", price: "₹1,899", productDescriptors: "Formal striped shirt..." },
   ],
   ImageMapping: [
-    { id: "10102", filename: "10102.jpg", link: "http://assets.myntassets.com/...c6b651c3.jpg" },
-    { id: "10579", filename: "10579.jpg", link: "http://assets.myntassets.com/...61893771.jpg" },
-    { id: "59263", filename: "59263.jpg", link: "http://assets.myntassets.com/...Titan-Women.jpg" },
+    { id: "10102", filename: "10102.jpg", images: "📷 10102.jpg" },
+    { id: "10579", filename: "10579.jpg", images: "📷 10579.jpg" },
+    { id: "14737", filename: "14737.jpg", images: "📷 14737.jpg" },
   ],
   Movies: [
-    { title: "The Dark Knight", genres: "Action, Crime", year: "2008" },
-    { title: "Inception", genres: "Sci-Fi, Thriller", year: "2010" },
+    { movieId: "1", title: "The Dark Knight", genres: "Action, Crime", year: "2008", director: "Christopher Nolan", cast: "Christian Bale, Heath Ledger" },
+    { movieId: "2", title: "Inception", genres: "Sci-Fi, Thriller", year: "2010", director: "Christopher Nolan", cast: "Leonardo DiCaprio" },
+    { movieId: "3", title: "Parasite", genres: "Thriller, Drama", year: "2019", director: "Bong Joon-ho", cast: "Song Kang-ho, Choi Woo-shik" },
   ],
   Reviews: [
-    { reviewText: "A masterpiece of cinema...", rating: "9", movieId: "1" },
-    { reviewText: "Overrated and pretentious...", rating: "3", movieId: "2" },
+    { reviewId: "101", movieId: "1", reviewText: "Absolutely stunning. Heath Ledger's performance is legendary.", rating: "9", author: "user42" },
+    { reviewId: "102", movieId: "2", reviewText: "Mind-bending plot, incredible visuals. A must-see.", rating: "10", author: "user15" },
+    { reviewId: "103", movieId: "1", reviewText: "Overlong and pretentious. Not as deep as people think.", rating: "3", author: "user87" },
   ],
   ImageTable: [
-    { Image: "🦌", City: "Denver", StationID: "S12" },
-    { Image: "🐻", City: "Boulder", StationID: "S7" },
+    { imageId: "1", Image: "🦌", City: "Denver", StationID: "Stn-12", species: "White-tailed Deer", timestamp: "2024-03-15 02:34" },
+    { imageId: "2", Image: "🐻", City: "Boulder", StationID: "Stn-7", species: "Black Bear", timestamp: "2024-03-15 14:22" },
+    { imageId: "3", Image: "🦅", City: "Lakewood", StationID: "Stn-3", species: "Bald Eagle", timestamp: "2024-03-16 09:11" },
   ],
 };
 
+// Auto-fill steps for the E-Commerce "demo trick"
+const AUTOFILL_STEPS = [
+  { field: "name", value: "E-Commerce Fashion" },
+  { field: "desc", value: "Myntra product catalog — images, descriptions, structured attributes" },
+  { field: "table0_name", value: "StyleDetails" },
+  { field: "table0_col0", value: "id", type: "NUM" as const },
+  { field: "table0_col1", value: "productDisplayName", type: "TEXT" as const },
+  { field: "table0_col2", value: "brandName", type: "TEXT" as const },
+  { field: "table0_col3", value: "articleType", type: "TEXT" as const },
+  { field: "table0_col4", value: "baseColour", type: "TEXT" as const },
+  { field: "table0_col5", value: "price", type: "NUM" as const },
+  { field: "table0_col6", value: "productDescriptors", type: "TEXT" as const },
+  { field: "table0_csv", value: "styles_details.csv" },
+  { field: "table1_add", value: "" },
+  { field: "table1_name", value: "ImageMapping" },
+  { field: "table1_col0", value: "id", type: "NUM" as const },
+  { field: "table1_col1", value: "filename", type: "TEXT" as const },
+  { field: "table1_col2", value: "images", type: "IMAGE" as const },
+  { field: "table1_csv", value: "image_mapping.csv" },
+];
+
 export default function D1Data({ onNext }: { onNext?: () => void }) {
-  const [selectedDataset, setSelectedDataset] = useState("ecomm");
+  const [datasets, setDatasets] = useState(DATASETS);
+  const [selectedDataset, setSelectedDataset] = useState("movie");
   const [selectedProduct, setSelectedProduct] = useState<SampleProduct | null>(null);
   const [selectedTable, setSelectedTable] = useState<TableDef | null>(null);
-  const dataset = DATASETS.find(d => d.id === selectedDataset)!;
+  const [showCreate, setShowCreate] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [autoFillIdx, setAutoFillIdx] = useState(-1);
+  const [newName, setNewName] = useState("");
+  const [newDesc, setNewDesc] = useState("");
+  const [newTables, setNewTables] = useState<{ name: string; columns: ColumnDef[]; csvFile: string | null; rowCount: number }[]>([
+    { name: "", columns: [{ name: "", type: "TEXT" }], csvFile: null, rowCount: 0 },
+  ]);
+  const dataset = datasets.find(d => d.id === selectedDataset) || DATASETS[0];
+
+  // Auto-fill animation
+  React.useEffect(() => {
+    if (!showCreate || autoFillIdx < 0 || autoFillIdx >= AUTOFILL_STEPS.length) return;
+    const step = AUTOFILL_STEPS[autoFillIdx];
+    const timer = setTimeout(() => {
+      if (step.field === "name") setNewName(step.value);
+      else if (step.field === "desc") setNewDesc(step.value);
+      else if (step.field === "table1_add") {
+        setNewTables(prev => [...prev, { name: "", columns: [{ name: "", type: "TEXT" }], csvFile: null, rowCount: 0 }]);
+      }
+      else if (step.field.includes("_name")) {
+        const ti = parseInt(step.field.split("_")[0].replace("table", ""));
+        setNewTables(prev => { const u = [...prev]; u[ti].name = step.value; return u; });
+      }
+      else if (step.field.includes("_col")) {
+        const ti = parseInt(step.field.split("_")[0].replace("table", ""));
+        const ci = parseInt(step.field.split("_col")[1]);
+        setNewTables(prev => {
+          const u = [...prev];
+          while (u[ti].columns.length <= ci) u[ti].columns.push({ name: "", type: "TEXT" });
+          u[ti].columns[ci] = { name: step.value, type: step.type || "TEXT" };
+          return u;
+        });
+      }
+      else if (step.field.includes("_csv")) {
+        const ti = parseInt(step.field.split("_")[0].replace("table", ""));
+        setNewTables(prev => { const u = [...prev]; u[ti].csvFile = step.value; u[ti].rowCount = ti === 0 ? 5000 : 5000; return u; });
+      }
+      setAutoFillIdx(prev => prev + 1);
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [showCreate, autoFillIdx]);
+
+  const handleOpenCreate = () => {
+    setShowCreate(true);
+    setNewName(""); setNewDesc("");
+    setNewTables([{ name: "", columns: [{ name: "", type: "TEXT" }], csvFile: null, rowCount: 0 }]);
+    // Start auto-fill after a short delay
+    setTimeout(() => setAutoFillIdx(0), 500);
+  };
+
+  const handleCreate = () => {
+    setCreating(true);
+    setTimeout(() => {
+      // Inject the real E-Commerce dataset
+      setDatasets(prev => [ECOMM_DATASET, ...prev]);
+      setSelectedDataset("ecomm");
+      setShowCreate(false);
+      setCreating(false);
+      setAutoFillIdx(-1);
+    }, 1500);
+  };
 
   return (
     <div className="flex flex-col items-center justify-center h-full px-6">
@@ -125,10 +233,10 @@ export default function D1Data({ onNext }: { onNext?: () => void }) {
         </motion.div>
 
         {/* Dataset selector */}
-        <motion.div className="flex gap-3 justify-center" {...fade(0.05)}>
-          {DATASETS.map(ds => (
+        <motion.div className="flex gap-3 justify-center flex-wrap" {...fade(0.05)}>
+          {datasets.map(ds => (
             <button key={ds.id} onClick={() => { if (ds.active) { setSelectedDataset(ds.id); setSelectedProduct(null); } }}
-              className={`px-4 py-2 rounded-xl border text-left transition-all w-52 ${
+              className={`px-4 py-2 rounded-xl border text-left transition-all w-48 ${
                 selectedDataset === ds.id ? "border-[#0071e3]/50 bg-[#0071e3]/5"
                   : ds.active ? "border-gray-200 hover:border-gray-300" : "border-gray-100 opacity-40 cursor-not-allowed"
               }`}>
@@ -136,6 +244,11 @@ export default function D1Data({ onNext }: { onNext?: () => void }) {
               <div className="text-xs text-gray-500 mt-0.5">{ds.desc}</div>
             </button>
           ))}
+          <button onClick={handleOpenCreate}
+            className="w-48 rounded-xl border-2 border-dashed border-gray-300 flex flex-col items-center justify-center gap-1 hover:border-gray-400 hover:bg-gray-50 transition-all">
+            <span className="text-xl text-gray-400">+</span>
+            <span className="text-xs text-gray-400">Add Dataset</span>
+          </button>
         </motion.div>
 
         <div className="grid grid-cols-2 gap-4">
@@ -171,8 +284,12 @@ export default function D1Data({ onNext }: { onNext?: () => void }) {
                   }`}
                   initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }}
                   transition={{ delay: 0.18 + i * 0.02 }}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={`/images/${p.id}.jpg`} alt={p.name} className="w-14 h-14 object-cover rounded mx-auto mb-1" />
+                  {selectedDataset === "ecomm" ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={`/images/${p.id}.jpg`} alt={p.name} className="w-14 h-14 object-cover rounded mx-auto mb-1" />
+                  ) : (
+                    <div className="w-14 h-14 flex items-center justify-center text-2xl mx-auto mb-1">{p.emoji}</div>
+                  )}
                   <div className="text-xs font-medium text-gray-800 truncate">{p.name}</div>
                   <div className="text-[10px] text-gray-500">{p.brand}</div>
                 </motion.button>
@@ -196,9 +313,13 @@ export default function D1Data({ onNext }: { onNext?: () => void }) {
                 onClick={e => e.stopPropagation()}>
                 <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
                   <div className="flex items-center gap-4">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={`/images/${selectedProduct.id}.jpg`} alt={selectedProduct.name}
-                      className="w-20 h-20 rounded-lg object-cover border border-gray-200" />
+                    {selectedDataset === "ecomm" ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={`/images/${selectedProduct.id}.jpg`} alt={selectedProduct.name}
+                        className="w-20 h-20 rounded-lg object-cover border border-gray-200" />
+                    ) : (
+                      <div className="w-20 h-20 rounded-lg border border-gray-200 bg-gray-50 flex items-center justify-center text-4xl">{selectedProduct.emoji}</div>
+                    )}
                     <div>
                       <div className="text-lg font-semibold text-gray-900">{selectedProduct.name}</div>
                       <div className="text-sm text-gray-500">{selectedProduct.brand} · {selectedProduct.type} · {selectedProduct.colour}</div>
@@ -286,6 +407,138 @@ export default function D1Data({ onNext }: { onNext?: () => void }) {
                 </div>
                 <div className="px-6 py-3 border-t border-gray-100 text-xs text-gray-400">
                   Showing {(TABLE_SAMPLES[selectedTable.name] || []).length} of {selectedTable.rows} rows
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Create Dataset modal */}
+        <AnimatePresence>
+          {showCreate && (
+            <motion.div className="fixed inset-0 z-50 flex items-center justify-center bg-black/20 backdrop-blur-sm"
+              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+              onClick={() => setShowCreate(false)}>
+              <motion.div className="bg-white rounded-2xl border border-gray-200 shadow-xl max-w-2xl w-full mx-6 max-h-[80vh] overflow-y-auto"
+                initial={{ opacity: 0, scale: 0.95, y: 20 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95, y: 20 }}
+                onClick={e => e.stopPropagation()}>
+                <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
+                  <div className="text-lg font-semibold text-gray-900">Create Dataset</div>
+                  <button onClick={() => setShowCreate(false)} className="text-gray-400 hover:text-gray-600 text-xl">×</button>
+                </div>
+
+                <div className="px-6 py-4 space-y-4">
+                  {/* Dataset name + description */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs text-gray-500 block mb-1">Dataset Name</label>
+                      <input type="text" value={newName} onChange={e => setNewName(e.target.value)}
+                        className="w-full px-3 py-1.5 rounded-lg border border-gray-200 text-sm outline-none focus:border-[#0071e3]/50"
+                        placeholder="My Dataset" />
+                    </div>
+                    <div>
+                      <label className="text-xs text-gray-500 block mb-1">Description</label>
+                      <input type="text" value={newDesc} onChange={e => setNewDesc(e.target.value)}
+                        className="w-full px-3 py-1.5 rounded-lg border border-gray-200 text-sm outline-none focus:border-[#0071e3]/50"
+                        placeholder="Product reviews with images..." />
+                    </div>
+                  </div>
+
+                  {/* Tables */}
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <label className="text-xs text-gray-500">Tables</label>
+                      <button onClick={() => setNewTables(prev => [...prev, { name: "", columns: [{ name: "", type: "TEXT" }], csvFile: null, rowCount: 0 }])}
+                        className="text-xs text-[#0071e3] hover:underline">+ Add Table</button>
+                    </div>
+                    {newTables.map((table, ti) => (
+                      <div key={ti} className="rounded-lg border border-gray-200 p-3 mb-2 space-y-2">
+                        <div className="flex items-center gap-2">
+                          <input type="text" value={table.name} onChange={e => {
+                            const updated = [...newTables]; updated[ti].name = e.target.value; setNewTables(updated);
+                          }}
+                            className="flex-1 px-2 py-1 rounded border border-gray-200 text-sm font-mono outline-none focus:border-[#0071e3]/50"
+                            placeholder="table_name" />
+                          {newTables.length > 1 && (
+                            <button onClick={() => setNewTables(prev => prev.filter((_, i) => i !== ti))}
+                              className="text-gray-400 hover:text-red-400 text-sm">×</button>
+                          )}
+                        </div>
+
+                        {/* Columns */}
+                        <div className="space-y-1">
+                          {table.columns.map((col, ci) => (
+                            <div key={ci} className="flex items-center gap-2">
+                              <input type="text" value={col.name} onChange={e => {
+                                const updated = [...newTables];
+                                updated[ti].columns[ci].name = e.target.value;
+                                setNewTables(updated);
+                              }}
+                                className="flex-1 px-2 py-1 rounded border border-gray-200 text-xs font-mono outline-none focus:border-[#0071e3]/50"
+                                placeholder="column_name" />
+                              <select value={col.type} onChange={e => {
+                                const updated = [...newTables];
+                                updated[ti].columns[ci].type = e.target.value as "TEXT" | "IMAGE" | "NUM";
+                                setNewTables(updated);
+                              }}
+                                className="px-2 py-1 rounded border border-gray-200 text-xs outline-none bg-white">
+                                <option value="TEXT">TEXT</option>
+                                <option value="NUM">NUM</option>
+                                <option value="IMAGE">IMAGE</option>
+                              </select>
+                              {table.columns.length > 1 && (
+                                <button onClick={() => {
+                                  const updated = [...newTables];
+                                  updated[ti].columns = updated[ti].columns.filter((_, i) => i !== ci);
+                                  setNewTables(updated);
+                                }} className="text-gray-300 hover:text-red-400 text-xs">×</button>
+                              )}
+                            </div>
+                          ))}
+                          <button onClick={() => {
+                            const updated = [...newTables];
+                            updated[ti].columns.push({ name: "", type: "TEXT" });
+                            setNewTables(updated);
+                          }} className="text-xs text-gray-400 hover:text-gray-600">+ Add Column</button>
+                        </div>
+
+                        {/* CSV upload */}
+                        <div className="flex items-center gap-2 pt-1 border-t border-gray-100">
+                          <label className="text-xs text-gray-400 cursor-pointer hover:text-[#0071e3] flex items-center gap-1">
+                            <span>📄</span>
+                            <span>{table.csvFile || "Upload CSV (optional)"}</span>
+                            <input type="file" accept=".csv" className="hidden" onChange={e => {
+                              const file = e.target.files?.[0];
+                              if (file) {
+                                const updated = [...newTables];
+                                updated[ti].csvFile = file.name;
+                                updated[ti].rowCount = Math.floor(Math.random() * 5000) + 500;
+                                setNewTables(updated);
+                              }
+                            }} />
+                          </label>
+                          {table.csvFile && <span className="text-xs text-emerald-500">✓ {table.rowCount} rows</span>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Footer */}
+                <div className="px-6 py-3 border-t border-gray-100 flex justify-end gap-2">
+                  <button onClick={() => setShowCreate(false)}
+                    className="px-4 py-1.5 rounded-lg border border-gray-200 text-sm text-gray-600 hover:text-gray-800">
+                    Cancel
+                  </button>
+                  <button onClick={handleCreate} disabled={creating || !newName.trim()}
+                    className="px-4 py-1.5 rounded-lg bg-[#0071e3] text-white text-sm font-medium hover:bg-[#0077ed] disabled:opacity-50">
+                    {creating ? (
+                      <span className="flex items-center gap-2">
+                        <span className="w-3 h-3 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+                        Loading data...
+                      </span>
+                    ) : "Create Dataset"}
+                  </button>
                 </div>
               </motion.div>
             </motion.div>

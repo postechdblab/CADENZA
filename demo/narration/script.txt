@@ -42,19 +42,25 @@ Let's try it.
 
 [D-1: Data]
 
-We're using E-Commerce Fashion — 5,000 products with text descriptions, structured attributes, and images. 
+Users can select an existing dataset or add their own. 
 
-You can click any table or product to inspect the actual data.
+We'll add a new one — E-Commerce Fashion, a product catalog with text descriptions, images, and structured attributes.
+
+We define the tables and columns, point to the CSV files, and create the dataset. 
+
+Now you can click any table to preview its schema, or click a product card to inspect the full record with the actual image.
 
 [D-2: Query]
 
-Users can pick a preset or write a custom query — choose an operator, type an intent, select columns. 
+Users can build a query by selecting tables, adding pre-filters, choosing a semantic operator, and typing the intent in natural language. 
 
-Advanced settings let you control planner parameters like the number of seed plans or BO trials.
+Presets are available for common queries, or you can write a custom one from scratch.
 
-We're asking: "match each product description to its most fitting product image" — a SemJoin across text and images.
+We'll write a custom query — a SemJoin between StyleDetails and ImageMapping: "match each product description to its most fitting product image."
 
-We set the plan preference to Balanced and compile with CADENZA.
+Below, users configure CADENZA's optimization — plan preference, utility weights, and planner settings like the number of seed plans and BO trials. 
+
+We'll set this to a balanced configuration and compile.
 
 [D-3: Logical Plans]
 

@@ -1,85 +1,51 @@
 "use client";
 
-import { useState } from "react";
+import React, { useState } from "react";
 import { motion } from "framer-motion";
-import { QUERY_PRESETS, PRIORITY_PRESETS } from "@/app/lib/data";
+import { PRIORITY_PRESETS } from "@/app/lib/data";
+
+const TABLES = [
+  { name: "StyleDetails", cols: ["id", "productDisplayName", "brandName", "articleType", "baseColour", "price", "productDescriptors"] },
+  { name: "ImageMapping", cols: ["id", "filename", "images"] },
+];
 
 const OPERATORS = ["SemFilter", "SemJoin", "SemMap", "SemTopK", "SemAgg"];
-const COLUMNS = ["productDisplayName", "productDescriptors", "productImage", "brandName", "articleType", "baseColour", "price"];
+const COMPARATORS = ["=", "!=", "<", "<=", ">", ">=", "IN", "LIKE"];
 
-const fade = (delay: number) => ({
-  initial: { opacity: 0, y: 12 } as const,
-  animate: { opacity: 1, y: 0 } as const,
-  transition: { delay, type: "spring" as const, stiffness: 300, damping: 30 },
-});
+interface FilterRow { col: string; op: string; value: string; }
 
-function SqlPreview({ operator, intent, cols, rightCols }: { operator: string; intent: string; cols: string[]; rightCols?: string[] }) {
-  const kw = (s: string) => <span className="text-[#0071e3]">{s}</span>;
-  const op = (s: string) => <span className="text-[#bf5af2]">{s}</span>;
-  const str = (s: string) => <span className="text-orange-600">&apos;{s}&apos;</span>;
-  const tbl = (s: string) => <span className="text-emerald-600">{s}</span>;
-  const col = (s: string) => <span className="text-gray-600">{s}</span>;
-  const colList = cols.join(", ");
+const AUTOTYPE_INTENT = "Match each product description to its most fitting product image";
 
-  switch (operator) {
-    case "SemFilter":
-      return (<>
-        <div>{kw("SELECT")} *</div>
-        <div>{kw("FROM")} {tbl("StyleDetails")}</div>
-        <div>{kw("WHERE")} {op("SEM_FILTER")}({str(intent)}, {col(colList)})</div>
-      </>);
-    case "SemJoin":
-      return (<>
-        <div>{kw("SELECT")} *</div>
-        <div>{kw("FROM")} {tbl("StyleDetails")} {col("t1")}</div>
-        <div>{op("SEM_JOIN")} {tbl("StyleDetails")} {col("t2")}</div>
-        <div>  {kw("ON")} {str(intent)}</div>
-        <div>  {kw("LEFT")} ({col(colList)})</div>
-        <div>  {kw("RIGHT")} ({col(rightCols?.join(", ") || colList)})</div>
-      </>);
-    case "SemMap":
-      return (<>
-        <div>{kw("SELECT")} *, {op("SEM_MAP")}({str(intent)}, {col(colList)}) {kw("AS")} {col("output")}</div>
-        <div>{kw("FROM")} {tbl("StyleDetails")}</div>
-      </>);
-    case "SemTopK":
-      return (<>
-        <div>{kw("SELECT")} *</div>
-        <div>{kw("FROM")} {tbl("StyleDetails")}</div>
-        <div>{kw("ORDER BY")} {op("SEM_RANK")}({str(intent)}, {col(colList)})</div>
-        <div>{kw("LIMIT")} {col("K")}</div>
-      </>);
-    case "SemAgg":
-      return (<>
-        <div>{kw("SELECT")} {op("SEM_AGG")}({str(intent)}, {col(colList)}) {kw("AS")} {col("summary")}</div>
-        <div>{kw("FROM")} {tbl("StyleDetails")}</div>
-      </>);
-    default:
-      return <div>{operator}({str(intent)}, {col(colList)})</div>;
-  }
-}
+const PRESETS = [
+  { label: "Q1: Filter Reebok Backpacks", op: "SemFilter", tables: [0], intent: "The product is a backpack from Reebok", leftCols: ["productDisplayName", "productDescriptors"], rightCols: [] as string[], filters: [] as FilterRow[] },
+  { label: "Q2: Filter by Image", op: "SemFilter", tables: [1], intent: "Sports shoes predominantly yellow and silver", leftCols: ["images"], rightCols: [] as string[], filters: [] as FilterRow[] },
+  { label: "Q3: Extract Brand", op: "SemMap", tables: [0], intent: "Extract the brand name from the product description", leftCols: ["productDisplayName", "productDescriptors"], rightCols: [] as string[], filters: [] as FilterRow[] },
+];
 
 export default function D2Query({ onNext }: { onNext?: () => void }) {
-  const [selectedPreset, setSelectedPreset] = useState<string | null>("q8");
-  const [operator, setOperator] = useState("SemJoin");
-  const [intent, setIntent] = useState("Match each product description to its most fitting product image");
-  const [selectedCols, setSelectedCols] = useState<string[]>(["productDisplayName", "productDescriptors"]);
-  const [rightCols, setRightCols] = useState<string[]>(["productImage"]);
-  const [priorityId, setPriorityId] = useState("balanced");
+  const [leftTableIdx, setLeftTableIdx] = useState(-1);
+  const [rightTableIdx, setRightTableIdx] = useState(-1);
+  const [filters, setFilters] = useState<FilterRow[]>([]);
+  const [operator, setOperator] = useState("");
+  const [intent, setIntent] = useState("");
+  const [leftCols, setLeftCols] = useState<string[]>([]);
+  const [rightCols, setRightCols] = useState<string[]>([]);
+  const [autoTyping, setAutoTyping] = useState(false);
+  const [autoStep, setAutoStep] = useState(-1);
+  const [priorityId, setPriorityId] = useState("quality");
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [wq, setWq] = useState(1.0);
-  const [wl, setWl] = useState(0.4);
-  const [wc, setWc] = useState(0.3);
+  const [wl, setWl] = useState(0.2);
+  const [wc, setWc] = useState(0.1);
+  const [bLog, setBLog] = useState("");
+  const [bRef, setBRef] = useState("");
+  const [boTrials, setBoTrials] = useState("");
+  const [valSize, setValSize] = useState("");
 
-  const applyPreset = (id: string) => {
-    const p = QUERY_PRESETS.find(q => q.id === id);
-    if (!p) return;
-    setSelectedPreset(id);
-    setOperator(p.operator);
-    setIntent(p.intent);
-    setSelectedCols(p.columns);
-    setRightCols(p.rightColumns || []);
-  };
+  const isJoin = operator === "SemJoin";
+  const leftTable = leftTableIdx >= 0 ? TABLES[leftTableIdx] : null;
+  const rightTable = rightTableIdx >= 0 ? TABLES[rightTableIdx] : null;
+  const currentPriority = PRIORITY_PRESETS.find(p => p.id === priorityId)!;
 
   const applyPriority = (id: string) => {
     setPriorityId(id);
@@ -87,213 +53,278 @@ export default function D2Query({ onNext }: { onNext?: () => void }) {
     if (p) { setWq(p.wq); setWl(p.wl); setWc(p.wc); }
   };
 
-  const toggleCol = (col: string) => {
-    setSelectedCols(prev => prev.includes(col) ? prev.filter(c => c !== col) : [...prev, col]);
-  };
-  const toggleRightCol = (col: string) => {
-    setRightCols(prev => prev.includes(col) ? prev.filter(c => c !== col) : [...prev, col]);
-  };
-  const isJoin = operator === "SemJoin";
+  // Auto-type
+  React.useEffect(() => {
+    if (!autoTyping || autoStep < 0) return;
+    const steps = [
+      () => setLeftTableIdx(0),
+      () => setRightTableIdx(1),
+      () => setOperator("SemJoin"),
+      () => setFilters([{ col: "productDescriptors.length", op: ">=", value: "3000" }]),
+      ...AUTOTYPE_INTENT.match(/.{1,3}/g)!.map((_c, i) => () => setIntent(AUTOTYPE_INTENT.slice(0, (i + 1) * 3))),
+      () => setLeftCols(["productDisplayName"]),
+      () => setLeftCols(["productDisplayName", "productDescriptors"]),
+      () => setRightCols(["images"]),
+      // Config auto-fill
+      () => { setPriorityId("custom"); setShowAdvanced(true); },
+      () => setWq(1.0),
+      () => setWl(0.4),
+      () => setWc(0.3),
+      () => setBLog("3"),
+      () => setBRef("2"),
+      () => setBoTrials("20"),
+      () => setValSize("50"),
+      () => setAutoTyping(false),
+    ];
+    if (autoStep >= steps.length) { setAutoTyping(false); return; }
+    const delay = autoStep <= 3 ? 400 : autoStep <= 3 + AUTOTYPE_INTENT.length / 3 ? 50 : 350;
+    const timer = setTimeout(() => { steps[autoStep](); setAutoStep(p => p + 1); }, delay);
+    return () => clearTimeout(timer);
+  }, [autoTyping, autoStep]);
 
-  const currentPriority = PRIORITY_PRESETS.find(p => p.id === priorityId)!;
+  const handleAutoDemo = () => {
+    setLeftTableIdx(-1); setRightTableIdx(-1); setOperator(""); setIntent("");
+    setLeftCols([]); setRightCols([]); setFilters([]);
+    setPriorityId("quality"); setShowAdvanced(false);
+    setWq(1.0); setWl(0.2); setWc(0.1);
+    setBLog(""); setBRef(""); setBoTrials(""); setValSize("");
+    setAutoTyping(true); setAutoStep(0);
+  };
+
+  const handlePreset = (p: typeof PRESETS[0]) => {
+    setLeftTableIdx(p.tables[0]); setRightTableIdx(p.tables.length > 1 ? p.tables[1] : -1);
+    setOperator(p.op); setIntent(p.intent); setLeftCols(p.leftCols); setRightCols(p.rightCols);
+    setFilters(p.filters);
+  };
+
+  const addFilter = () => setFilters(prev => [...prev, { col: leftTable?.cols[0] || "", op: "=", value: "" }]);
+
+  // SQL preview
+  const sqlLines: string[] = [];
+  if (operator === "SemMap" && intent) sqlLines.push(`SELECT *, SEM_MAP('${intent}', ${leftCols.join(", ")}) AS output`);
+  else sqlLines.push("SELECT *");
+  if (leftTable) sqlLines.push(`FROM ${leftTable.name}${isJoin ? " t1" : ""}`);
+  if (isJoin && rightTable) sqlLines.push(`SEM_JOIN ${rightTable.name} t2`);
+  if (isJoin && intent) sqlLines.push(`  ON '${intent}'`);
+  if (isJoin && leftCols.length) sqlLines.push(`  LEFT (${leftCols.join(", ")})`);
+  if (isJoin && rightCols.length) sqlLines.push(`  RIGHT (${rightCols.join(", ")})`);
+  if (!isJoin && operator === "SemFilter" && intent) sqlLines.push(`WHERE SEM_FILTER('${intent}', ${leftCols.join(", ")})`);
+  filters.forEach((f, i) => { if (f.col && f.value) sqlLines.push(`${i === 0 && !isJoin && operator !== "SemFilter" ? "WHERE" : "  AND"} ${f.col} ${f.op} ${f.value}`); });
 
   return (
-    <div className="flex flex-col items-center justify-center h-full px-6">
-      <div className="max-w-4xl w-full space-y-2">
-        <motion.div className="text-center" {...fade(0)}>
+    <div className="flex flex-col items-center justify-center h-full px-6 overflow-y-auto">
+      <div className="max-w-6xl w-full space-y-3">
+        <div className="flex items-center justify-between">
           <h1 className="text-5xl font-bold tracking-tight text-gray-900">Query</h1>
-        </motion.div>
-
-        {/* Query Builder */}
-        <motion.div {...fade(0.05)} className="rounded-xl border border-gray-200 bg-gray-50/50 p-4 space-y-3">
-          {/* Presets + Custom */}
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs uppercase tracking-wider text-gray-500">Query</span>
-            {QUERY_PRESETS.map(p => (
-              <button key={p.id} onClick={() => applyPreset(p.id)}
-                className={`px-3 py-1 text-xs rounded-md border transition-all ${
-                  selectedPreset === p.id
-                    ? "border-[#0071e3]/50 bg-[#0071e3]/10 text-[#0071e3] font-medium"
-                    : "border-gray-200 text-gray-500 hover:text-gray-700"
-                }`}>
-                {p.id.toUpperCase()}: {p.operator}{p.implemented && <span className="ml-1 text-emerald-500">●</span>}
-              </button>
+          <div className="flex gap-1.5">
+            {PRESETS.map((p, i) => (
+              <button key={i} onClick={() => handlePreset(p)}
+                className="px-2.5 py-1 text-xs rounded-md border border-gray-200 text-gray-500 hover:text-gray-700">{p.label}</button>
             ))}
-            <button onClick={() => { setSelectedPreset(null); setIntent(""); }}
-              className={`px-3 py-1 text-xs rounded-md border transition-all ${
-                selectedPreset === null
-                  ? "border-[#0071e3]/50 bg-[#0071e3]/10 text-[#0071e3] font-medium"
-                  : "border-dashed border-gray-300 text-gray-400 hover:text-gray-600"
-              }`}>
-              + Custom
-            </button>
+            <button onClick={handleAutoDemo}
+              className="px-2.5 py-0.5 text-xs rounded-md border-2 border-dashed border-[#0071e3]/40 text-[#0071e3] hover:bg-[#0071e3]/5 font-medium">✨ Custom</button>
           </div>
+        </div>
 
-          {/* Operator selector */}
-          <div className="flex items-center gap-3">
-            <span className="text-xs uppercase tracking-wider text-gray-500">Operator</span>
-            <div className="flex gap-1">
-              {OPERATORS.map(op => (
-                <button key={op} onClick={() => setOperator(op)}
-                  className={`px-3 py-1 text-xs font-mono rounded-md border transition-all ${
-                    operator === op
-                      ? "border-[#bf5af2]/50 bg-[#bf5af2]/10 text-[#bf5af2] font-medium"
-                      : "border-gray-200 text-gray-500 hover:text-gray-700"
-                  }`}>
-                  {op}
-                </button>
+        {/* Query Builder row */}
+        <div className="grid grid-cols-5 gap-2">
+          {/* Left 3/5: Builder */}
+          <div className="col-span-3 space-y-2">
+            {/* ① FROM */}
+            <div className="rounded-lg border border-gray-200 bg-gray-50/50 p-2">
+              <div className="text-sm uppercase tracking-wider text-gray-500 mb-1">① FROM</div>
+              <div className="flex gap-2">
+                {TABLES.map((t, i) => {
+                  const isLeft = leftTableIdx === i;
+                  const isRight = rightTableIdx === i;
+                  const selected = isLeft || isRight;
+                  return (
+                    <button key={t.name} onClick={() => {
+                      if (isLeft) { setLeftTableIdx(-1); setLeftCols([]); }
+                      else if (isRight) { setRightTableIdx(-1); setRightCols([]); }
+                      else if (leftTableIdx < 0) setLeftTableIdx(i);
+                      else if (isJoin && rightTableIdx < 0) setRightTableIdx(i);
+                      else setLeftTableIdx(i);
+                    }}
+                      className={`flex-1 p-1.5 rounded-lg border text-left transition-all ${selected ? "border-[#0071e3]/50 bg-[#0071e3]/5" : "border-gray-200 hover:border-gray-300"}`}>
+                      <div className="flex items-center justify-between">
+                        <span className={`text-base font-mono font-semibold ${selected ? "text-[#0071e3]" : "text-gray-700"}`}>{t.name}</span>
+                        {isLeft && <span className="text-[9px] px-1 py-0.5 rounded bg-blue-100 text-blue-600">L</span>}
+                        {isRight && <span className="text-[9px] px-1 py-0.5 rounded bg-purple-100 text-purple-600">R</span>}
+                      </div>
+                      <div className="flex flex-wrap gap-1 mt-0.5">
+                        {t.cols.map(c => <span key={c} className="text-xs font-mono text-gray-400">{c}</span>)}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* ② WHERE */}
+            <div className="rounded-lg border border-gray-200 bg-gray-50/50 p-2">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-sm uppercase tracking-wider text-gray-500">② WHERE</span>
+                <button onClick={addFilter} className="text-xs text-[#0071e3] hover:underline">+ Filter</button>
+              </div>
+              {filters.length === 0 && <div className="text-xs text-gray-400 italic">No pre-filters</div>}
+              {filters.map((f, i) => (
+                <div key={i} className="flex items-center gap-1 mb-1">
+                  <input type="text" value={f.col} onChange={e => { const u = [...filters]; u[i].col = e.target.value; setFilters(u); }}
+                    className="flex-1 px-1.5 py-0.5 rounded border border-gray-200 text-xs font-mono outline-none" placeholder="column" />
+                  <select value={f.op} onChange={e => { const u = [...filters]; u[i].op = e.target.value; setFilters(u); }}
+                    className="px-1 py-0.5 rounded border border-gray-200 text-xs outline-none bg-white">
+                    {COMPARATORS.map(c => <option key={c}>{c}</option>)}
+                  </select>
+                  <input type="text" value={f.value} onChange={e => { const u = [...filters]; u[i].value = e.target.value; setFilters(u); }}
+                    className="flex-1 px-1.5 py-0.5 rounded border border-gray-200 text-xs font-mono outline-none" placeholder="value" />
+                  <button onClick={() => setFilters(prev => prev.filter((_, idx) => idx !== i))} className="text-gray-300 hover:text-red-400 text-xs">×</button>
+                </div>
               ))}
             </div>
-          </div>
 
-          {/* Intent input */}
-          <div>
-            <span className="text-xs uppercase tracking-wider text-gray-500 block mb-1">Intent</span>
-            <input type="text" value={intent} onChange={e => { setIntent(e.target.value); setSelectedPreset(null); }}
-              className="w-full px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-sm text-gray-800 outline-none focus:border-[#0071e3]/50 focus:ring-1 focus:ring-[#0071e3]/20 transition-all"
-              placeholder="Describe what you want to find or compute..." />
-          </div>
-
-          {/* Column checkboxes */}
-          {isJoin ? (
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <span className="text-xs uppercase tracking-wider text-gray-500 block mb-1">Left Columns</span>
-                <div className="flex flex-wrap gap-1.5">
-                  {COLUMNS.map(col => (
-                    <label key={col} className="flex items-center gap-1 cursor-pointer">
-                      <input type="checkbox" checked={selectedCols.includes(col)} onChange={() => toggleCol(col)} className="accent-[#0071e3] w-3 h-3" />
-                      <span className={`text-xs font-mono ${selectedCols.includes(col) ? "text-gray-800 font-medium" : "text-gray-400"}`}>{col}</span>
-                    </label>
-                  ))}
-                </div>
+            {/* ③ SEMANTIC */}
+            <div className="rounded-lg border border-gray-200 bg-gray-50/50 p-2">
+              <div className="text-sm uppercase tracking-wider text-gray-500 mb-1">③ SEMANTIC</div>
+              <div className="flex gap-1 mb-1.5">
+                {OPERATORS.map(op => (
+                  <button key={op} onClick={() => setOperator(op)}
+                    className={`px-2 py-0.5 text-xs font-mono rounded-md border transition-all ${
+                      operator === op ? "border-[#bf5af2]/50 bg-[#bf5af2]/10 text-[#bf5af2] font-semibold" : "border-gray-200 text-gray-500"
+                    }`}>{op}</button>
+                ))}
               </div>
-              <div>
-                <span className="text-xs uppercase tracking-wider text-gray-500 block mb-1">Right Columns</span>
-                <div className="flex flex-wrap gap-1.5">
-                  {COLUMNS.map(col => (
-                    <label key={col} className="flex items-center gap-1 cursor-pointer">
-                      <input type="checkbox" checked={rightCols.includes(col)} onChange={() => toggleRightCol(col)} className="accent-[#bf5af2] w-3 h-3" />
-                      <span className={`text-xs font-mono ${rightCols.includes(col) ? "text-gray-800 font-medium" : "text-gray-400"}`}>{col}</span>
-                    </label>
-                  ))}
+              {operator && (
+                <div className="space-y-1.5">
+                  <input type="text" value={intent} onChange={e => setIntent(e.target.value)}
+                    className="w-full px-2.5 py-1 rounded-lg border border-gray-200 text-base outline-none focus:border-[#0071e3]/50"
+                    placeholder="Describe the semantic condition..." />
+                  <div className={`grid ${isJoin ? "grid-cols-2" : "grid-cols-1"} gap-2`}>
+                    <div>
+                      <span className="text-xs text-gray-500">{isJoin ? `Left: ${leftTable?.name || "—"}` : "Columns"}</span>
+                      <div className="flex flex-wrap gap-1 mt-0.5">
+                        {(leftTable?.cols || []).map(c => (
+                          <button key={c} onClick={() => setLeftCols(prev => prev.includes(c) ? prev.filter(x => x !== c) : [...prev, c])}
+                            className={`text-xs font-mono px-1.5 py-0.5 rounded border ${leftCols.includes(c) ? "border-[#0071e3]/50 bg-[#0071e3]/10 text-[#0071e3]" : "border-gray-200 text-gray-400"}`}>{c}</button>
+                        ))}
+                      </div>
+                    </div>
+                    {isJoin && (
+                      <div>
+                        <span className="text-xs text-gray-500">Right: {rightTable?.name || "—"}</span>
+                        <div className="flex flex-wrap gap-1 mt-0.5">
+                          {(rightTable?.cols || []).map(c => (
+                            <button key={c} onClick={() => setRightCols(prev => prev.includes(c) ? prev.filter(x => x !== c) : [...prev, c])}
+                              className={`text-xs font-mono px-1.5 py-0.5 rounded border ${rightCols.includes(c) ? "border-[#bf5af2]/50 bg-[#bf5af2]/10 text-[#bf5af2]" : "border-gray-200 text-gray-400"}`}>{c}</button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
-          ) : (
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs uppercase tracking-wider text-gray-500">Columns</span>
-              {COLUMNS.map(col => (
-                <label key={col} className="flex items-center gap-1 cursor-pointer">
-                  <input type="checkbox" checked={selectedCols.includes(col)} onChange={() => toggleCol(col)} className="accent-[#0071e3] w-3 h-3" />
-                  <span className={`text-xs font-mono ${selectedCols.includes(col) ? "text-gray-800 font-medium" : "text-gray-400"}`}>{col}</span>
-                </label>
-              ))}
+          </div>
+
+          {/* Right 2/5: SQL Preview */}
+          <div className="col-span-2 rounded-lg border border-gray-200 bg-gray-50/50 p-2">
+            <div className="text-sm uppercase tracking-wider text-gray-500 mb-1">SQL Preview</div>
+            <div className="font-mono text-sm bg-white rounded-lg p-2.5 border border-gray-200 min-h-[160px] space-y-0.5 leading-relaxed">
+              {sqlLines.length > 0 ? sqlLines.map((line, i) => (
+                <div key={i} dangerouslySetInnerHTML={{ __html: line
+                  .replace(/\b(SELECT|FROM|WHERE|ORDER BY|LIMIT|AND|ON|LEFT|RIGHT|AS)\b/g, '<span class="text-[#0071e3]">$1</span>')
+                  .replace(/(SEM_FILTER|SEM_JOIN|SEM_MAP|SEM_RANK|SEM_AGG)/g, '<span class="text-[#bf5af2] font-semibold">$1</span>')
+                }} />
+              )) : <div className="text-gray-300 italic">Build your query...</div>}
             </div>
-          )}
-
-          {/* SQL Preview */}
-          <div className="font-mono text-sm bg-white rounded-lg p-3 border border-gray-200 space-y-0.5 leading-relaxed">
-            <SqlPreview operator={operator} intent={intent} cols={selectedCols} rightCols={isJoin ? rightCols : undefined} />
           </div>
-        </motion.div>
+        </div>
 
-        {/* Priority */}
-        <motion.div {...fade(0.1)} className="rounded-xl border border-gray-200 bg-gray-50/50 p-3 space-y-2">
-          <div className="text-xs uppercase tracking-wider text-gray-500">Plan Preference</div>
-
-          <div className="flex gap-2">
-            {PRIORITY_PRESETS.map(p => (
-              <button key={p.id} onClick={() => applyPriority(p.id)}
-                className={`flex-1 py-1.5 rounded-lg border text-sm font-medium transition-all ${
-                  priorityId === p.id
-                    ? "border-[#0071e3]/50 bg-[#0071e3]/10 text-[#0071e3]"
-                    : "border-gray-200 text-gray-500 hover:text-gray-700"
-                }`}>
-                {p.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-3 gap-4">
-            {[
-              { label: "Quality", bars: currentPriority.bars[0], color: "#34c759" },
-              { label: "Speed", bars: currentPriority.bars[1], color: "#ff9f0a" },
-              { label: "Cost", bars: currentPriority.bars[2], color: "#ff453a" },
-            ].map(item => (
-              <div key={item.label} className="space-y-1">
-                <div className="text-xs text-gray-500">{item.label}</div>
-                <div className="flex gap-0.5">
-                  {[1,2,3,4,5].map(i => (
-                    <div key={i} className="h-3 flex-1 rounded-sm transition-all duration-200"
-                      style={{ backgroundColor: i <= item.bars ? item.color : "rgba(0,0,0,0.06)" }} />
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-mono text-gray-400">
-              → w_quality={wq.toFixed(1)} w_latency={wl.toFixed(1)} w_cost={wc.toFixed(1)}
-            </span>
+        {/* CADENZA Config row */}
+        <div className="rounded-xl border border-gray-200 bg-gray-50/50 p-3">
+          <div className="flex items-center justify-between mb-2">
+            <div className="text-sm uppercase tracking-wider text-gray-500">CADENZA Configuration</div>
             <button onClick={() => setShowAdvanced(!showAdvanced)}
-              className={`px-3 py-1 text-xs rounded-md border transition-all ${
-                showAdvanced
-                  ? "border-[#0071e3]/50 bg-[#0071e3]/10 text-[#0071e3] font-medium"
-                  : "border-gray-300 text-gray-500 hover:text-gray-700 hover:border-gray-400"
-              }`}>
-              {showAdvanced ? "▼ Hide Advanced" : "▶ Advanced Settings"}
+              className={`px-2.5 py-1 text-xs rounded-md border ${showAdvanced ? "border-[#0071e3]/40 text-[#0071e3]" : "border-gray-200 text-gray-500"}`}>
+              {showAdvanced ? "▼ Advanced" : "▶ Advanced"}
             </button>
+          </div>
+          <div className="flex items-center gap-3">
+            <div className="flex gap-1.5">
+              {PRIORITY_PRESETS.filter(p => p.id !== "custom").map(p => (
+                <button key={p.id} onClick={() => applyPriority(p.id)}
+                  className={`px-3 py-1 text-sm rounded-md border transition-all ${
+                    priorityId === p.id ? "border-[#0071e3]/50 bg-[#0071e3]/10 text-[#0071e3] font-medium" : "border-gray-200 text-gray-500"
+                  }`}>{p.label}</button>
+              ))}
+              {priorityId === "custom" && (
+                <span className="px-3 py-1 text-sm rounded-md border border-orange-300 bg-orange-50 text-orange-600 font-medium">Custom</span>
+              )}
+            </div>
+            {priorityId !== "custom" && (
+              <div className="flex gap-3 flex-1">
+                {[
+                  { label: "Quality", bars: currentPriority.bars[0], color: "#34c759" },
+                  { label: "Speed", bars: currentPriority.bars[1], color: "#ff9f0a" },
+                  { label: "Cost", bars: currentPriority.bars[2], color: "#ff453a" },
+                ].map(item => (
+                  <div key={item.label} className="flex items-center gap-1.5">
+                    <span className="text-sm text-gray-500">{item.label}</span>
+                    <div className="flex gap-px">
+                      {[1,2,3,4,5].map(i => (
+                        <div key={i} className="w-3 h-3 rounded-sm transition-all"
+                          style={{ backgroundColor: i <= item.bars ? item.color : "rgba(0,0,0,0.06)" }} />
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <span className="text-sm font-mono text-gray-500">w_q={wq} w_l={wl} w_c={wc}</span>
           </div>
 
           {showAdvanced && (
-            <div className="space-y-3 pt-1">
-              <div className="grid grid-cols-3 gap-4">
+            <div className="mt-3 pt-3 border-t border-gray-200 space-y-3">
+              <div className="grid grid-cols-3 gap-3">
                 {[
                   { label: "w_quality", value: wq, set: setWq, color: "#34c759" },
                   { label: "w_latency", value: wl, set: setWl, color: "#ff9f0a" },
                   { label: "w_cost", value: wc, set: setWc, color: "#ff453a" },
                 ].map(s => (
-                  <div key={s.label}>
-                    <div className="flex justify-between text-xs mb-0.5">
-                      <span className="text-gray-500">{s.label}</span>
-                      <span className="font-mono" style={{ color: s.color }}>{s.value.toFixed(1)}</span>
-                    </div>
-                    <input type="range" min={0} max={10} value={s.value * 10} onChange={e => s.set(Number(e.target.value) / 10)}
-                      className="w-full h-1 rounded-full appearance-none cursor-pointer" style={{ accentColor: s.color }} />
+                  <div key={s.label} className="flex items-center gap-2">
+                    <span className="text-sm text-gray-500 w-20">{s.label}</span>
+                    <input type="range" min={0} max={10} value={s.value * 10} onChange={e => { s.set(Number(e.target.value) / 10); setPriorityId("custom"); }}
+                      className="flex-1" style={{ accentColor: s.color }} />
+                    <span className="text-sm font-mono w-8" style={{ color: s.color }}>{s.value.toFixed(1)}</span>
                   </div>
                 ))}
               </div>
-              <div className="border-t border-gray-200 pt-2">
-                <div className="text-xs uppercase tracking-wider text-gray-400 mb-2">Planner Settings</div>
-                <div className="grid grid-cols-4 gap-3">
-                  {[
-                    { label: "Seed Plans (B_log)", value: "3", desc: "Independent synthesis attempts" },
-                    { label: "Refinement (b_ref)", value: "2", desc: "Max LLM repair rounds per seed" },
-                    { label: "BO Trials", value: "20", desc: "Bayesian optimization budget" },
-                    { label: "Validation Size", value: "200", desc: "Tuples for BO evaluation" },
-                  ].map(s => (
-                    <div key={s.label} className="text-xs">
-                      <div className="text-gray-500 mb-0.5">{s.label}</div>
-                      <input type="text" defaultValue={s.value}
-                        className="w-full px-2 py-1 rounded border border-gray-200 bg-white text-gray-800 font-mono text-xs outline-none focus:border-[#0071e3]/50" />
-                      <div className="text-[9px] text-gray-400 mt-0.5">{s.desc}</div>
-                    </div>
-                  ))}
-                </div>
+              <div className="grid grid-cols-4 gap-3">
+                {[
+                  { label: "Seed Plans (B_log)", value: bLog, set: setBLog, desc: "Synthesis attempts" },
+                  { label: "Refinement (b_ref)", value: bRef, set: setBRef, desc: "Repair rounds" },
+                  { label: "BO Trials", value: boTrials, set: setBoTrials, desc: "Per plan" },
+                  { label: "Validation Size", value: valSize, set: setValSize, desc: "Tuples" },
+                ].map(s => (
+                  <div key={s.label}>
+                    <div className="text-sm text-gray-600 mb-0.5">{s.label}</div>
+                    <input type="text" value={s.value} onChange={e => s.set(e.target.value)} placeholder="—"
+                      className="w-full px-2 py-1 rounded border border-gray-200 bg-white text-sm font-mono outline-none focus:border-[#0071e3]/50" />
+                    <div className="text-xs text-gray-400 mt-0.5">{s.desc}</div>
+                  </div>
+                ))}
               </div>
             </div>
           )}
-        </motion.div>
+        </div>
 
-        <motion.div className="flex justify-center" {...fade(0.15)}>
-          <motion.button onClick={onNext}
-            className="px-6 py-2 rounded-xl bg-[#0071e3] text-white text-sm font-medium hover:bg-[#0077ed] transition-colors"
+        <div className="flex justify-center">
+          <motion.button onClick={onNext} disabled={!operator || !intent}
+            className="px-6 py-2 rounded-xl bg-[#0071e3] text-white text-sm font-medium hover:bg-[#0077ed] disabled:opacity-40 transition-colors"
             whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}>
             Compile with CADENZA →
           </motion.button>
-        </motion.div>
+        </div>
       </div>
     </div>
   );

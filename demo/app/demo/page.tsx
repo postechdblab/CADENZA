@@ -22,7 +22,7 @@ const slideVariants = {
 export default function DemoPage() {
   const [step, setStep] = useState(0);
   const [direction, setDirection] = useState(0);
-  const [maxUnlocked, setMaxUnlocked] = useState(1); // 0=Data, 1=Query unlocked by default
+  const [maxUnlocked, setMaxUnlocked] = useState(99); // All unlocked for debugging
 
   const goTo = useCallback((n: number) => {
     if (n < 0 || n >= TOTAL || n > maxUnlocked) return;

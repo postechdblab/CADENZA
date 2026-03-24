@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { PLANS, OP_CATEGORIES, type PlanDef, type OpCategory } from "@/app/lib/data";
+import { PLANS, OP_CATEGORIES, type PlanDef, type OpCategory, type DagNode, type DagEdge } from "@/app/lib/data";
 
 const PLAN_ORDER = ["planA", "planB", "planC"];
 
@@ -129,34 +129,141 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
   const [selectedOp, setSelectedOp] = useState<OpInfo | null>(null);
   const [selectedDagNode, setSelectedDagNode] = useState<string | null>(null);
   const [revealedCount, setRevealedCount] = useState(0);
+  const [generating, setGenerating] = useState(false);
+  const [showAddMenu, setShowAddMenu] = useState(false);
 
-  // Animate plans appearing one by one on mount
-  React.useEffect(() => {
-    if (revealedCount < PLAN_ORDER.length) {
-      const timer = setTimeout(() => {
-        setRevealedCount(c => c + 1);
-      }, 1000);
-      return () => clearTimeout(timer);
+  // Manual plan builder state
+  const [buildingManually, setBuildingManually] = useState(false);
+  const [customNodes, setCustomNodes] = useState<DagNode[]>([]);
+  const [customEdges, setCustomEdges] = useState<DagEdge[]>([]);
+  const [connectingFrom, setConnectingFrom] = useState<string | null>(null);
+  const [customPlanCount, setCustomPlanCount] = useState(0);
+  const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
+  const [nodeBindings, setNodeBindings] = useState<Record<string, Record<string, string>>>({}); // nodeId → { slot → column }
+
+  // Custom plans stored here
+  const [customPlans, setCustomPlans] = useState<Record<string, PlanDef>>({});
+  const allPlanIds = [...PLAN_ORDER.slice(0, revealedCount), ...Object.keys(customPlans)];
+
+  const addPlanLLM = () => {
+    if (revealedCount >= PLAN_ORDER.length || generating) return;
+    setShowAddMenu(false);
+    setGenerating(true);
+    setTimeout(() => {
+      setRevealedCount(c => {
+        const next = c + 1;
+        setSelectedPlan(PLAN_ORDER[next - 1]);
+        return next;
+      });
+      setGenerating(false);
+    }, 1500);
+  };
+
+  const startManualBuild = () => {
+    setShowAddMenu(false);
+    setBuildingManually(true);
+    setCustomNodes([]);
+    setCustomEdges([]);
+    setConnectingFrom(null);
+  };
+
+  const addNodeFromCatalog = (info: OpInfo) => {
+    if (!buildingManually) return;
+    const id = `custom_${info.prefix}${info.op}_${Date.now()}`;
+    const catMap: Record<string, OpCategory> = {
+      structural: "structural", attributive: "attributive", associative: "associative",
+      generative: "generative", latent: "latent",
+    };
+    setCustomNodes(prev => [...prev, {
+      id, label: `${info.prefix}${info.op}`,
+      category: catMap[info.cat] || "attributive",
+      desc: info.desc,
+    }]);
+  };
+
+  const handleManualNodeClick = (nodeId: string) => {
+    if (!buildingManually) return;
+    if (connectingFrom === null) {
+      // First click — show binding editor OR start connecting
+      setEditingNodeId(editingNodeId === nodeId ? null : nodeId);
     }
-  }, [revealedCount]);
+  };
 
-  // Auto-select first revealed plan
-  React.useEffect(() => {
-    if (revealedCount > 0 && PLAN_ORDER.indexOf(selectedPlan) >= revealedCount) {
-      setSelectedPlan(PLAN_ORDER[0]);
+  const startConnecting = (nodeId: string) => {
+    setConnectingFrom(nodeId);
+    setEditingNodeId(null);
+  };
+
+  const handleConnectTarget = (nodeId: string) => {
+    if (connectingFrom && connectingFrom !== nodeId) {
+      setCustomEdges(prev => [...prev, { source: connectingFrom!, target: nodeId }]);
     }
-  }, [revealedCount, selectedPlan]);
+    setConnectingFrom(null);
+  };
 
-  const plan = PLANS[selectedPlan];
+  const removeCustomNode = (nodeId: string) => {
+    setCustomNodes(prev => prev.filter(n => n.id !== nodeId));
+    setCustomEdges(prev => prev.filter(e => e.source !== nodeId && e.target !== nodeId));
+  };
+
+  const finishManualBuild = () => {
+    const planId = `custom_${customPlanCount}`;
+    const plan: PlanDef = {
+      id: planId,
+      name: `Custom ${customPlanCount + 1}`,
+      subtitle: "User-defined plan",
+      description: "Manually constructed operator DAG.",
+      qualityBadge: "?", costBadge: "?", latencyBadge: "?",
+      nodes: customNodes,
+      edges: customEdges,
+    };
+    setCustomPlans(prev => ({ ...prev, [planId]: plan }));
+    setCustomPlanCount(c => c + 1);
+    setSelectedPlan(planId);
+    setBuildingManually(false);
+  };
+
+  const [compareMode, setCompareMode] = useState(false);
+  const plan = PLANS[selectedPlan] || customPlans[selectedPlan];
 
   return (
     <div className="flex flex-col items-center h-full px-6 overflow-y-auto">
       <div className="max-w-7xl w-full space-y-3 py-3">
-        <motion.div className="text-center space-y-1"
-          initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}
-          transition={{ type: "spring" as const, stiffness: 300, damping: 30 }}>
+        <div className="flex items-center justify-between">
           <h1 className="text-5xl font-bold tracking-tight text-gray-900">Logical Plans</h1>
-        </motion.div>
+          {allPlanIds.length > 1 && (
+            <button onClick={() => setCompareMode(!compareMode)}
+              className={`px-3 py-1 text-sm rounded-md border transition-all ${compareMode ? "border-[#0071e3]/50 bg-[#0071e3]/10 text-[#0071e3] font-medium" : "border-gray-300 text-gray-500 hover:text-gray-700"}`}>
+              {compareMode ? "← Single View" : "Compare All"}
+            </button>
+          )}
+        </div>
+
+        {compareMode ? (
+          /* Compare All view — all plans stacked vertically */
+          <div className="space-y-4">
+            {allPlanIds.map((planId, i) => {
+              const p = PLANS[planId] || customPlans[planId];
+              if (!p) return null;
+              const letter = i < 26 ? String.fromCharCode(65 + i) : `${i + 1}`;
+              return (
+                <div key={planId} className="rounded-xl border border-gray-200 bg-gray-50/50 p-4">
+                  <div className="flex items-center gap-3 mb-2">
+                    <div className="w-8 h-8 rounded-full bg-[#0071e3]/10 border border-[#0071e3]/30 flex items-center justify-center text-[#0071e3] font-bold text-sm">
+                      {letter}
+                    </div>
+                    <div>
+                      <span className="text-base font-semibold text-gray-800">{p.name}</span>
+                      <span className="text-sm text-gray-500 ml-2">{p.subtitle}</span>
+                    </div>
+                  </div>
+                  <div className="text-sm text-gray-600 mb-2">{p.description}</div>
+                  <DagGraph plan={p} />
+                </div>
+              );
+            })}
+          </div>
+        ) : (
 
         <div className="flex gap-4">
           {/* Left: Operator Catalog (vertical) */}
@@ -183,8 +290,11 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
                     const fullName = info.prefix + info.op;
                     const used = plan.nodes.some(n => n.label === fullName);
                     return (
-                      <button key={info.prefix + info.op} onClick={() => setSelectedOp(selectedOp?.op === info.op && selectedOp?.prefix === info.prefix ? null : info)}
-                        className={`text-xs font-mono px-2 py-1 rounded border cursor-pointer transition-all hover:shadow-sm ${used ? "ring-2 ring-offset-1 font-bold" : ""} ${selectedOp?.op === info.op && selectedOp?.prefix === info.prefix ? "ring-2 ring-gray-400" : ""}`}
+                      <button key={info.prefix + info.op} onClick={() => {
+                          if (buildingManually) { addNodeFromCatalog(info); }
+                          else { setSelectedOp(selectedOp?.op === info.op && selectedOp?.prefix === info.prefix ? null : info); }
+                        }}
+                        className={`text-xs font-mono px-2 py-1 rounded border cursor-pointer transition-all hover:shadow-sm ${buildingManually ? "hover:ring-2 hover:ring-orange-300" : ""} ${used ? "ring-2 ring-offset-1 font-bold" : ""} ${selectedOp?.op === info.op && selectedOp?.prefix === info.prefix ? "ring-2 ring-gray-400" : ""}`}
                         style={{ borderColor: c.color + "30", backgroundColor: c.color + "08", color: c.color }}>
                         {info.op}
                       </button>
@@ -218,45 +328,188 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
 
           {/* Center+Right: Plan tabs + DAG */}
           <div className="flex-1 space-y-3">
-            {/* Plan tabs (horizontal) */}
+            {/* Plan tabs (horizontal) + Add button */}
             <div className="flex gap-2">
-              {PLAN_ORDER.map((planId, i) => {
-                const p = PLANS[planId];
-                const revealed = i < revealedCount;
-                const active = selectedPlan === planId && revealed;
-
-                if (!revealed) {
-                  return (
-                    <div key={planId} className="flex-1 p-2 rounded-lg border-2 border-dashed border-gray-200 bg-gray-50/30">
-                      <div className="flex items-center gap-2 text-gray-300">
-                        <div className="w-3 h-3 rounded-full border-2 border-gray-200 border-t-gray-400 animate-spin" />
-                        <span className="text-xs">Generating...</span>
-                      </div>
-                    </div>
-                  );
-                }
-
+              {allPlanIds.map((planId, i) => {
+                const p = PLANS[planId] || customPlans[planId];
+                if (!p) return null;
+                const active = selectedPlan === planId;
+                const letter = i < 26 ? String.fromCharCode(65 + i) : `${i + 1}`;
                 return (
-                  <motion.button key={planId} onClick={() => setSelectedPlan(planId)}
+                  <motion.button key={planId} onClick={() => { if (!buildingManually) setSelectedPlan(planId); }}
                     className={`flex-1 text-left p-2.5 rounded-lg border transition-all ${
-                      active
-                        ? "border-[#0071e3]/50 bg-[#0071e3]/[0.06]"
-                        : "border-gray-200 bg-gray-50/80 hover:border-gray-300"
+                      active ? "border-[#0071e3]/50 bg-[#0071e3]/[0.06]" : "border-gray-200 bg-gray-50/80 hover:border-gray-300"
                     }`}
                     initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
                     transition={{ type: "spring" as const, stiffness: 300, damping: 25 }}>
-                    <span className={`text-base font-semibold ${active ? "text-[#0071e3]" : "text-gray-700"}`}>{p.name}</span>
-                    <div className="text-sm text-gray-500 mt-0.5">{p.subtitle}</div>
+                    <div className="flex items-center gap-2">
+                      <span className="w-6 h-6 rounded-full bg-gray-100 border border-gray-200 flex items-center justify-center text-xs font-bold text-gray-500">{letter}</span>
+                      <div>
+                        <span className={`text-base font-semibold ${active ? "text-[#0071e3]" : "text-gray-700"}`}>{p.name}</span>
+                        <div className="text-sm text-gray-500">{p.subtitle}</div>
+                      </div>
+                    </div>
                   </motion.button>
                 );
               })}
+
+              {/* Generating spinner */}
+              {generating && (
+                <div className="flex-1 p-2.5 rounded-lg border-2 border-dashed border-gray-200 bg-gray-50/30 flex items-center justify-center gap-2">
+                  <div className="w-4 h-4 rounded-full border-2 border-gray-200 border-t-gray-400 animate-spin" />
+                  <span className="text-sm text-gray-400">Generating...</span>
+                </div>
+              )}
+
+              {/* Building manually */}
+              {buildingManually && (
+                <div className="flex-1 p-2.5 rounded-lg border-2 border-orange-300 bg-orange-50/30 flex items-center justify-center">
+                  <span className="text-sm text-orange-500 font-medium">Building...</span>
+                </div>
+              )}
+
+              {/* + Add Plan button with dropdown */}
+              {!generating && !buildingManually && (
+                <div className="relative">
+                  <button onClick={() => setShowAddMenu(!showAddMenu)}
+                    className="h-full px-4 rounded-lg border-2 border-dashed border-gray-300 flex flex-col items-center justify-center gap-0.5 hover:border-gray-400 hover:bg-gray-50 transition-all">
+                    <span className="text-lg text-gray-400">+</span>
+                    <span className="text-xs text-gray-400">Add Plan</span>
+                  </button>
+                  {showAddMenu && (
+                    <div className="absolute top-full mt-1 right-0 bg-white rounded-lg border border-gray-200 shadow-lg z-10 w-44 py-1">
+                      {revealedCount < PLAN_ORDER.length && (
+                        <button onClick={addPlanLLM}
+                          className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 flex items-center gap-2">
+                          <span>🤖</span> Generate by LLM
+                        </button>
+                      )}
+                      <button onClick={startManualBuild}
+                        className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 flex items-center gap-2">
+                        <span>✏️</span> Build manually
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* DAG + Node detail side by side */}
-            {PLAN_ORDER.indexOf(selectedPlan) >= revealedCount ? (
+            {buildingManually ? (
+              /* Manual build mode */
+              <div className="rounded-xl border-2 border-orange-200 bg-orange-50/20 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <span className="text-sm font-semibold text-orange-600">Manual Plan Builder</span>
+                    <span className="text-xs text-gray-500 ml-2">
+                      {connectingFrom ? "Click a target node to connect" : "Click operators in catalog to add, click nodes to connect"}
+                    </span>
+                  </div>
+                  <div className="flex gap-2">
+                    <button onClick={() => setBuildingManually(false)}
+                      className="px-3 py-1 text-xs rounded-md border border-gray-300 text-gray-500 hover:text-gray-700">Cancel</button>
+                    <button onClick={finishManualBuild} disabled={customNodes.length === 0}
+                      className="px-3 py-1 text-xs rounded-md bg-orange-500 text-white hover:bg-orange-600 disabled:opacity-40">Save Plan</button>
+                  </div>
+                </div>
+                {customNodes.length === 0 ? (
+                  <div className="text-center py-8 text-sm text-gray-400">Click operators in the catalog on the left to add nodes</div>
+                ) : (
+                  <div className="flex gap-3">
+                    {/* DAG */}
+                    <div className="flex-1">
+                      <DagGraph plan={{ id: "custom", name: "Custom", subtitle: "", description: "", qualityBadge: "", costBadge: "", latencyBadge: "", nodes: customNodes, edges: customEdges }}
+                        onNodeClick={connectingFrom ? handleConnectTarget : handleManualNodeClick} />
+                      {connectingFrom && (
+                        <div className="mt-2 text-xs text-orange-500 font-medium">
+                          Connecting from: {customNodes.find(n => n.id === connectingFrom)?.label} → click target node
+                          <button onClick={() => setConnectingFrom(null)} className="ml-2 text-gray-400 hover:text-gray-600">(cancel)</button>
+                        </div>
+                      )}
+                      {/* Node list with actions */}
+                      <div className="flex flex-wrap gap-1 mt-2">
+                        {customNodes.map(n => {
+                          const cat = OP_CATEGORIES[n.category as OpCategory];
+                          const isEditing = editingNodeId === n.id;
+                          return (
+                            <span key={n.id} className={`text-xs font-mono px-2 py-0.5 rounded border flex items-center gap-1 cursor-pointer ${isEditing ? "ring-2 ring-orange-400" : ""}`}
+                              style={{ borderColor: cat.color + "40", color: cat.color, backgroundColor: cat.color + "08" }}
+                              onClick={() => setEditingNodeId(isEditing ? null : n.id)}>
+                              {n.label}
+                              <button onClick={(e) => { e.stopPropagation(); startConnecting(n.id); }} className="hover:text-blue-500 ml-0.5" title="Connect">→</button>
+                              <button onClick={(e) => { e.stopPropagation(); removeCustomNode(n.id); }} className="hover:text-red-500" title="Delete">×</button>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Right: Binding editor */}
+                    {editingNodeId && (() => {
+                      const node = customNodes.find(n => n.id === editingNodeId);
+                      if (!node) return null;
+                      const allOps = [...TEXT_OPS, ...IMG_OPS];
+                      const opInfo = allOps.find(o => node.label === o.prefix + o.op);
+                      const incomingEdges = customEdges.filter(e => e.target === editingNodeId);
+                      const sourceNodes = incomingEdges.map(e => customNodes.find(n => n.id === e.source)).filter(Boolean);
+                      const bindings = nodeBindings[editingNodeId] || {};
+
+                      // Available upstream columns (from source nodes' outputs)
+                      const upstreamCols: string[] = [];
+                      sourceNodes.forEach(src => {
+                        if (!src) return;
+                        const srcOp = allOps.find(o => src.label === o.prefix + o.op);
+                        if (srcOp) srcOp.outputs.split(", ").forEach(c => upstreamCols.push(c.trim()));
+                      });
+
+                      return (
+                        <div className="w-56 rounded-lg border border-orange-200 bg-white p-3 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-sm font-mono font-bold text-orange-600">{node.label}</span>
+                            <button onClick={() => setEditingNodeId(null)} className="text-gray-400 hover:text-gray-600 text-xs">×</button>
+                          </div>
+                          {opInfo && (
+                            <>
+                              <div className="text-xs text-gray-500">{opInfo.desc}</div>
+                              <div>
+                                <div className="text-xs text-gray-400 font-medium mb-1">Input Bindings</div>
+                                {opInfo.bindings.split(", ").map(slot => {
+                                  const slotName = slot.split(":")[0].trim();
+                                  return (
+                                    <div key={slotName} className="flex items-center gap-1 mb-1">
+                                      <span className="text-xs font-mono text-gray-600 w-14">{slotName}:</span>
+                                      <select value={bindings[slotName] || ""}
+                                        onChange={e => setNodeBindings(prev => ({
+                                          ...prev, [editingNodeId]: { ...prev[editingNodeId], [slotName]: e.target.value }
+                                        }))}
+                                        className="flex-1 px-1 py-0.5 rounded border border-gray-200 text-xs outline-none bg-white">
+                                        <option value="">— select —</option>
+                                        {upstreamCols.map(c => <option key={c} value={c}>{c}</option>)}
+                                        <option value="__custom__">custom...</option>
+                                      </select>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                              <div>
+                                <div className="text-xs text-gray-400 font-medium mb-0.5">Outputs</div>
+                                <div className="text-xs font-mono text-gray-500">{opInfo.outputs}</div>
+                              </div>
+                            </>
+                          )}
+                          {!opInfo && <div className="text-xs text-gray-400 italic">No binding info available</div>}
+                          <div className="text-xs text-gray-400">
+                            Sources: {sourceNodes.map(s => s?.label).join(", ") || "none"}
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+              </div>
+            ) : allPlanIds.length === 0 ? (
               <div className="rounded-xl border-2 border-dashed border-gray-200 bg-gray-50/30 p-8 flex flex-col items-center justify-center h-48">
-                <div className="w-6 h-6 rounded-full border-2 border-gray-200 border-t-gray-400 animate-spin mb-3" />
-                <div className="text-base text-gray-400">Generating plans...</div>
+                <div className="text-base text-gray-400">Click + to generate or build your first logical plan</div>
               </div>
             ) : (
               <AnimatePresence mode="wait">
@@ -312,6 +565,8 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
             )}
           </div>
         </div>
+
+        )}
 
         <div className="flex justify-center">
           <motion.button onClick={onNext}

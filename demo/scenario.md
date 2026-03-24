@@ -1,4 +1,4 @@
-# CADENZA Demo Scenario Design (v2)
+# CADENZA Demo Scenario Design (v3)
 
 **목표**: 5분 발표. 청중이 CADENZA의 핵심 아이디어를 Ah-ha moment와 함께 체감하도록.
 
@@ -14,7 +14,7 @@
 | Animation | Framer Motion | Scene 전환, progressive disclosure 애니메이션 |
 | Charts | D3.js | DAG 시각화 (기존 데모에서 검증됨) |
 | Styling | CSS Modules 또는 Tailwind | reference-demo 패턴 참고 |
-| Data | 하드코딩 mock (논문 Table 3 기준) | 5분 발표용, 실시간 백엔드 불필요 |
+| Data | 하드코딩 mock (논문 Table 1 기준) | 5분 발표용, 실시간 백엔드 불필요 |
 
 ---
 
@@ -22,8 +22,8 @@
 
 | 파트 | 영상 포함 | 논문 기술 | 비고 |
 |------|----------|----------|------|
-| **Intro (I-0 ~ I-3)** | O | X | Research Track 논문 요약. 영상에서만 사용. |
-| **Demo (D-1 ~ D-5)** | O | O | 논문 Section 3 "Demonstration Scenarios"의 핵심. |
+| **Intro (I-0 ~ I-2)** | O | X | Research Track 논문 요약. 영상에서만 사용. |
+| **Demo (D-1 ~ D-5)** | O | O | 논문 Section 3 "Demonstration"의 핵심. |
 
 ---
 
@@ -39,10 +39,10 @@
 ├─────────────────────────────────────────────────────┤
 │  Demo — Interactive Walkthrough              ~3분    │
 │  D-1: Data & Query — 데이터 탐색 + 쿼리 구성         │
-│  D-2: Logical Plans — DAG 탐색                       │
-│  D-3: Physical Compilation — 컴파일 + 라우터 체험     │
-│  D-4: Optimization — BO 시뮬레이션                   │
-│  D-5: Results — 비교 & What-if                       │
+│  D-2: Logical Plans — DAG 탐색 + 직접 구성           │
+│  D-3: Physical Plan Construction — 라우터 앙상블 체험 │
+│  D-4: Multi-Objective Tuning — BO 시뮬레이션         │
+│  D-5: Execution & Re-optimize — 결과 + 순환          │
 │  ※ E-Commerce 시나리오 기준. mock 데이터로 동작.      │
 └─────────────────────────────────────────────────────┘
 ```
@@ -183,6 +183,9 @@ Research Track 논문의 핵심 아이디어를 E-Commerce 예시로 직관적�
 
 ## Demo: Interactive Walkthrough (논문 Section 3 대응)
 
+> **Running Example**: SemJoin — *"match each product description to its most fitting product image"*
+> (논문 Section 2의 running example과 동일. Figure 3의 세 가지 logical plan 활용.)
+
 ### 쿼리 입력 구조
 
 CADENZA는 single-operator optimizer이므로, 쿼리는 반정형 SQL 포맷:
@@ -218,36 +221,29 @@ FROM <table_a> SemJoin(<table_b>,            -- SemJoin
 
 ### 쿼리 프리셋 (SemBench 기반)
 
-UI에서 선택 가능한 전체 프리셋 목록. **★ 표시가 실제 mock 데이터 구현 대상**.
+UI에서 선택 가능한 5개 프리셋 목록. **★ 표시가 실제 mock 데이터 구현 대상**.
 
-| # | 연산자 | Intent | 모달리티 | SF100 검증 | 구현 |
-|---|--------|--------|---------|-----------|------|
-| Q1 | SemFilter | "Find backpacks from Reebok" | Text | 7건 hit | UI only |
-| Q2 | SemFilter | "Find yellow and silver sports shoes" | Image | 7건 hit | UI only |
-| Q3 | SemMap | "Extract brand name from description" | Text | 100건 | UI only |
-| Q4 | SemMap | "Extract primary color from image" | Image | 100건 | UI only |
-| Q5 | SemClassify | "Classify product category (Dress/Shirt/...)" | Text | - | UI only |
-| Q6 | SemClassify | "Classify product category from image" | Image | - | UI only |
-| **Q7** | **SemJoin** | **"Find visually similar products from competing brands"** | **Text+Image** | **TBD** | **★ 구현** |
-| Q8 | SemJoin | "Match products that could be styled together" | Text+Image | - | UI only |
-| Q9 | SemJoin | "Same color, same category product pairs" | Image | - | UI only |
+| # | 연산자 | Intent | 모달리티 |
+|---|--------|--------|---------|
+| Q1 | SemFilter | "Find backpacks from Reebok" | Text |
+| Q2 | SemFilter | "Find yellow and silver sports shoes" | Image |
+| Q3 | SemMap | "Extract brand name from description" | Text |
+| Q4 | SemMap | "Extract primary color from image" | Image |
+| **Q5** | **SemJoin** | **"Match each product description to its most fitting product image"** | **Text+Image** |
 
-**Q7을 주력 시나리오로 선정한 이유**:
+**Q5를 주력 시나리오로 선정한 이유** (논문 Section 2 running example과 동일):
 - SemJoin이 CADENZA의 가장 인상적인 데모 (플랜 다양성, 라우터 복잡성)
-- **"visually similar + competing brands"**는 구조화 쿼리로 절대 풀 수 없는 semantic 태스크
-  - "visually similar" → 이미지 임베딩/비교 필요
-  - "competing brands" → 브랜드 간 경쟁관계 판단 필요 (semantic reasoning)
-- 여러 logical plan이 자연스럽게 나옴:
-  - Plan A (Text-First): 브랜드명 추출 → 경쟁관계 판단 → 이미지 유사도 검증
-  - Plan B (Image-First): 이미지 임베딩 유사도 → 브랜드 필터링
-  - Plan C (Hybrid): 이미지 + 텍스트 동시 활용
-- E-Commerce 데이터에 이미지가 있어서 multimodal plan이 가능
-
-> **Note**: Q7의 intent는 조정 가능. 핵심은 "구조화 SQL로 불가능 + multimodal + plan 다양성"을 만족하는 것.
+- Text↔Image cross-modal matching은 구조화 쿼리로 절대 풀 수 없는 semantic 태스크
+- 논문 Figure 3의 세 가지 logical plan이 자연스럽게 나옴:
+  - Plan A (Embedding Match): TextEmbed + ImgEmbed → 공유 임베딩 공간에서 유사도 필터
+  - Plan B (Caption + Text Match): ImgCap으로 이미지→텍스트 변환 후 텍스트 유사도 매칭 (cross-modal proxying)
+  - Plan C (Extract + Verify): TextSplit → ImgCls → TextNER → TextNLI → ImgVQA 다단계 검증
 
 ---
 
 ### D-1 — Data & Query Construction (30초)
+
+**논문 대응**: Section 3, 2번째 문단 (query builder + preference panel)
 
 **핵심 메시지**: "이 데이터에서 이런 질문을 하고 싶다 → CADENZA가 처리."
 
@@ -266,16 +262,15 @@ UI에서 선택 가능한 전체 프리셋 목록. **★ 표시가 실제 mock �
 |  | +--------+ +--------+ +--------+                  ||
 |  +---------------------------------------------------+|
 |                                                        |
-|  [Query Builder]                                       |
+|  [Query Builder] — (논문 Figure 2: query_builder.pdf)  |
 |  +---------------------------------------------------+|
 |  | Operator:  [SemJoin v]                            ||
 |  | Dataset:   [E-Commerce Fashion (SF 5K) v]         ||
-|  | Intent:    [Find visually similar products from   ]||
-|  |            [competing brands                      ]||
+|  | Intent:    [Match each product description to its ]||
+|  |            [most fitting product image            ]||
 |  | Columns:   [x productDisplayName  x image]        ||
 |  |                                                    ||
-|  | Presets:   [ Q7: Visual Similarity Join v ]        ||
-|  |                                                    ||
+|  | Presets:   [ Q5: Desc-Image Match v ]              ||
 |  |                                                    ||
 |  | Priority:                                          ||
 |  |  [Quality First] [Balanced] [Budget]               ||
@@ -284,25 +279,26 @@ UI에서 선택 가능한 전체 프리셋 목록. **★ 표시가 실제 mock �
 |  |  -> w_q=1.0  w_l=0.4  w_c=0.3          [Advanced] ||
 |  +---------------------------------------------------+|
 |                                                        |
+|  [ Advanced Settings ]                                 |
+|  | Seed plan budget: [5]  Tuning trial count: [20]   ||
+|                                                        |
 |  [ Compile with CADENZA -> ]                           |
 +-------------------------------------------------------+
 ```
 
-- **상단**: 데이터 탐색 패널. 상품 이미지 + 이름 + 브랜드 + 가격이 카드로 나열
+- **상단**: 데이터 탐색 패널 — scrollable table view + individual record cards
+  - 카드에 text attributes와 images 모두 표시 (논문: "scrollable table view and individual record cards showing both text attributes and images")
   - 카드 클릭 시 상세 정보 (description, attributes 등)
-  - 청중이 "아, 이런 데이터구나"를 먼저 이해
-- **하단**: 쿼리 빌더
-  - 연산자/데이터셋/intent/컬럼 자유 설정
-  - 프리셋 드롭다운 → 모든 필드 자동 채움
-  - **Priority 설정** (2-layer UI):
-    - **레이어 1 — 프리셋 버튼**: "Quality First" / "Balanced" / "Budget"
-      - 클릭 한 번으로 설정 완료. 대부분의 사용자는 여기서 끝.
-    - **레이어 2 — 5칸 바**: 프리셋 선택 후 Quality/Speed/Cost를 미세 조정 가능
-    - **내부 매핑 표시**: 바 아래에 작은 글씨로 `→ w_q=1.0, w_l=0.4, w_c=0.3` 표시
-      - 프리셋/바 변경 시 실시간 업데이트
-      - "직관적 설정이 내부적으로 이렇게 변환된다"를 투명하게 보여줌
-    - **[Advanced] 토글**: 누르면 raw weight 슬라이더 직접 노출 (파워 유저용)
-  - 프리셋 프로필 매핑 (Author Feedback R1.O9 반영):
+- **하단**: 쿼리 빌더 (논문 Figure 2)
+  - 연산자 템플릿 선택 (SemFilter, SemMap, SemJoin 등)
+  - NL intent 직접 입력 또는 프리셋 5개 중 선택 (논문: "five preset queries")
+  - Input columns from schema 선택
+  - **Priority 설정** (논문: "three presets + fine-grained slider"):
+    - **프리셋 버튼**: "Quality First" / "Balanced" / "Budget"
+    - **Fine-grained slider**: 프리셋 선택 후 Quality/Speed/Cost 미세 조정
+    - **내부 매핑 표시**: `→ w_q=1.0, w_l=0.4, w_c=0.3` (논문: "internal vector displayed transparently")
+  - **Advanced Settings**: seed plan budget, tuning trial count (논문: "Advanced settings expose the seed plan budget and tuning trial count")
+  - 프리셋 프로필 매핑:
     | 프리셋 | Quality | Speed | Cost | w_q | w_l | w_c |
     |--------|---------|-------|------|-----|-----|-----|
     | Quality First | ■■■■■ | ■■□□□ | ■□□□□ | 1.0 | 0.2 | 0.1 |
@@ -312,14 +308,16 @@ UI에서 선택 가능한 전체 프리셋 목록. **★ 표시가 실제 mock �
 **인터랙션**:
 - 데이터 카드 클릭/스크롤 → 상세보기
 - 프리셋 선택 → 필드 자동 채움
-- Priority 프리셋 버튼 → 바 + 내부 weight 실시간 연동
+- Priority 프리셋 버튼 → 슬라이더 + 내부 weight 실시간 연동
 - "Compile with CADENZA →" 버튼 → D-2로 전환
 
 ---
 
-### D-2 — Logical Plans: DAG Exploration (40초)
+### D-2 — Logical Plans: DAG Exploration + Manual Construction (40초)
 
-**핵심 메시지**: "CADENZA가 하나의 intent에서 완전히 다른 구조의 전략들을 생성."
+**논문 대응**: Section 3, 3번째 문단 (logical plan generation + interactive exploration + build from scratch)
+
+**핵심 메시지**: "CADENZA가 하나의 intent에서 완전히 다른 구조의 전략들을 생성. 사용자가 직접 플랜을 구성하거나 수정할 수도 있다."
 
 **화면 구성**:
 
@@ -329,134 +327,141 @@ UI에서 선택 가능한 전체 프리셋 목록. **★ 표시가 실제 mock �
 |                                                        |
 |  +-- Plan Cards --+  +-- Selected Plan DAG ----------+|
 |  | [Plan A]  ★    |  |                               ||
-|  | Text-First     |  |   [OpTxtNER]                  ||
-|  | Brand Matching |  |       |                        ||
-|  |                |  |   [OpTxtRel]  [OpImgEmbed]     ||
-|  | [Plan B]       |  |       \         /              ||
-|  | Image-First    |  |     [OpTxtPairScore]           ||
-|  | Region Align.  |  |            |                   ||
-|  |                |  |        [sigma]                  ||
-|  | [Plan C]       |  |                               ||
-|  | Hybrid         |  +-------------------------------+|
-|  | Verification   |                                    |
-|  +-----------------+                                   |
-|                                                        |
-|  Step: Seed Generation -> Refinement -> Exploration    |
-|        ●●●○                                            |
+|  | Embedding      |  |  [TextEmbed]   [ImgEmbed]     ||
+|  | Match          |  |       \           /            ||
+|  |                |  |    [σ_sim≥λ (cosine)]          ||
+|  | [Plan B]       |  |                               ||
+|  | Caption +      |  |                               ||
+|  | Text Match     |  +-------------------------------+|
+|  |                |                                    |
+|  | [Plan C]       |  +-- Operator Catalog -----------+|
+|  | Extract +      |  | [Table 1 operators]           ||
+|  | Verify         |  | TextNER  TextCls  ImgCls ...  ||
+|  +-----------------+  | (drag to canvas)             ||
+|                       +-------------------------------+|
+|  +-- Build from Scratch ----+                          |
+|  | [+ New Empty Plan]       |                          |
+|  | Drag operators → canvas  |                          |
+|  | Wire connections         |                          |
+|  | [Validate Schema]        |                          |
+|  | [Run on Validation Set]  |                          |
+|  +---------------------------+                          |
 +-------------------------------------------------------+
 ```
 
 - **좌측**: 플랜 카드 리스트 (Plan A / B / C)
-  - 각 카드: 플랜 이름, 전략을 자연어로 요약, 예상 Q/L/C 뱃지
+  - 각 카드: 플랜 이름, 전략 요약
   - 카드 클릭 → 우측 DAG 업데이트
-- **우측**: 선택된 플랜의 DAG 시각화
-  - 노드 = task-specific operator (카테고리별 색상)
-  - 엣지 = 데이터 흐름
-  - 노드 hover → 연산자 상세 (입력/출력 스키마, 자연어 설명)
-  - **노드 텍스트는 충분히 크게** — 글자가 작으면 설명 어려움 (코멘트 #7)
-- **하단**: 플랜 생성 과정 step indicator — **단계별 천천히, 예제와 함께**:
-  1. **Seed Generation**: LLM이 intent를 분석해 초기 전략 3개 생성
-     - 각 seed가 어떤 접근인지 자연어 요약 표시
-     - 예: "Plan A: 텍스트에서 브랜드명을 먼저 추출, 이후 이미지 유사도 비교"
-  2. **Refinement**: 각 seed를 검증 + 비호환 노드 수정
-     - 변경된 부분이 DAG에서 하이라이트 (before/after)
-  3. **Exploration**: 변환 규칙으로 변형 생성 (FilterPushdown, Reordering 등)
-     - 규칙 적용 시 DAG가 어떻게 변하는지 애니메이션
-  - **각 단계 클릭 시 해당 시점의 플랜 상태를 보여줌** (progressive disclosure)
+- **우측 상단**: 선택된 플랜의 interactive TxRA DAG
+  - 노드 = task-specific operator (카테고리별 색상, 논문: "nodes colored by operator category")
+  - 노드 클릭 → type, input/output schema, role 표시 (논문: "clicks any node to inspect its type, input/output schema, and role")
+- **우측 하단**: Operator Catalog 사이드 패널
+  - Table 1의 전체 operator 목록 (논문: "side panel lists the full operator catalog (Table 1)")
+  - 선택된 plan에서 사용 중인 operator 하이라이트 (논문: "highlighting operators in the selected plan")
+- **Plan 직접 구성** (논문: "build plans from scratch"):
+  - catalog에서 operator를 canvas로 drag & drop
+  - 연결선 생성 (wiring)
+  - 실시간 schema validation (논문: "real-time schema validation checks well-formedness")
+  - validation set으로 correctness 확인 가능 (논문: "run the plan against the validation set to verify correctness")
+- **기존 Plan 수정** (논문: "swaps individual operators or applies transformation rules step by step"):
+  - 노드 우클릭 → operator 교체
+  - transformation rule 적용 → 새 candidate 생성 애니메이션
+  - 예: cross-modal proxying 트리거 → Plan A에서 Plan B 파생 과정 시각화
 
-**Ah-ha**: "같은 'visually similar products from competing brands'인데, Text-First / Image-First / Hybrid 세 가지 완전히 다른 전략이 나온다."
+**논문 Figure 3 (logical_plans.pdf)과 대응하는 세 가지 플랜**:
+- **Plan A (Embedding Match)**: TextEmbed + ImgEmbed → 공유 임베딩 공간에서 cross-modal 유사도 필터. 빠르지만 coarse.
+- **Plan B (Caption + Text Match)**: ImgCap → 이미지를 텍스트로 변환 후 텍스트 유사도 매칭. Plan A에서 cross-modal proxying semantic rule로 파생.
+- **Plan C (Extract + Verify)**: TextSplit → ImgCls → TextNER → TextNLI → ImgVQA. 다단계 fine-grained 검증 파이프라인.
+
+**Ah-ha**: "같은 'match description to image'인데, Embedding Match / Caption+Text / Extract+Verify 세 가지 완전히 다른 전략이 나온다. 게다가 사용자가 직접 새 전략을 만들 수도 있다."
 
 **인터랙션**:
 - 플랜 카드 클릭 → DAG 전환 (애니메이션)
-- DAG 노드 hover → 연산자 상세 툴팁 (자연어 설명 + I/O 스키마)
-- Step indicator 클릭 → 해당 단계로 이동 (천천히 따라가기 가능)
-- DAG 드래그/줌
+- DAG 노드 클릭 → operator 상세 (I/O 스키마 + 자연어 설명)
+- Catalog에서 drag & drop → 새 plan 구성 + schema validation
+- Validation set 실행 → correctness 확인
+- Transformation rule 적용 → 새 candidate 등장 애니메이션
 - "Compile to Physical Plans →" 버튼 → D-3로 전환
 
 ---
 
-### D-3 — Physical Compilation + Router Deep-Dive (50초)
+### D-3 — Physical Plan Construction + Router Deep-Dive (50초)
 
-**핵심 메시지**: "각 operator가 독립적으로 physical implementation을 갖고, data-aware router가 입력을 분배."
+**논문 대응**: Section 3, 4번째 문단 (physical plan construction + routed ensembles + synthesize + include/exclude)
 
-**화면 구성** — D-2와 동일 레이아웃을 유지하되, DAG가 physical plan으로 변환됨:
+**핵심 메시지**: "각 operator가 독립적으로 routed ensemble을 갖고, 사용자가 backend를 합성·선택·제외할 수 있다."
+
+**화면 구성** — (논문 Figure 4: physical_compile.pdf):
 
 ```
 +-------------------------------------------------------+
-|  Physical Plan Inspector                               |
+|  Physical Plan Construction                            |
 |                                                        |
-|  +-- Plan Cards --+  +-- Physical DAG ---------------+|
-|  | [Plan A] ★     |  |                               ||
-|  | Compiled       |  |   [OpTxtNER]  <-- click!      ||
-|  | Q:0.82 L:3.2s  |  |       |                        ||
-|  | C:$0.04        |  |   [OpTxtRel]  [OpImgEmbed]     ||
-|  |                |  |       \         /              ||
-|  | [Plan B]       |  |     [OpTxtPairScore]           ||
-|  | Compiled       |  |            |                   ||
-|  | Q:0.79 L:5.1s  |  |        [sigma]                 ||
-|  | C:$0.02        |  |                               ||
-|  |                |  +-------------------------------+|
-|  | [Plan C]       |                                    |
-|  | Compiled       |  +-- Operator Detail Panel ------+|
-|  +-----------------+  |  OpTxtNER (Named Entity Rec.) ||
-|                       |                               ||
-|                       |  Router Distribution:          ||
-|                       |  [====] Symbolic  (regex) 47% ||
-|                       |  [===]  Specialized (BERT) 38%||
-|                       |  [=]    GPT-4           12%   ||
-|                       |  [.]    Composite        3%   ||
-|                       |                               ||
-|                       |  Sample Routing:               ||
-|                       |  "Adidas Men Tshirt" -> Regex  ||
-|                       |  "Premium Leather.." -> BERT   ||
-|                       |  "Artisan handcra.." -> GPT-4  ||
-|                       |                               ||
-|                       |  Backend Details:  [expand v]  ||
-|                       +-------------------------------+|
+|  +-- Physical DAG -----------------------------------+|
+|  |                                                    ||
+|  |   [TextNER]  <-- click!                           ||
+|  |       |                                            ||
+|  |   [TextNLI]  [ImgVQA]                             ||
+|  |       \         /                                  ||
+|  |     [σ_score≥λ]                                   ||
+|  |                                                    ||
+|  +---------------------------------------------------+|
+|                                                        |
+|  +-- Operator Detail Panel (노드 클릭 시) -----------+|
+|  |  TextNER (Named Entity Recognition)                ||
+|  |                                                    ||
+|  |  Routed Ensemble:                                  ||
+|  |  [====] Symbolic  (regex match)  [✓ include]      ||
+|  |  [===]  Specialized (BERT-NER)   [✓ include]      ||
+|  |  [=]    GPT-4                    [✓ include]      ||
+|  |  [.]    Composite                [✗ exclude]      ||
+|  |                                                    ||
+|  |  Implementation Code:            [expand v]        ||
+|  |  ├ Symbolic: re.match(r'(Adidas|Nike)...')        ||
+|  |  ├ Specialized: pipeline("ner", "dslim/bert...")  ||
+|  |  └ GPT-4: "Extract brand name from: {text}"      ||
+|  |                                                    ||
+|  |  [ + Synthesize New Implementation ]               ||
+|  |  | Directive: [___________________]               ||
+|  |  | Backend registry: [available resources...]     ||
+|  +---------------------------------------------------+|
 +-------------------------------------------------------+
 ```
 
 **핵심 흐름**:
-1. D-2에서 "Compile" 버튼 → DAG 노드가 physical implementation으로 변환 (transition 애니메이션)
-2. 변환 후 각 노드에 implementation 뱃지 표시 (Symbolic / Specialized / LLM / Composite 비율)
-3. **노드 클릭 → 하단에 Operator Detail Panel 등장**:
-   - Router의 분배 비율 (stacked bar)
-   - 실제 샘플 데이터의 라우팅 예시 (어떤 입력이 어떤 backend로 갔는지)
-   - **Backend별 합성 코드 보기** (코멘트 #9): expand 시 CADENZA가 합성한 구현 코드 표시
-     - Symbolic: regex 패턴 코드 (예: `re.match(r'(Adidas|Nike|Puma)', text)`)
-     - Specialized: 모델 호출 코드 (예: `pipe = pipeline("ner", model="dslim/bert-base-NER")`)
-     - General-Purpose: GPT-4 프롬프트 (예: `"Extract brand name from: {text}"`)
-   - **Knob은 자동 최적화됨** (코멘트 #8): 패널에 "Tuned by BO in next step" 표시.
-     라우팅 cutpoint, threshold 등의 parameter는 여기서 수동 조작하지 않음 — D-4 BO가 자동으로 최적값을 찾음.
-     현재 표시되는 값은 warm-start 초기값.
+1. D-2에서 logical plan 선택 → physical plan construction 트리거 (논문: "Selecting a logical plan triggers physical plan construction")
+2. 각 task-specific operator에 routed ensemble 표시 (논문: "displays routed ensembles for each task-specific operator")
+3. Available backends 리스팅 (논문: "listing available backends (e.g., Regex Match, BERT-NER, GPT-4 for NER)")
+4. **합성 코드 열어보기** (논문: "synthesized implementation code expandable on click")
+5. **새 implementation 합성** (논문: "synthesize new implementations on the fly by issuing natural-language directives")
+   - CADENZA가 backend registry의 available model-serving resources를 참고 표시
+   - 합성된 코드가 즉시 ensemble에 추가
+6. **Include/Exclude** (논문: "selectively includes or excludes any implementation from the ensemble")
+   - 예: symbolic backend이 현재 intent에 부적합하면 disable
+   - 예: cost-sensitive run을 위해 specialized models만 retain
 
-**Ah-ha**: "같은 NER 연산자인데, 'Adidas Men Tshirt'은 regex로 0.001초만에, 'Artisan handcrafted...'는 GPT-4로 처리. 입력 난이도에 따라 자동 분배. 그리고 이 코드는 CADENZA가 자동으로 합성한 것."
+**Ah-ha**: "같은 NER 연산자인데, 'Adidas Men Tshirt'은 regex로 0.001초만에, 'Artisan handcrafted...'는 GPT-4로 처리. 그리고 사용자가 필요하면 새로운 구현을 합성해서 추가할 수 있다."
 
 **인터랙션**:
-- 플랜 카드 클릭 → physical DAG 전환 (모든 logical plan의 physical version을 볼 수 있음, 코멘트 #10)
 - **DAG 노드 클릭 → Operator Detail Panel 업데이트** (핵심 인터랙션)
 - Backend Details expand → 합성된 코드 + 모델/파라미터 상세
+- Include/Exclude 토글 → ensemble 구성 변경
+- "+ Synthesize New Implementation" → NL directive 입력 → 새 backend 추가
+- Backend registry 참조 표시
 
 ---
 
-### D-4 — Optimization: Bayesian Tuning (40초)
+### D-4 — Multi-Objective Tuning (40초)
 
-**핵심 메시지**: "여러 physical plan을 동시에 BO로 탐색. Utility weight에 따라 탐색 과정 자체가 바뀐다."
+**논문 대응**: Section 3, 5번째 문단 (BO tuning + live visualizations + manual adjust + preference switching)
 
-**화면 구성**:
+**핵심 메시지**: "BO가 routing threshold와 backend parameter를 자동 튜닝. Priority를 바꾸면 탐색 과정 자체가 달라진다."
+
+**화면 구성** — (논문 Figure 5: mo_tuning.pdf):
 
 ```
 +-------------------------------------------------------+
-|  Multi-Objective Optimization                          |
-|                                                        |
-|  Priority: [Balanced]                                  |
-|  Quality [■■■■□]  Speed [■■■□□]  Cost [■■□□□]        |
-|  -> w_q=1.0  w_l=0.4  w_c=0.3                         |
-|  [Change Priority & Re-optimize]                       |
-|                                                        |
-|  +-- Validation --+ Sampled 200 tuples                 |
-|  | Labels: oracle | Proxy labels via GPT-4    [done]   |
-|  +-----------------+                                   |
+|  Multi-Objective Tuning                                |
 |                                                        |
 |  +-- BO Progress -----------------------------------+ |
 |  | Trial  Plan   Quality  Latency  Cost    Utility  | |
@@ -468,53 +473,70 @@ UI에서 선택 가능한 전체 프리셋 목록. **★ 표시가 실제 mock �
 |  |  20    A-v8    0.85     2.8s    $0.03    0.72 *  | |
 |  +--------------------------------------------------+ |
 |                                                        |
-|  +-- Visualization --------+  +-- Winner -----------+ |
-|  | [Hypervolume Curve]      |  | Plan A-v8           | |
-|  |   /~~~--___              |  | Q: 0.85  L: 2.8s   | |
-|  |  /                       |  | C: $0.03            | |
-|  | /                        |  | Utility: 0.72       | |
-|  +--+--+--+--+--+--+--+--> |  +---------------------+ |
-|  0  5  10  15  20 trials    |                          |
-|  +--------------------------+                          |
+|  +-- Scatter Plot -----+  +-- Routing Cards --------+ |
+|  | Quality vs Cost      |  | TextNER:               | |
+|  |  Pareto frontier     |  |  Regex  47% ████       | |
+|  |    ·  ·              |  |  BERT   38% ███        | |
+|  |   · ★·              |  |  GPT-4  12% █          | |
+|  |  ·   ·              |  |  Comp    3% ▏          | |
+|  +----------------------+  |                         | |
+|                            | [Manual Adjust Slider]  | |
+|                            +-------------------------+ |
 |                                                        |
-|  [ Accept & Execute -> ]                               |
+|  +-- Per-Tuple Inspection ---------------------------+ |
+|  | Set params → Execute on sample → View routing     | |
+|  | "Adidas Men Tshirt" → Regex (conf: 0.95)          | |
+|  | "Premium Leather..."→ BERT  (conf: 0.72)          | |
+|  | "Artisan handcra..." → GPT-4 (conf: 0.89)         | |
+|  +--------------------------------------------------+ |
+|                                                        |
+|  [ Switch Priority: Balanced → Budget → Re-optimize ] |
 +-------------------------------------------------------+
 ```
 
-**핵심 흐름**:
-1. D-1에서 설정한 priority가 표시됨 (프리셋명 + 내부 weight)
-2. **Validation Set 준비** (코멘트 #5, #6):
-   - "Optimize" 버튼 클릭 시, BO 시작 전에 상태 표시:
-     ```
-     Preparing validation set...
-     ├ Sampled 200 tuples from dataset        ← 절대 숫자 (% 아닌)
-     └ Generating proxy labels via oracle LLM  ← 유저가 직접 라벨링하는 것이 아님
-     Done. Starting optimization...
-     ```
-   - 이 과정은 2~3초 애니메이션으로 표시 후 자동 진행
-   - 핵심: validation label은 **oracle LLM이 자동 생성**하며, 사용자가 수동으로 선택하는 것이 아님을 명확히 보여줌
-3. BO 시뮬레이션 시작
-   - Trial-by-trial 로그가 순차적으로 나타남 (애니메이션)
-   - Hypervolume curve가 실시간으로 그려짐
-   - 각 trial에서 어떤 plan의 어떤 configuration이 시도되었는지 표시
-4. 완료 후 Winner 패널에 최적 plan + configuration 표시
-5. **"Adjust & Re-optimize" → priority 변경 후 다시 BO 실행**
-   - 다른 priority → 다른 탐색 경로 → 다른 winner
-   - 예: "Budget" 선택 → cost 중심 탐색 → Plan B(cheap)가 winner
+**핵심 흐름** (논문에서 기술하는 모든 interaction 포함):
 
-**Ah-ha**: "priority를 바꾸면 탐색 과정 자체가 달라지고, 전혀 다른 plan이 최적이 된다. 'Quality First'면 Hybrid 플랜, 'Budget'이면 Text-First 플랜."
+1. **Trial log** (논문: "trial log of quality, latency, and cost")
+   - Trial-by-trial 로그가 순차적으로 나타남 (애니메이션)
+
+2. **Scatter plot** (논문: "scatter plot tracking the Pareto frontier")
+   - Quality vs Cost (또는 Latency) 축으로 Pareto frontier 실시간 추적
+
+3. **Per-operator routing cards** (논문: "per-operator routing cards animating how dispatch proportions shift across trials")
+   - 각 trial마다 routing 분배 비율이 업데이트되는 애니메이션
+
+4. **Manual adjust** (논문: "manually adjust router ratios and observe metric changes")
+   - 사용자가 직접 router ratio 슬라이더 조작 → 메트릭 변화 관찰
+
+5. **Re-run tuning locally** (논문: "re-run tuning locally from a promising configuration")
+   - 유망한 configuration에서 local re-run 가능
+
+6. **Per-tuple routing inspection** (논문: "set arbitrary parameter values and execute the plan on individual samples, inspecting per-tuple routing decisions and backend outputs side by side")
+   - 임의 parameter 설정 → 개별 sample에 plan 실행
+   - 각 tuple이 어느 backend로 dispatched되었는지 + backend output을 나란히 표시
+   - **왜** router가 그런 dispatch policy를 학습했는지 이해 가능
+
+7. **Preference switching** (논문 핵심 interaction: "switching preferences: toggling from Balanced to Budget re-runs optimization, producing a visibly different trajectory and winner")
+   - Balanced → Budget 전환 → BO 재실행
+   - 완전히 다른 탐색 경로 + 다른 winner
+   - "preferences steer the trade-off" 시각적으로 입증
+
+**Ah-ha**: "priority를 바꾸면 탐색 과정 자체가 달라지고, 전혀 다른 plan이 최적이 된다. 'Quality First'면 Extract+Verify 플랜, 'Budget'이면 Embedding Match 플랜."
 
 **인터랙션**:
 - BO 시뮬레이션 자동 재생 (속도 조절 가능)
-- Priority 프리셋 변경 또는 바 미세조정 → "Re-optimize" → 새로운 BO 시뮬레이션
-  - 내부 weight 변환이 실시간으로 표시됨
-- Trial 행 hover → 해당 configuration의 physical plan 하이라이트
+- Router ratio 수동 조작 → 메트릭 변화 관찰
+- Per-tuple inspection: 개별 sample 실행 → routing decision + backend output 확인
+- Priority 변경 → "Re-optimize" → 새로운 BO 시뮬레이션
+- Trial 행 hover → 해당 configuration 하이라이트
 
 ---
 
-### D-5 — Results & Comparison (30초)
+### D-5 — Execution & Re-optimize (30초)
 
-**핵심 메시지**: "CADENZA는 baseline 대비 대폭 저렴하고, 빠르고, 품질도 좋다."
+**논문 대응**: Section 3, 마지막 문단 (full execution + qualitative inspection + interactive DAG + re-optimize loop)
+
+**핵심 메시지**: "최적 plan이 전체 데이터에 실행되고, 결과를 확인한 뒤 priority를 바꿔 다시 최적화할 수 있다."
 
 **화면 구성**:
 
@@ -522,42 +544,48 @@ UI에서 선택 가능한 전체 프리셋 목록. **★ 표시가 실제 mock �
 +-------------------------------------------------------+
 |  Execution Results                                     |
 |                                                        |
-|  +-- Metric Cards ----------------------------------+ |
-|  |  Quality        Latency         Cost              | |
-|  |  0.85           2.8s            $0.03             | |
-|  |  (+0.23 vs LLM) (12x faster)   (32x cheaper)     | |
-|  +--------------------------------------------------+ |
-|                                                        |
-|  +-- System Comparison Table ------------------------+ |
-|  |           Quality  Latency  Cost                  | |
-|  | Naive LLM  0.62    34.1s   $0.96                  | |
-|  | LOTUS      0.68    18.4s   $0.72                  | |
-|  | CADENZA    0.85     2.8s   $0.03  <-- winner      | |
-|  +--------------------------------------------------+ |
-|                                                        |
-|  +-- Sample Results ---------------------------------+ |
-|  | Matched Pairs:                                    | |
-|  | [IMG] Adidas Tee  <->  [IMG] Nike Tee             | |
-|  | [IMG] Puma Bag    <->  [IMG] Reebok Bag           | |
+|  +-- SemJoin Matched Pairs -------------------------+ |
+|  | [IMG] Adidas Tee  <->  [IMG] Nike Tee  (desc)    | |
+|  | [IMG] Puma Bag    <->  [IMG] Reebok Bag (desc)   | |
 |  | Score: 0.92            Score: 0.87                | |
 |  +--------------------------------------------------+ |
 |                                                        |
-|  +-- What-if ----------------------------------------+ |
-|  | "What if we switch to Budget priority?"           | |
-|  | [Try different priority ->]  (back to D-1)        | |
+|  +-- Final DAG (interactive) -----------------------+ |
+|  |   [TextEmbed]  [ImgEmbed]                         | |
+|  |       \           /                               | |
+|  |    [σ_sim≥0.73]   <-- click for routing dist     | |
+|  |                                                    | |
+|  | Node click → optimized routing distribution       | |
 |  +--------------------------------------------------+ |
+|                                                        |
+|  [ "Change Priority & Re-optimize" ]                   |
+|  → Returns to preference panel (D-1)                   |
+|  → Iterative exploration without re-specifying query   |
 +-------------------------------------------------------+
 ```
 
-- **Metric Cards**: 핵심 지표 3개, baseline 대비 개선폭
-- **System Comparison**: CADENZA vs Naive LLM vs LOTUS (또는 다른 baseline)
-- **Sample Results**: 실제 매칭 결과 (이미지 쌍 + 유사도 점수)
-- **What-if**: "다른 priority로 다시 해보기" → D-1로 돌아가는 순환 구조
+**핵심 흐름**:
+
+1. **Full dataset execution** (논문: "The winning plan executes over the full dataset")
+   - 최적 plan이 전체 데이터셋에 실행
+
+2. **Qualitative inspection** (논문: "For SemJoin, matched product pairs are displayed with images for qualitative inspection")
+   - SemJoin 결과: 매칭된 product pair를 이미지와 함께 표시
+   - 사용자가 결과를 정성적으로 검토 가능
+
+3. **Interactive final DAG** (논문: "The final DAG remains interactive: clicking any operator reveals its optimized routing distribution")
+   - 최종 DAG에서 아무 operator나 클릭 → 최적화된 routing distribution 확인
+   - 어떤 backend에 몇 % 배분되었는지 시각화
+
+4. **Re-optimize loop** (논문: "'Change Priority & Re-optimize' button returns the user to the preference panel, enabling iterative exploration without re-specifying the query")
+   - "Change Priority & Re-optimize" 버튼 → D-1의 preference panel로 복귀
+   - 쿼리 재입력 없이 priority만 바꿔서 전체 파이프라인 재탐색
+   - D-1 → D-2 → D-3 → D-4 → D-5 순환 구조
 
 **인터랙션**:
-- 비교 테이블의 시스템 행 hover → 해당 시스템의 approach 간략 설명
-- Sample Results 스크롤 → 더 많은 매칭 쌍 확인
-- "Try different priority" → D-1로 순환
+- Matched pairs 스크롤 → 더 많은 결과 확인
+- Final DAG 노드 클릭 → routing distribution 확인
+- "Change Priority & Re-optimize" → D-1로 순환
 
 ---
 
@@ -565,15 +593,15 @@ UI에서 선택 가능한 전체 프리셋 목록. **★ 표시가 실제 mock �
 
 1. **Progressive Disclosure**: 한 번에 하나의 개념만.
 2. **Ah-ha First**: 각 Scene에 명확한 Ah-ha moment.
-3. **Intro =/= Demo**: Intro는 CADENZA 아이디어 요약 (영상 전용). Demo는 인터랙티브 체험 (논문에 기술).
-4. **Full UI, Single Implementation**: UI는 모든 쿼리 타입/데이터셋 지원. mock 데이터는 Q7만 실제 구현.
+3. **Intro ≠ Demo**: Intro는 CADENZA 아이디어 요약 (영상 전용). Demo는 인터랙티브 체험 (논문에 기술).
+4. **Full UI, Single Implementation**: UI는 모든 쿼리 타입/데이터셋 지원. mock 데이터는 Q5 SemJoin만 실제 구현.
 5. **Drill-Down, Not Scene-Switch**: D-2 → D-3 전환 시, 같은 레이아웃 안에서 logical → physical 변환. D-3 내에서 노드 클릭 → router detail.
 6. **BO는 실제 시뮬레이션**: Priority 변경 시 Pareto front 위 이동이 아니라, 탐색 과정 자체를 다시 실행.
 7. **Visual Consistency**: 연산자 카테고리 색상 전체 일관 (Structural=blue, Attributive=purple, Associative=teal, Latent=gray).
 8. **5-Minute Pacing**: Intro ~100초 (3 scenes), Demo ~3분.
 9. **Circular Flow**: D-5 → D-1 순환 (priority 변경 → 재최적화) 가능.
-10. **Intuitive Priority UI**: raw weight (w_q/w_l/w_c) 대신 프리셋 버튼 + 5칸 바를 1차 인터페이스로 제공. 내부 매핑은 투명하게 표시하되 강조하지 않음. Advanced 토글로 파워 유저도 수용.
-11. **Validation 투명성**: BO 시작 전 validation set 구성 과정 (200 tuples 샘플링 + oracle LLM proxy labeling)을 명시적으로 보여줌. 사용자가 수동 라벨링하는 것이 아님을 명확히.
+10. **Intuitive Priority UI**: raw weight (w_q/w_l/w_c) 대신 프리셋 버튼 + fine-grained slider를 1차 인터페이스로 제공. 내부 매핑은 투명하게 표시하되 강조하지 않음. Advanced 토글로 seed plan budget / tuning trial count도 수용.
+11. **Build from Scratch**: 사용자가 operator catalog에서 drag & drop으로 직접 plan 구성, schema validation, validation set 검증까지 가능.
 
 ---
 
@@ -588,18 +616,21 @@ UI에서 선택 가능한 전체 프리셋 목록. **★ 표시가 실제 mock �
 
 ## 논문 Section 3 매핑
 
-Demo paper의 Section 3 (Demonstration Scenarios)에서 기술할 내용과 Demo Scene의 대응:
+Demo paper의 Section 3 (Demonstration)에서 기술할 내용과 Demo Scene의 대응:
 
-| 논문 기술 | Demo Scene | 설명 |
-|----------|-----------|------|
-| 데이터셋 소개 + 쿼리 예시 | D-1 | E-Commerce 데이터셋 + Q7 쿼리 소개 |
-| Logical plan 생성 과정 | D-2 | 3개 plan 생성 + DAG 시각화 |
-| Physical compilation + routing | D-3 | Operator별 physical implementation + router 분배 |
-| Multi-objective optimization | D-4 | BO 시뮬레이션 + weight 조절 |
-| 결과 비교 | D-5 | Baseline 대비 성능 + sample results |
+| 논문 문단 | Demo Scene | 논문에서 기술하는 내용 |
+|----------|-----------|---------------------|
+| Para 1 (opening) | — | 3개 SemBench 시나리오 소개, E-Commerce walkthrough |
+| Para 2 (query builder) | D-1 | 데이터 탐색, 쿼리 구성, 프리셋, preference panel, advanced settings |
+| Para 3 (logical plans) | D-2 | DAG 시각화, 노드 inspect, catalog, build from scratch, transformation rules |
+| Para 4 (physical plans) | D-3 | Routed ensembles, backend listing, synthesize implementations, include/exclude |
+| Para 5 (BO tuning) | D-4 | Trial log, Pareto scatter, routing cards, manual adjust, per-tuple inspect, preference switch |
+| Para 6 (execution) | D-5 | Full execution, SemJoin pair display, interactive DAG, "Change Priority & Re-optimize" |
 
-**논문에서 강조할 핵심 Figure**:
-- Figure 1: System Architecture (Research Track 간소화)
-- Table 1: TxRA 핵심 오퍼레이터 (대표적인 것만)
-- Figure 2: Demo UI — D-2/D-3 화면 (Logical/Physical plan 시각화)
-- Figure 3: Demo UI — D-4 화면 (BO 시뮬레이션 + weight 조절)
+**논문 Figure 대응**:
+- Figure 1: System Architecture (Section 2, architecture.pdf)
+- Table 1: TxRA Operator Catalog (Section 2)
+- Figure 2: Query Builder UI (Section 2/D-1, query_builder.pdf)
+- Figure 3: Three Logical Plans (Section 2/D-2, logical_plans.pdf)
+- Figure 4: Physical Plan Construction (Section 3/D-3, physical_compile.pdf)
+- Figure 5: Multi-Objective Tuning (Section 3/D-4, mo_tuning.pdf)

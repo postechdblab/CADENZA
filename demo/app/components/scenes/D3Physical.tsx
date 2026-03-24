@@ -53,7 +53,7 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
         <motion.div className="text-center"
           initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}
           transition={{ type: "spring" as const, stiffness: 300, damping: 30 }}>
-          <h1 className="text-5xl font-bold tracking-tight text-gray-900">Physical Compilation</h1>
+          <h1 className="text-5xl font-bold tracking-tight text-gray-900">Physical Plans</h1>
         </motion.div>
 
         <div className="flex gap-4">
