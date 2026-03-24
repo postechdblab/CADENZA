@@ -64,37 +64,43 @@ We'll set this to a balanced configuration and compile.
 
 [D-3: Logical Plans]
 
-CADENZA generated three completely different strategies from the same intent. 
+Users can build plans manually or generate them with an LLM.
 
-Plan A uses direct CLIP embeddings — fast but loses detail. 
+Let's try building one by hand. We click Build Manually — pick operators from the catalog, set input bindings, and connect them into a DAG.
 
-Plan B generates captions from images and compares as text. 
+This plan has issues — wrong similarity operator, missing inputs. 
 
-Plan C extracts attributes from text, classifies the image, and verifies with VQA — the most precise.
+We click Refine, and CADENZA fixes it automatically.
 
-The operator catalog on the left shows all available operators. 
+Now we generate two more plans by LLM. 
 
-Click any node in the DAG to inspect its bindings and outputs.
+Plan B captions the image and compares as text. Plan C extracts attributes, classifies the image, and verifies with VQA.
+
+Compare All shows all three strategies side by side — three completely different approaches from the same intent.
 
 [D-4: Physical Compilation]
 
-Each operator gets compiled with concrete backend implementations. 
+Each operator gets compiled with concrete backend implementations.
 
-Looking at Plan C — OpImgCls has three backends: CLIP zero-shot, fine-tuned ResNet, and GPT-4V. 
+We select Plan C and click OpTextNLI — it has three backends: String Match, DeBERTa NLI, and GPT-4. 
 
-OpTextNLI has string match, DeBERTa, and GPT-4.
+Users can toggle backends on or off.
 
-You can expand each backend to see the synthesized code. 
+Now we click Generate Router. 
 
-The routing distribution hasn't been decided yet — that's what BO determines next.
+CADENZA synthesizes a data-aware router that scores each input on features like text complexity and word overlap, then dispatches to the cheapest backend that can handle it.
+
+Users can toggle individual features to customize the router.
 
 [D-5: Optimization]
 
-CADENZA prepares a validation set, then runs 20 BO trials per plan. Each trial tunes all router thresholds simultaneously.
+We click Optimize All. CADENZA prepares a 50-tuple validation set, then runs 20 Bayesian optimization trials per plan — tuning all router_p parameters simultaneously.
 
-You can click each operator to see how its routing distribution evolves during optimization. 
+Each operator's routing distribution updates in real time. Click any node to inspect its backends and adjust the softmax logits manually.
 
-Plan C wins under Balanced priority — but switch to Budget and BO picks a completely different plan.
+After optimization, we tweak the router weights for one operator and click Add Trial to test our configuration. The new trial appears in the log and on the Pareto chart.
+
+Plan C wins under Balanced priority.
 
 [D-6: Results]
 

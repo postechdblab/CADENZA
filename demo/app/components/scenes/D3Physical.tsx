@@ -1,40 +1,58 @@
 "use client";
 
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import { motion, AnimatePresence } from "framer-motion";
 import { PLANS, OPERATOR_ROUTERS, NON_ROUTABLE_OPS, OP_CATEGORIES, type OpCategory, type OperatorRouter } from "@/app/lib/data";
 
+const FlowDag = dynamic(() => import("@/app/components/ui/FlowDag"), { ssr: false });
+
 const PLAN_ORDER = ["planA", "planB", "planC"];
 
-function BackendList({ router, expandedBackend, setExpandedBackend }: {
-  router: OperatorRouter; expandedBackend: number | null; setExpandedBackend: (n: number | null) => void;
+function BackendList({ router, expandedBackend, setExpandedBackend, disabledBackends, toggleBackend }: {
+  router: OperatorRouter;
+  expandedBackend: number | null;
+  setExpandedBackend: (n: number | null) => void;
+  disabledBackends: Set<number>;
+  toggleBackend: (i: number) => void;
 }) {
   return (
-    <div className="space-y-2">
-      <div className="text-sm uppercase tracking-wider text-gray-500">Backend Implementations</div>
-      {router.backends.map((b, i) => (
-        <div key={i} className="rounded-lg border p-3"
-          style={{ borderColor: b.color + "20", backgroundColor: b.color + "05" }}>
-          <div className="flex items-center gap-2 mb-1">
-            <div className="w-3 h-3 rounded-full" style={{ backgroundColor: b.color }} />
-            <span className="text-lg font-semibold" style={{ color: b.color }}>{b.name}</span>
-            <span className="text-base text-gray-500 italic">{b.role.replace('_', '-')}</span>
-          </div>
-          <div className="text-base text-gray-600">{b.desc}</div>
-          <button onClick={() => setExpandedBackend(expandedBackend === i ? null : i)}
-            className="text-sm text-gray-500 hover:text-gray-700 transition-colors mt-1.5">
-            {expandedBackend === i ? "▼ Hide code" : "▶ Show synthesized code"}
-          </button>
-          {expandedBackend === i && b.code && (
-            <div className="mt-2 px-3 py-2 rounded bg-gray-100 border border-gray-200">
-              <code className="text-base font-mono text-gray-600 whitespace-pre-wrap">{b.code}</code>
+    <div className="space-y-2.5">
+      <div className="text-sm uppercase tracking-wider text-gray-500 font-medium">Backend Implementations</div>
+      {router.backends.map((b, i) => {
+        const off = disabledBackends.has(i);
+        return (
+          <div key={i} className={`rounded-lg border p-3.5 transition-all ${off ? "opacity-40" : ""}`}
+            style={{ borderColor: b.color + "20", backgroundColor: off ? "#f9fafb" : b.color + "05" }}>
+            <div className="flex items-center gap-2 mb-1">
+              <div className="w-3.5 h-3.5 rounded-full flex-shrink-0" style={{ backgroundColor: off ? "#d1d5db" : b.color }} />
+              <span className="text-base font-semibold" style={{ color: off ? "#9ca3af" : b.color }}>{b.name}</span>
+              <span className="text-sm text-gray-400 italic">{b.role.replace('_', '-')}</span>
+              <span className="ml-auto" />
+              {/* Toggle */}
+              <button onClick={() => toggleBackend(i)}
+                className={`w-9 h-5 rounded-full transition-colors relative ${off ? "bg-gray-300" : "bg-green-400"}`}>
+                <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all ${off ? "left-0.5" : "left-[18px]"}`} />
+              </button>
             </div>
-          )}
-        </div>
-      ))}
-      <div className="text-sm text-gray-400 italic">
-        Routing distribution will be determined by Bayesian Optimization.
-      </div>
+            {!off && (
+              <>
+                <div className="text-sm text-gray-600">{b.desc}</div>
+                <div className="text-sm text-gray-400 font-mono mt-0.5">{b.model}</div>
+                <button onClick={() => setExpandedBackend(expandedBackend === i ? null : i)}
+                  className="text-sm text-gray-500 hover:text-gray-700 transition-colors mt-1.5">
+                  {expandedBackend === i ? "▼ Hide code" : "▶ Show synthesized code"}
+                </button>
+                {expandedBackend === i && b.code && (
+                  <div className="mt-2 px-3 py-2 rounded bg-gray-100 border border-gray-200">
+                    <code className="text-sm font-mono text-gray-600 whitespace-pre-wrap">{b.code}</code>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -43,59 +61,96 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
   const [selectedPlanId, setSelectedPlanId] = useState("planA");
   const [selectedOp, setSelectedOp] = useState<string | null>(null);
   const [expandedBackend, setExpandedBackend] = useState<number | null>(null);
+  // Per-operator disabled backends: opLabel → Set<backend index>
+  const [disabledMap, setDisabledMap] = useState<Record<string, Set<number>>>({});
+  // Router generation state
+  const [generatingRouter, setGeneratingRouter] = useState(false);
+  const [generatedRouters, setGeneratedRouters] = useState<Record<string, boolean>>({}); // opLabel → done
+  const [disabledFeatures, setDisabledFeatures] = useState<Record<string, Set<number>>>({}); // opLabel → Set<feature index>
 
   const plan = PLANS[selectedPlanId];
   const router = selectedOp ? OPERATOR_ROUTERS[selectedOp] : null;
 
+  const toggleBackend = (i: number) => {
+    if (!selectedOp) return;
+    setDisabledMap(prev => {
+      const current = new Set(prev[selectedOp] || []);
+      if (current.has(i)) current.delete(i);
+      else current.add(i);
+      return { ...prev, [selectedOp]: current };
+    });
+  };
+
+  const toggleFeature = (i: number) => {
+    if (!selectedOp) return;
+    setDisabledFeatures(prev => {
+      const current = new Set(prev[selectedOp] || []);
+      if (current.has(i)) current.delete(i);
+      else current.add(i);
+      return { ...prev, [selectedOp]: current };
+    });
+  };
+
+  const generateRouter = () => {
+    if (!selectedOp || generatingRouter) return;
+    setGeneratingRouter(true);
+    setTimeout(() => {
+      setGeneratedRouters(prev => ({ ...prev, [selectedOp!]: true }));
+      setGeneratingRouter(false);
+    }, 1200);
+  };
+
+  const handleNodeClick = (nodeId: string) => {
+    const node = plan.nodes.find(n => n.id === nodeId);
+    if (!node) return;
+    const hasRouter = !NON_ROUTABLE_OPS.has(node.label) && OPERATOR_ROUTERS[node.label];
+    if (hasRouter) {
+      setSelectedOp(selectedOp === node.label ? null : node.label);
+      setExpandedBackend(null);
+    }
+  };
+
+  // Highlight the selected node / disable non-routable nodes
+  const selectedNodeId = selectedOp ? plan.nodes.find(n => n.label === selectedOp)?.id ?? null : null;
+  const disabledNodeIds = new Set(
+    plan.nodes.filter(n => NON_ROUTABLE_OPS.has(n.label) || !OPERATOR_ROUTERS[n.label]).map(n => n.id)
+  );
+
   return (
     <div className="flex flex-col items-center h-full px-6 overflow-y-auto">
       <div className="max-w-7xl w-full space-y-4 py-3">
-        <motion.div className="text-center"
+        <motion.div
           initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}
           transition={{ type: "spring" as const, stiffness: 300, damping: 30 }}>
           <h1 className="text-5xl font-bold tracking-tight text-gray-900">Physical Plans</h1>
         </motion.div>
 
+        {/* Plan tabs */}
+        <div className="flex gap-2">
+          {PLAN_ORDER.map(pid => (
+            <button key={pid} onClick={() => { setSelectedPlanId(pid); setSelectedOp(null); setExpandedBackend(null); }}
+              className={`px-4 py-2 text-base rounded-md border transition-all ${
+                selectedPlanId === pid
+                  ? "border-[#0071e3]/40 bg-[#0071e3]/10 text-[#0071e3] font-medium"
+                  : "border-gray-200 text-gray-600 hover:text-gray-700"
+              }`}>
+              {PLANS[pid].name} <span className="text-sm text-gray-400 ml-1">{PLANS[pid].subtitle}</span>
+            </button>
+          ))}
+        </div>
+
         <div className="flex gap-4">
-          {/* Left: plan selector + operators */}
-          <div className="w-56 flex-shrink-0 space-y-3">
-            <div className="flex gap-1">
-              {PLAN_ORDER.map(pid => (
-                <button key={pid} onClick={() => { setSelectedPlanId(pid); setSelectedOp(null); setExpandedBackend(null); }}
-                  className={`flex-1 py-1.5 text-xs rounded-md border transition-all ${
-                    selectedPlanId === pid
-                      ? "border-[#0071e3]/40 bg-[#0071e3]/10 text-[#0071e3] font-medium"
-                      : "border-gray-200 text-gray-600 hover:text-gray-700"
-                  }`}>
-                  {PLANS[pid].name}
-                </button>
-              ))}
-            </div>
-
-            <div className="text-xs text-gray-400">Click an operator to inspect backends</div>
-
-            <div className="space-y-1">
-              {plan.nodes.map(node => {
-                const cat = OP_CATEGORIES[node.category as OpCategory];
-                const hasRouter = !NON_ROUTABLE_OPS.has(node.label) && OPERATOR_ROUTERS[node.label];
-                const isSelected = selectedOp === node.label;
-                return (
-                  <button key={node.id}
-                    onClick={() => { if (hasRouter) { setSelectedOp(node.label); setExpandedBackend(null); } }}
-                    className={`w-full text-left px-2.5 py-1.5 rounded-lg border text-sm font-mono transition-all ${
-                      isSelected ? "border-[#0071e3]/50 bg-[#0071e3]/10"
-                        : hasRouter ? "border-gray-200 bg-gray-50/80 hover:border-gray-300 cursor-pointer"
-                        : "border-gray-200 bg-transparent opacity-30 cursor-default"
-                    }`}>
-                    <div className="flex items-center gap-1.5">
-                      <div className="w-2 h-2 rounded-sm flex-shrink-0" style={{ backgroundColor: cat.color }} />
-                      <span style={{ color: isSelected ? "#0071e3" : cat.color }}>{node.label}</span>
-                      {!hasRouter && <span className="text-xs text-gray-400 ml-auto">no router</span>}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+          {/* Left: Plan DAG */}
+          <div className="w-80 flex-shrink-0 space-y-2">
+            <div className="text-sm text-gray-400">Click an operator node to inspect its backends</div>
+            <FlowDag
+              dagNodes={plan.nodes}
+              dagEdges={plan.edges}
+              onNodeClick={handleNodeClick}
+              selectedNodeId={selectedNodeId}
+              disabledNodeIds={disabledNodeIds}
+              height={420}
+            />
           </div>
 
           {/* Right: Backend detail */}
@@ -105,19 +160,111 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
                 <motion.div key="empty" className="flex flex-col items-center justify-center h-64 text-center"
                   initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
                   <div className="text-3xl mb-2 opacity-20">&#128270;</div>
-                  <div className="text-base text-gray-500 mb-1">Select an Operator</div>
-                  <div className="text-sm text-gray-400 max-w-[250px]">Click a highlighted operator to see its compiled backend implementations.</div>
+                  <div className="text-lg text-gray-500 mb-1">Select an Operator</div>
+                  <div className="text-base text-gray-400 max-w-[280px]">Click a node in the DAG to see its compiled backend implementations.</div>
                 </motion.div>
               ) : (
-                <motion.div key={selectedOp} className="rounded-xl border border-gray-200 bg-gray-50/80 p-4 space-y-4"
+                <motion.div key={selectedOp} className="rounded-xl border border-gray-200 bg-gray-50/80 p-4 space-y-3"
                   initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
                   <div>
-                    <div className="text-base font-semibold text-gray-800">{router.title}</div>
-                    <div className="text-sm text-gray-600 mt-0.5">{router.desc}</div>
-                    <div className="text-xs text-gray-400 mt-0.5 font-mono">Router feature: {router.feature}</div>
+                    <div className="text-lg font-semibold text-gray-800">{router.title}</div>
+                    <div className="text-base text-gray-600 mt-0.5">{router.desc}</div>
                   </div>
 
-                  <BackendList router={router} expandedBackend={expandedBackend} setExpandedBackend={setExpandedBackend} />
+                  {/* Router (left) → SVG lines → Backends (right) */}
+                  <div className="flex items-stretch gap-2">
+                    {/* Left: Router */}
+                    <div className="w-72 flex-shrink-0 flex flex-col justify-center">
+                      {!generatedRouters[selectedOp!] ? (
+                        <div className="rounded-lg border-2 border-dashed border-purple-200 bg-purple-50/30 p-8 flex flex-col items-center justify-center gap-3 my-4">
+                          <div className="text-sm text-purple-400">No router yet</div>
+                          <button onClick={generateRouter} disabled={generatingRouter}
+                            className="px-4 py-2 rounded-lg border border-purple-300 text-purple-600 text-sm font-medium hover:bg-purple-50 transition-all flex items-center gap-2 disabled:opacity-50">
+                            {generatingRouter ? (
+                              <>
+                                <span className="w-4 h-4 rounded-full border-2 border-purple-300 border-t-purple-600 animate-spin" />
+                                Generating...
+                              </>
+                            ) : "Generate Router"}
+                          </button>
+                        </div>
+                      ) : (
+                        <motion.div className="rounded-lg border border-purple-200 bg-purple-50/50 p-3.5 space-y-3"
+                          initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }}>
+                          <div className="text-sm font-semibold text-purple-700 uppercase tracking-wider">Data-Aware Router</div>
+
+                          {/* Feature toggles */}
+                          <div className="space-y-1.5">
+                            <div className="text-xs text-gray-400 font-medium">Features</div>
+                            {router.feature !== "N/A" && router.feature.split(" · ").map((feat, i) => {
+                              const off = (disabledFeatures[selectedOp!] || new Set()).has(i);
+                              return (
+                                <div key={feat} className={`flex items-center justify-between px-2.5 py-1.5 rounded-md border transition-all ${off ? "border-gray-200 bg-gray-50 opacity-50" : "border-purple-200 bg-white"}`}>
+                                  <span className={`text-xs font-mono ${off ? "text-gray-400 line-through" : "text-gray-700"}`}>{feat}</span>
+                                  <button onClick={() => toggleFeature(i)}
+                                    className={`w-8 h-4 rounded-full transition-colors relative ${off ? "bg-gray-300" : "bg-purple-400"}`}>
+                                    <div className={`absolute top-0.5 w-3 h-3 rounded-full bg-white shadow transition-all ${off ? "left-0.5" : "left-[16px]"}`} />
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* Router pseudo-code */}
+                          <div className="px-2.5 py-2 rounded bg-gray-100 border border-gray-200">
+                            <code className="text-xs font-mono text-gray-600 whitespace-pre-wrap leading-relaxed">{
+                              (() => {
+                                const feats = router.feature.split(" · ");
+                                const active = feats.filter((_, i) => !(disabledFeatures[selectedOp!] || new Set()).has(i));
+                                const enabledBackends = router.backends.filter((_, i) => !(disabledMap[selectedOp!] || new Set()).has(i));
+                                if (active.length === 0) return "# No features selected";
+                                const lines = [`def router_fn(row):`, `  score = f(${active.join(", ")})`];
+                                enabledBackends.forEach((b, i) => {
+                                  if (i === 0) lines.push(`  if score > t${i}: → ${b.name}`);
+                                  else if (i < enabledBackends.length - 1) lines.push(`  elif score > t${i}: → ${b.name}`);
+                                  else lines.push(`  else: → ${b.name}`);
+                                });
+                                return lines.join("\n");
+                              })()
+                            }</code>
+                          </div>
+                        </motion.div>
+                      )}
+                    </div>
+
+                    {/* Middle: SVG connection lines */}
+                    {generatedRouters[selectedOp!] && (
+                      <div className="w-16 flex-shrink-0 relative">
+                        <svg className="w-full h-full" preserveAspectRatio="none">
+                          {router.backends.map((b, i) => {
+                            const n = router.backends.length;
+                            const off = (disabledMap[selectedOp!] || new Set()).has(i);
+                            // Fan out from center-left to evenly spaced points on right
+                            const yPct = n === 1 ? 50 : (15 + (i / (n - 1)) * 70);
+                            return (
+                              <g key={i} opacity={off ? 0.15 : 1}>
+                                <line x1="0" y1="50%" x2="100%" y2={`${yPct}%`}
+                                  stroke={b.color} strokeWidth={2} strokeDasharray={off ? "4 3" : "none"} />
+                                <circle cx="100%" cy={`${yPct}%`} r="4" fill={b.color} />
+                              </g>
+                            );
+                          })}
+                          <circle cx="0" cy="50%" r="5" fill="#8b5cf6" />
+                        </svg>
+                      </div>
+                    )}
+
+                    {/* Right: Backends */}
+                    <div className="flex-1">
+                      <BackendList
+                        router={router}
+                        expandedBackend={expandedBackend}
+                        setExpandedBackend={setExpandedBackend}
+                        disabledBackends={disabledMap[selectedOp!] || new Set()}
+                        toggleBackend={toggleBackend}
+                      />
+                    </div>
+                  </div>
                 </motion.div>
               )}
             </AnimatePresence>

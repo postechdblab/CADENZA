@@ -66,10 +66,10 @@ export default function D2Query({ onNext }: { onNext?: () => void }) {
       () => setLeftCols(["productDisplayName", "productDescriptors"]),
       () => setRightCols(["images"]),
       // Config auto-fill
-      () => { setPriorityId("custom"); setShowAdvanced(true); },
+      () => { setShowAdvanced(true); },
       () => setWq(1.0),
       () => setWl(0.4),
-      () => setWc(0.3),
+      () => { setWc(0.3); setPriorityId("balanced"); },
       () => setBLog("3"),
       () => setBRef("2"),
       () => setBoTrials("20"),
