@@ -256,9 +256,9 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
         // Show changelog popup
         setRefineLog([
           "+ Added SCAN(desc), SCAN(images) input nodes",
+          "+ Added OpTextSum to clean HTML noise before embedding",
           "~ Replaced OpTextSim → OpImgSim (cross-modal similarity)",
           "+ Added σ sim≥λ threshold filter",
-          "~ Fixed bindings: left=text_vector, right=image_vector",
         ]);
       }
       setRefining(null);

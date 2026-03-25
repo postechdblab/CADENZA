@@ -37,21 +37,23 @@ export const PLANS: Record<string, PlanDef> = {
   planA: {
     id: 'planA',
     name: 'Plan A',
-    subtitle: 'Direct Embedding Match',
-    description: 'Embed description and image separately, match by cross-modal similarity. Fast but may miss details in long text.',
-    qualityBadge: '0.63',
-    costBadge: '$0.012',
-    latencyBadge: '1.2s',
+    subtitle: 'Summarize + Embed',
+    description: 'Summarize HTML description to remove noise, then embed both sides in CLIP space for cross-modal similarity.',
+    qualityBadge: '0.65',
+    costBadge: '$0.15',
+    latencyBadge: '18s',
     nodes: [
       { id: 'scan_desc', label: 'SCAN(desc)',      category: 'filter',      desc: 'Read product descriptions' },
       { id: 'scan_img',  label: 'SCAN(images)',     category: 'filter',      desc: 'Read product images' },
-      { id: 'txt_embed', label: 'OpTextEmbed',      category: 'latent',      desc: 'Embed description into CLIP text vector' },
+      { id: 'sum',       label: 'OpTextSum',        category: 'generative',  desc: 'Summarize HTML → clean product description' },
+      { id: 'txt_embed', label: 'OpTextEmbed',      category: 'latent',      desc: 'Embed summary into CLIP text vector' },
       { id: 'img_embed', label: 'OpImgEmbed',       category: 'latent',      desc: 'Embed image into CLIP image vector' },
       { id: 'sim',       label: 'OpImgSim',         category: 'associative', desc: 'Cosine similarity in shared CLIP space' },
       { id: 'sigma',     label: 'σ sim≥λ',          category: 'filter',      desc: 'Similarity threshold' },
     ],
     edges: [
-      { source: 'scan_desc', target: 'txt_embed', label: 'desc' },
+      { source: 'scan_desc', target: 'sum', label: 'desc' },
+      { source: 'sum', target: 'txt_embed', label: 'summary' },
       { source: 'scan_img', target: 'img_embed', label: 'image' },
       { source: 'txt_embed', target: 'sim', label: 'vector' },
       { source: 'img_embed', target: 'sim', label: 'vector' },
@@ -61,21 +63,23 @@ export const PLANS: Record<string, PlanDef> = {
   planB: {
     id: 'planB',
     name: 'Plan B',
-    subtitle: 'Caption + Text Match',
-    description: 'Generate caption from image, then compare caption to description via text similarity. Strong on semantic content.',
+    subtitle: 'Summary + Caption + TextSim',
+    description: 'Summarize description and caption the image, then compare both as clean text via semantic similarity.',
     qualityBadge: '0.80',
-    costBadge: '$0.065',
-    latencyBadge: '3.5s',
+    costBadge: '$0.62',
+    latencyBadge: '45s',
     nodes: [
       { id: 'scan_desc', label: 'SCAN(desc)',      category: 'filter',      desc: 'Read product descriptions' },
       { id: 'scan_img',  label: 'SCAN(images)',     category: 'filter',      desc: 'Read product images' },
-      { id: 'caption',   label: 'OpImgCap',         category: 'generative',  desc: 'Generate caption from image' },
-      { id: 'txt_sim',   label: 'OpTextSim',        category: 'associative', desc: 'Text-to-text similarity (desc vs caption)' },
+      { id: 'sum',       label: 'OpTextSum',        category: 'generative',  desc: 'Summarize HTML → clean product description' },
+      { id: 'caption',   label: 'OpImgCap',         category: 'generative',  desc: 'Generate caption from product image' },
+      { id: 'txt_sim',   label: 'OpTextSim',        category: 'associative', desc: 'Semantic text similarity (summary vs caption)' },
       { id: 'sigma',     label: 'σ sim≥λ',          category: 'filter',      desc: 'Similarity threshold' },
     ],
     edges: [
+      { source: 'scan_desc', target: 'sum', label: 'desc' },
       { source: 'scan_img', target: 'caption', label: 'image' },
-      { source: 'scan_desc', target: 'txt_sim', label: 'desc' },
+      { source: 'sum', target: 'txt_sim', label: 'summary' },
       { source: 'caption', target: 'txt_sim', label: 'caption' },
       { source: 'txt_sim', target: 'sigma', label: 'score' },
     ],
@@ -83,37 +87,35 @@ export const PLANS: Record<string, PlanDef> = {
   planC: {
     id: 'planC',
     name: 'Plan C',
-    subtitle: 'Hybrid Extract + Verify',
-    description: 'Extract key attributes from text, classify image, match attributes, then verify with VQA. Most precise.',
+    subtitle: 'Keyphrase + Caption + NLI',
+    description: 'Extract visual keyphrases from text, caption the image, verify each keyphrase against caption via NLI, then aggregate.',
     qualityBadge: '0.89',
-    costBadge: '$0.038',
+    costBadge: '$0.95',
     highlight: true,
-    latencyBadge: '2.5s',
+    latencyBadge: '62s',
     nodes: [
-      { id: 'scan_desc', label: 'SCAN(desc)',     category: 'filter',      desc: 'Read product descriptions' },
-      { id: 'scan_img',  label: 'SCAN(images)',    category: 'filter',      desc: 'Read product images' },
-      { id: 'split',     label: 'OpTextSplit',     category: 'structural',  desc: 'Segment long HTML description' },
-      { id: 'ner',       label: 'OpTextNER',       category: 'attributive', desc: 'Extract key attributes (color, type, material)' },
-      { id: 'img_cls',   label: 'OpImgCls',        category: 'attributive', desc: 'Classify image category + color' },
-      { id: 'nli',       label: 'OpTextNLI',       category: 'associative', desc: 'Do extracted attributes match image class?' },
-      { id: 'vqa',       label: 'OpImgVQA',        category: 'attributive', desc: '"Does this image match: {desc_summary}?"' },
-      { id: 'sigma',     label: 'σ score≥λ',       category: 'filter',      desc: 'Final confidence threshold' },
+      { id: 'scan_desc', label: 'SCAN(desc)',         category: 'filter',      desc: 'Read product descriptions' },
+      { id: 'scan_img',  label: 'SCAN(images)',        category: 'filter',      desc: 'Read product images' },
+      { id: 'kp',        label: 'OpTextKeyphrase',     category: 'attributive', desc: 'Extract visual keyphrases from HTML description' },
+      { id: 'caption',   label: 'OpImgCap',            category: 'generative',  desc: 'Generate caption from product image' },
+      { id: 'nli',       label: 'OpTextNLI',           category: 'associative', desc: 'Does caption entail each keyphrase?' },
+      { id: 'reduce',    label: 'γ AVG(score)',        category: 'filter',      desc: 'Aggregate NLI scores per (product, image) pair' },
+      { id: 'sigma',     label: 'σ score≥λ',           category: 'filter',      desc: 'Final confidence threshold' },
     ],
     edges: [
-      { source: 'scan_desc', target: 'split', label: 'desc' },
-      { source: 'split', target: 'ner', label: 'content' },
-      { source: 'scan_img', target: 'img_cls', label: 'image' },
-      { source: 'ner', target: 'nli', label: 'entity' },
-      { source: 'img_cls', target: 'nli', label: 'label' },
-      { source: 'nli', target: 'vqa', label: 'label' },
-      { source: 'vqa', target: 'sigma', label: 'score' },
+      { source: 'scan_desc', target: 'kp', label: 'desc' },
+      { source: 'scan_img', target: 'caption', label: 'image' },
+      { source: 'kp', target: 'nli', label: 'keyphrase' },
+      { source: 'caption', target: 'nli', label: 'caption' },
+      { source: 'nli', target: 'reduce', label: 'label' },
+      { source: 'reduce', target: 'sigma', label: 'avg_score' },
     ],
   },
 };
 
 // ─── Shared plan store (cross-page state for demo) ───────────────────────────
 // D2Plans writes to this, D3Physical/D4Optimize read from it.
-let _activePlanIds: string[] = ["planA", "planB", "planC"];
+let _activePlanIds: string[] = [];
 let _customPlans: Record<string, PlanDef> = {};
 
 export function setActivePlans(ids: string[], customs: Record<string, PlanDef>) {
@@ -182,6 +184,36 @@ export interface OperatorRouter {
 }
 
 export const OPERATOR_ROUTERS: Record<string, OperatorRouter> = {
+  OpTextSum: {
+    title: 'Text Summarization',
+    desc: 'Condenses HTML product description into clean summary. Router scores by HTML complexity.',
+    feature: 'html_tag_count · text_length · has_structured_list',
+    backends: [
+      { name: 'Regex Strip', role: 'symbolic', model: 'Python re + BeautifulSoup', cost: '$0.000', color: '#34c759', desc: 'Strip HTML tags, keep text content', code: 'text = re.sub(r"<[^>]+>", " ", html).strip()' },
+      { name: 'BART Summarizer', role: 'specialized', model: 'facebook/bart-large-cnn', cost: '$0.004', color: '#ff9f0a', desc: 'Abstractive summarization model', code: 'summary = bart_model(text, max_length=80)' },
+      { name: 'GPT-4', role: 'general_purpose', model: 'GPT-4', cost: '$0.020', color: '#ff453a', desc: 'LLM summarization for complex HTML', code: '"Summarize this product description in one sentence, focusing on visual attributes."' },
+    ],
+    samples: [
+      { text: '"<p>Black polo shirt...</p>"', score: 0.90, label: 'Simple HTML → Regex Strip' },
+      { text: '"<p><strong>Composition</strong><br/>..."', score: 0.50, label: 'Structured HTML → BART' },
+      { text: '"<p style=\\"...\\">nested <span>...</span>"', score: 0.15, label: 'Complex → GPT-4' },
+    ],
+  },
+  OpTextKeyphrase: {
+    title: 'Keyphrase Extraction',
+    desc: 'Extracts visual keyphrases from product description. Router scores by text structure.',
+    feature: 'text_length · html_depth · attribute_density',
+    backends: [
+      { name: 'TF-IDF Extract', role: 'symbolic', model: 'sklearn TfidfVectorizer', cost: '$0.000', color: '#34c759', desc: 'Statistical keyphrase extraction', code: 'keyphrases = tfidf_top_k(text, k=5)' },
+      { name: 'KeyBERT', role: 'specialized', model: 'KeyBERT (all-MiniLM)', cost: '$0.003', color: '#ff9f0a', desc: 'Embedding-based keyphrase extraction', code: 'keyphrases = keybert.extract(text, top_n=5)' },
+      { name: 'GPT-4', role: 'general_purpose', model: 'GPT-4', cost: '$0.018', color: '#ff453a', desc: 'LLM extracts visual attributes from noisy HTML', code: '"Extract the 5 most visually distinctive attributes from this product description."' },
+    ],
+    samples: [
+      { text: '"Black running shoe, mesh upper"', score: 0.92, label: 'Clear attributes → TF-IDF' },
+      { text: '"Premium athletic apparel with..."', score: 0.48, label: 'Implicit → KeyBERT' },
+      { text: '"<p>KineticFit sure-Fit panels..."', score: 0.12, label: 'Technical HTML → GPT-4' },
+    ],
+  },
   OpTextNER: {
     title: 'Named Entity Recognition',
     desc: 'Extracts brand/org entities. Router scores by brand signal strength in text.',
@@ -429,6 +461,7 @@ export const OPERATOR_ROUTERS: Record<string, OperatorRouter> = {
 
 export const NON_ROUTABLE_OPS = new Set([
   'SCAN(desc)', 'SCAN(images)', 'SCAN', 'σ price≤500', 'σ score≥λ', 'σ sim≥λ', 'σ answer=Yes', 'TopK',
+  'γ AVG(score)',  // REDUCE — aggregation, no routing
 ]);
 
 // ─── BO Trials ──────────────────────────────────────────────────────────────

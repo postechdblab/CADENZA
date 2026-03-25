@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
-import { motion } from "framer-motion";
+import React, { useState, useRef } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
-import { PLANS, OP_CATEGORIES, OPERATOR_ROUTERS, NON_ROUTABLE_OPS, type OpCategory } from "@/app/lib/data";
+import { PLANS, OP_CATEGORIES, OPERATOR_ROUTERS, NON_ROUTABLE_OPS, PLAN_COLORS, getActivePlanIds, getActivePlans, type OpCategory } from "@/app/lib/data";
 
 const fade = (delay: number) => ({
   initial: { opacity: 0, y: 16 } as const,
@@ -11,15 +11,19 @@ const fade = (delay: number) => ({
   transition: { delay, type: "spring" as const, stiffness: 300, damping: 30 },
 });
 
-const WINNER = PLANS.planC;
+// Mock execution results per method
+const EXEC_RESULTS: Record<string, { quality: number; latency: string; cost: string }> = {
+  planA: { quality: 0.65, latency: "18s", cost: "$0.15" },
+  planB: { quality: 0.80, latency: "45s", cost: "$0.62" },
+  planC: { quality: 0.89, latency: "62s", cost: "$0.95" },
+};
 
-// Mock final router distributions after BO
-const FINAL_ROUTER: Record<string, number[]> = {
-  OpTextSplit: [55, 45],
-  OpTextNER: [48, 38, 14],
-  OpImgCls: [42, 40, 18],
-  OpTextNLI: [35, 45, 20],
-  OpImgVQA: [60, 40],
+// Baseline results (single operator, no decomposition)
+const BASELINE_RESULTS: Record<string, { quality: number; latency: string; cost: string; label: string }> = {
+  "LLM-based":                { quality: 0.92, latency: "320s", cost: "$12.50", label: "LLM-based" },
+  "Embedding-based":          { quality: 0.55, latency: "8s",   cost: "$0.08",  label: "Embedding-based" },
+  "LLM-Cascades":             { quality: 0.88, latency: "185s", cost: "$5.20",  label: "LLM-Cascades" },
+  "LLM-Embedding-Cascades":   { quality: 0.84, latency: "95s",  cost: "$2.80",  label: "LLM-Embedding-Cascades" },
 };
 
 const MATCHED_RESULTS = [
@@ -29,13 +33,26 @@ const MATCHED_RESULTS = [
   { descId: "5299", descText: "Reebok Unisex Red Backpack — durable construction, padded shoulder straps...", imgId: "5299", score: 0.85 },
 ];
 
-// Full dataset execution metrics (5,000 products)
-const FULL_METRICS = { quality: "0.89", latency: "62s", cost: "$0.95" };
-
 export default function D5Results() {
-  const [selectedOp, setSelectedOp] = useState<string | null>(null);
+  const planIds = getActivePlanIds();
+  const allPlans = getActivePlans();
+  const cadenzaIds = planIds.filter(id => {
+    const p = allPlans[id];
+    return p && !p.nodes.some(n => n.label === "SemJoin" || n.label === "SemFilter");
+  });
+  const competitorIds = planIds.filter(id => !cadenzaIds.includes(id));
+
+  // Winner = best CADENZA plan (planC if available)
+  const winnerId = cadenzaIds.includes("planC") ? "planC" : cadenzaIds[0];
+  const winner = allPlans[winnerId] || PLANS[winnerId];
+  const winnerResult = EXEC_RESULTS[winnerId] || { quality: 0.89, latency: "62s", cost: "$0.95" };
+
   const [executed, setExecuted] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [baselinesRunning, setBaselinesRunning] = useState(false);
+  const [baselinesDone, setBaselinesDone] = useState<string[]>([]);
+  const [selectedOp, setSelectedOp] = useState<string | null>(null);
+  const timersRef = useRef<NodeJS.Timeout[]>([]);
 
   const startExecution = () => {
     setExecuted(false);
@@ -48,13 +65,25 @@ export default function D5Results() {
     }, 60);
   };
 
-  // Auto-start on mount
-  React.useEffect(() => { startExecution(); }, []);
+  const runBaselines = () => {
+    setBaselinesRunning(true);
+    setBaselinesDone([]);
+    const keys = Object.keys(BASELINE_RESULTS);
+    keys.forEach((key, i) => {
+      const t = setTimeout(() => {
+        setBaselinesDone(prev => [...prev, key]);
+        if (i === keys.length - 1) setBaselinesRunning(false);
+      }, (i + 1) * 800);
+      timersRef.current.push(t);
+    });
+  };
+
+  React.useEffect(() => { startExecution(); return () => timersRef.current.forEach(clearTimeout); }, []);
 
   return (
     <div className="flex flex-col items-center h-full px-6 overflow-y-auto">
       <div className="max-w-7xl w-full space-y-4 py-3">
-        <motion.div className="" {...fade(0)}>
+        <motion.div {...fade(0)}>
           <h1 className="text-4xl font-bold tracking-tight text-gray-900 text-center">Execution Results</h1>
         </motion.div>
 
@@ -63,7 +92,7 @@ export default function D5Results() {
           <motion.div className="rounded-xl border border-gray-200 bg-gray-50 p-4 space-y-2"
             initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
             <div className="flex items-center justify-between text-sm text-gray-600">
-              <span>Executing optimized Plan C on 5,000 products...</span>
+              <span>Executing {winner?.name || "Plan C"} on 5,000 products...</span>
               <span className="font-mono">{progress}%</span>
             </div>
             <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
@@ -72,119 +101,122 @@ export default function D5Results() {
           </motion.div>
         )}
 
-        {/* Winner + metrics — shown after execution */}
         {executed && (<>
-
-        <motion.div {...fade(0.1)} className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
-          <div className="flex items-center gap-3 mb-3">
-            <span className="text-2xl">🏆</span>
-            <div>
-              <div className="text-lg font-semibold text-gray-900">{WINNER.name}: {WINNER.subtitle}</div>
-              <div className="text-sm text-gray-600">{WINNER.description}</div>
-            </div>
-          </div>
-          <div className="grid grid-cols-3 gap-4">
-            {[
-              { label: "Quality (F1)", value: FULL_METRICS.quality, color: "#34c759" },
-              { label: "Latency (5K)", value: FULL_METRICS.latency, color: "#0071e3" },
-              { label: "Cost (5K)", value: FULL_METRICS.cost, color: "#bf5af2" },
-            ].map(m => (
-              <div key={m.label} className="text-center">
-                <div className="text-3xl font-bold font-mono" style={{ color: m.color }}>{m.value}</div>
-                <div className="text-sm text-gray-500 mt-0.5">{m.label}</div>
+          {/* CADENZA Result */}
+          <motion.div {...fade(0.1)} className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
+            <div className="flex items-center gap-3 mb-3">
+              <span className="text-2xl">🏆</span>
+              <div>
+                <div className="text-lg font-semibold text-gray-900">{winner?.name}: {winner?.subtitle}</div>
+                <div className="text-sm text-gray-600">{winner?.description}</div>
               </div>
-            ))}
-          </div>
-        </motion.div>
+            </div>
+            <div className="grid grid-cols-3 gap-4">
+              {[
+                { label: "Quality (F1)", value: String(winnerResult.quality), color: "#34c759" },
+                { label: "Latency (5K)", value: winnerResult.latency, color: "#0071e3" },
+                { label: "Cost (5K)", value: winnerResult.cost, color: "#bf5af2" },
+              ].map(m => (
+                <div key={m.label} className="text-center">
+                  <div className="text-3xl font-bold font-mono" style={{ color: m.color }}>{m.value}</div>
+                  <div className="text-sm text-gray-500 mt-0.5">{m.label}</div>
+                </div>
+              ))}
+            </div>
+          </motion.div>
 
-        {/* Sample matched results with real images */}
-        <motion.div {...fade(0.2)} className="rounded-xl border border-gray-200 bg-gray-50/50 p-4">
-          <div className="text-sm text-gray-500 mb-3">Sample Matched Pairs — Description ↔ Image</div>
-          <div className="space-y-2">
-            {MATCHED_RESULTS.map((pair, i) => (
-              <motion.div key={i} className="flex items-center gap-4 px-3 py-2 rounded-lg border border-gray-200 bg-white"
-                initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.3 + i * 0.1 }}>
-                <div className="flex-1">
-                  <div className="text-xs text-gray-400 mb-0.5">Description #{pair.descId}</div>
-                  <div className="text-sm text-gray-700 leading-snug">{pair.descText}</div>
-                </div>
-                <div className="flex flex-col items-center gap-0.5 px-2">
-                  <span className="text-gray-300">⟷</span>
-                  <span className="text-base font-mono font-bold text-emerald-500">{pair.score}</span>
-                </div>
-                <div className="flex-shrink-0">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={`/images/${pair.imgId}.jpg`} alt={`Product ${pair.imgId}`}
-                    className="w-16 h-16 rounded-lg object-cover border border-gray-200" />
-                </div>
-              </motion.div>
-            ))}
-          </div>
-        </motion.div>
+          {/* Sample matched results */}
+          <motion.div {...fade(0.2)} className="rounded-xl border border-gray-200 bg-gray-50/50 p-4">
+            <div className="text-sm text-gray-500 mb-3">Sample Matched Pairs — Description ↔ Image</div>
+            <div className="space-y-2">
+              {MATCHED_RESULTS.map((pair, i) => (
+                <motion.div key={i} className="flex items-center gap-4 px-3 py-2 rounded-lg border border-gray-200 bg-white"
+                  initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.3 + i * 0.1 }}>
+                  <div className="flex-1">
+                    <div className="text-xs text-gray-400 mb-0.5">Description #{pair.descId}</div>
+                    <div className="text-sm text-gray-700 leading-snug">{pair.descText}</div>
+                  </div>
+                  <div className="flex flex-col items-center gap-0.5 px-2">
+                    <span className="text-gray-300">↔</span>
+                    <span className="text-base font-mono font-bold text-emerald-500">{pair.score}</span>
+                  </div>
+                  <div className="flex-shrink-0">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={`/images/${pair.imgId}.jpg`} alt={`Product ${pair.imgId}`}
+                      className="w-16 h-16 rounded-lg object-cover border border-gray-200" />
+                  </div>
+                </motion.div>
+              ))}
+            </div>
+          </motion.div>
 
-        {/* Final plan DAG with clickable router results */}
-        <motion.div {...fade(0.4)} className="rounded-xl border border-gray-200 bg-gray-50/50 p-4">
-          <div className="text-sm text-gray-500 mb-3">Optimized Plan — click operators to see final routing</div>
-          <div className="flex flex-wrap gap-2 items-center mb-3">
-            {WINNER.nodes.map((node, i) => {
-              const cat = OP_CATEGORIES[node.category as OpCategory];
-              const hasRouter = !NON_ROUTABLE_OPS.has(node.label) && OPERATOR_ROUTERS[node.label];
-              const isSelected = selectedOp === node.label;
-              return (
-                <div key={node.id} className="flex items-center gap-2">
-                  <button
-                    onClick={() => hasRouter && setSelectedOp(isSelected ? null : node.label)}
-                    className={`px-3 py-1.5 rounded-lg border text-sm font-mono font-semibold transition-all ${
-                      isSelected ? "ring-2 ring-gray-400" : ""
-                    } ${hasRouter ? "cursor-pointer hover:shadow-sm" : "opacity-40 cursor-default"}`}
-                    style={{ borderColor: cat.color + "30", backgroundColor: cat.color + "08", color: cat.color }}>
-                    {node.label}
-                  </button>
-                  {i < WINNER.nodes.length - 1 && <span className="text-gray-300">→</span>}
-                </div>
-              );
-            })}
-          </div>
+          {/* Run Baselines button */}
+          {baselinesDone.length === 0 && !baselinesRunning && competitorIds.length > 0 && (
+            <motion.div {...fade(0.4)} className="flex justify-center">
+              <button onClick={runBaselines}
+                className="px-6 py-2.5 rounded-xl border border-gray-400 text-gray-700 text-sm font-medium hover:bg-gray-50 transition-all">
+                Run Baselines for Comparison
+              </button>
+            </motion.div>
+          )}
 
-          {/* Router detail for selected operator */}
-          {selectedOp && OPERATOR_ROUTERS[selectedOp] && (() => {
-            const router = OPERATOR_ROUTERS[selectedOp];
-            const dist = FINAL_ROUTER[selectedOp] || router.backends.map(() => Math.round(100 / router.backends.length));
-            return (
-              <motion.div className="rounded-lg border border-gray-200 bg-white p-3 space-y-2"
-                initial={{ opacity: 0, y: -5 }} animate={{ opacity: 1, y: 0 }}>
-                <div className="flex items-center justify-between">
-                  <span className="text-base font-semibold text-gray-800">{router.title}</span>
-                  <button onClick={() => setSelectedOp(null)} className="text-gray-400 hover:text-gray-600">×</button>
-                </div>
-                <div className="text-sm text-gray-600">{router.desc}</div>
-                <div className="flex h-3 rounded-full overflow-hidden">
-                  {router.backends.map((b, bi) => (
-                    <div key={bi} className="h-full" style={{ width: `${dist[bi]}%`, backgroundColor: b.color }} />
-                  ))}
-                </div>
-                <div className="flex gap-3">
-                  {router.backends.map((b, bi) => (
-                    <div key={bi} className="flex items-center gap-1.5 text-sm">
-                      <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: b.color }} />
-                      <span style={{ color: b.color }} className="font-medium">{b.name}</span>
-                      <span className="font-mono font-bold" style={{ color: b.color }}>{dist[bi]}%</span>
-                    </div>
-                  ))}
-                </div>
-              </motion.div>
-            );
-          })()}
-        </motion.div>
+          {/* Comparison table — grows as baselines complete */}
+          {(baselinesDone.length > 0 || baselinesRunning) && (
+            <motion.div {...fade(0)} className="rounded-xl border border-gray-200 bg-gray-50/50 p-4">
+              <div className="text-sm font-semibold text-gray-700 mb-3">Comparison — 5,000 Products</div>
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-gray-200">
+                    <th className="text-left py-2 text-gray-500 font-medium">Method</th>
+                    <th className="text-right py-2 text-gray-500 font-medium">Quality</th>
+                    <th className="text-right py-2 text-gray-500 font-medium">Latency</th>
+                    <th className="text-right py-2 text-gray-500 font-medium">Cost</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {/* CADENZA winner row */}
+                  <tr className="border-b border-emerald-100 bg-emerald-50/30">
+                    <td className="py-2 font-semibold text-emerald-700">{winner?.name} (CADENZA) 🏆</td>
+                    <td className="py-2 text-right font-mono font-bold text-emerald-600">{winnerResult.quality}</td>
+                    <td className="py-2 text-right font-mono text-gray-600">{winnerResult.latency}</td>
+                    <td className="py-2 text-right font-mono text-gray-600">{winnerResult.cost}</td>
+                  </tr>
+                  {/* Baseline rows — appear one by one */}
+                  <AnimatePresence>
+                    {baselinesDone.map(key => {
+                      const r = BASELINE_RESULTS[key];
+                      return (
+                        <motion.tr key={key} className="border-b border-gray-100"
+                          initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }}>
+                          <td className="py-2 text-gray-700">{r.label}</td>
+                          <td className={`py-2 text-right font-mono ${r.quality > winnerResult.quality ? "text-orange-500 font-bold" : "text-gray-500"}`}>{r.quality}</td>
+                          <td className="py-2 text-right font-mono text-gray-500">{r.latency}</td>
+                          <td className="py-2 text-right font-mono text-gray-500">{r.cost}</td>
+                        </motion.tr>
+                      );
+                    })}
+                  </AnimatePresence>
+                  {baselinesRunning && (
+                    <tr>
+                      <td colSpan={4} className="py-2 text-center text-gray-400 text-xs">
+                        <span className="inline-block w-3 h-3 rounded-full border-2 border-gray-300 border-t-gray-500 animate-spin mr-2 align-middle" />
+                        Running baselines...
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </motion.div>
+          )}
 
-        {/* Try different priority */}
-        <motion.div {...fade(0.5)} className="text-center space-y-2">
-          <div className="text-sm text-gray-500">Want to explore different trade-offs?</div>
-          <Link href="/demo"
-            className="inline-block px-5 py-2 rounded-xl border border-gray-300 text-sm text-gray-600 hover:text-gray-800 hover:border-gray-400 transition-all">
-            ↩ Change Priority & Re-optimize
-          </Link>
-        </motion.div>
+          {/* Try different priority */}
+          <motion.div {...fade(0.5)} className="text-center space-y-2">
+            <div className="text-sm text-gray-500">Want to explore different trade-offs?</div>
+            <Link href="/demo"
+              className="inline-block px-5 py-2 rounded-xl border border-gray-300 text-sm text-gray-600 hover:text-gray-800 hover:border-gray-400 transition-all">
+              ↩ Change Priority & Re-optimize
+            </Link>
+          </motion.div>
         </>)}
       </div>
     </div>

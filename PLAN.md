@@ -82,6 +82,150 @@ No ambiguity, no collision, no compiler magic needed.
 
 ---
 
+## Upcoming: Binary Operator Router (Relationship-Based Routing)
+
+### Goal
+Binary operator (OpTextNLI, OpTextSim, OpImgSim 등)의 router가 **두 입력 간의 관계**를 기반으로 routing하도록 확장.
+
+### Problem
+현재 router는 unary operator 기준으로 설계됨 — 단일 입력의 속성(길이, 복잡도 등)으로 난이도를 판단.
+Binary operator에서는 **두 입력 간의 관계**(overlap, embedding distance, containment)가 난이도를 결정하지만, 현재 router feature 추출이 이를 명시적으로 지원하지 않음.
+
+### Design
+
+**Unary vs Binary Router Feature 차이:**
+
+```python
+# Unary: 입력 자체의 속성
+def unary_router_fn(row):
+    text = row[bind["input"]]
+    return f(len(text), has_keyword(text), complexity(text))
+
+# Binary: 두 입력 간의 관계
+def binary_router_fn(row):
+    left = row[bind["left"]]
+    right = row[bind["right"]]
+    return f(overlap(left, right), contains(left, right), emb_dist(left, right))
+```
+
+**핵심: 구조는 동일 (`router_fn(row) → score`), feature 추출 로직만 다름.**
+
+Binary router가 활용할 수 있는 relationship features:
+- `lexical_overlap`: 단어 겹침 비율
+- `contains`: 한쪽이 다른쪽에 포함되는지
+- `edit_distance`: 편집 거리
+- `embedding_cosine`: 사전 계산된 임베딩 유사도 (저렴한 proxy)
+- `length_ratio`: 두 입력의 길이 비율
+
+### Implementation Steps
+
+1. **Router feature spec 확장**
+   - `cadenza/planner/physical/router/router_factory.py`
+   - Operator의 binding 개수가 2개 이상이면 relationship feature 모드 활성화
+   - Feature 후보 자동 생성: overlap, contains, emb_dist 등
+
+2. **RouterFn 생성 시 binary 분기**
+   - `cadenza/planner/physical/router/` 내 feature extractor
+   - Unary: `extract_features(row[bind_key])` → 단일 입력 feature
+   - Binary: `extract_relationship_features(row[bind_left], row[bind_right])` → 관계 feature
+
+3. **BO 파라미터 호환**
+   - Binary router도 동일한 `router_p` (softmax logits) + `cascade_t` 구조 사용
+   - Feature가 달라질 뿐 threshold 튜닝 방식은 동일
+
+4. **테스트**
+   - OpTextNLI에 binary router 적용
+   - 높은 overlap 쌍 → string match, 낮은 overlap → DeBERTa/GPT-4 확인
+   - SemJoin 시나리오에서 binary routing 효과 측정
+
+### Expected Impact
+- SemJoin/cross-product 시나리오에서 대부분의 쌍이 저렴한 backend로 처리됨
+- 예: 125M keyphrase×caption 쌍 중 90%+ 가 string match/contains로 즉시 판정
+- LLM 호출 비용 대폭 절감
+
+---
+
+## Upcoming: Data-Aware Logical Planning (Few-Shot with Data Samples)
+
+### Goal
+Logical Planner가 few-shot example에 **실제 데이터 샘플**을 포함하여, 데이터 특성(HTML 노이즈, 긴 텍스트, 혼합 콘텐츠 등)을 인지하고 적절한 플랜을 생성하도록 개선.
+
+### Problem
+현재 Logical Planner는 **스키마(컬럼 이름)만** 보고 플랜을 생성함.
+데이터 값을 보지 않으므로, `productDescriptors`가 HTML인지 plain text인지 알 수 없음.
+→ 데이터 특성에 맞지 않는 플랜 생성 위험 (예: HTML 텍스트에 직접 임베딩 → 성능 저하)
+
+### Design
+
+**1. ExamplePlan에 data_sample 필드 추가**
+
+**File**: `cadenza/planner/logical/examples.py`
+
+```python
+@dataclass
+class ExamplePlan:
+    pattern: str
+    intent: str
+    plan: Plan
+    data_sample: Optional[Dict[str, List[Dict[str, str]]]] = None  # {table: [row1, row2, ...]}
+```
+
+**2. PromptBuilder에서 data sample 포함**
+
+**File**: `cadenza/planner/logical/prompt.py`
+
+- `user_prompt()`에 `data_samples` 파라미터 추가
+- `_format_schemas()`를 확장하여 스키마 + 샘플 데이터 함께 표시:
+```
+## Tables
+  StyleDetails: [id, productDisplayName, brandName, articleType, baseColour, price, productDescriptors]
+  Sample rows:
+    Row 1: {id: "10102", productDisplayName: "Reebok Verona Supreme 2", productDescriptors: "<p>The reebok Verona Supreme 2 is a running shoe..."}
+    Row 2: {id: "10579", productDisplayName: "Puma Men Black Polo", productDescriptors: "<p><strong>Composition</strong><br/>..."}
+```
+
+**3. LogicalPlanner에서 data sample 전달**
+
+**File**: `cadenza/planner/logical/logical_planner.py`
+
+- `plan()` 메서드에서 입력 테이블로부터 N개 샘플 추출 (N=2~3)
+- `PromptBuilder.user_prompt()`에 전달
+
+**4. Few-shot example에 data sample 포함**
+
+```python
+ExamplePlan(
+    pattern="html_text_to_image_match",
+    intent="Match each product description to its most fitting product image",
+    data_sample={
+        "StyleDetails": [
+            {"productDescriptors": "<p>The reebok Verona Supreme 2 is a running shoe with a difference..."},
+        ],
+        "ImageMapping": [
+            {"filename": "10102.jpg"},
+        ],
+    },
+    plan=_p("""{ ... }"""),  # Plan that includes OpTextSum/OpTextKeyphrase to handle HTML
+)
+```
+
+### Implementation Steps
+
+1. `ExamplePlan` dataclass에 `data_sample` 필드 추가
+2. `ExamplePlan.to_prompt_block()`에서 data sample 포맷팅
+3. `PromptBuilder.user_prompt()`에 `data_samples` 파라미터 추가
+4. `PromptBuilder._format_schemas()` 확장 — 스키마 + 샘플 행 출력
+5. `LogicalPlanner.plan()`에서 입력 테이블로부터 샘플 추출 후 전달
+6. `BUILTIN_EXAMPLES`에 data sample 포함 예시 추가
+7. 테스트: HTML 포함 데이터에서 OpTextSum/OpTextKeyphrase가 포함된 플랜이 생성되는지 확인
+
+### Expected Impact
+- HTML/노이즈 데이터 → Planner가 전처리 연산자(Sum, Keyphrase, Rew) 포함 플랜 생성
+- 짧은 clean 텍스트 → 직접 임베딩/비교 플랜 생성 (불필요한 전처리 생략)
+- 이미지 데이터 특성 인지 → 적절한 이미지 연산자 선택
+
+---
+
 ## Previous Milestone: SemFilter/SemMap/SemJoin 목표 성능 달성 ✅
 
 ### Achieved

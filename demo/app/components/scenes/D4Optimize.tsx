@@ -20,9 +20,9 @@ function generateTrials(planId: string): Trial[] {
   const seed = planId === "planA" ? 1 : planId === "planB" ? 2 : planId === "planC" ? 3 : 4;
   const rng = (i: number) => { const x = Math.sin(seed * 1000 + i * 137.5) * 10000; return x - Math.floor(x); };
   const configs: Record<string, { q0: number; qT: number; l0: number; lT: number; c0: number; cT: number }> = {
-    planA: { q0: 0.48, qT: 0.63, l0: 2.2, lT: 1.2, c0: 0.022, cT: 0.012 },
-    planB: { q0: 0.65, qT: 0.80, l0: 5.5, lT: 3.5, c0: 0.11, cT: 0.065 },
-    planC: { q0: 0.72, qT: 0.89, l0: 4.2, lT: 2.5, c0: 0.07, cT: 0.038 },
+    planA: { q0: 0.50, qT: 0.65, l0: 25, lT: 18, c0: 0.25, cT: 0.15 },
+    planB: { q0: 0.62, qT: 0.80, l0: 58, lT: 45, c0: 0.90, cT: 0.62 },
+    planC: { q0: 0.72, qT: 0.89, l0: 85, lT: 62, c0: 1.40, cT: 0.95 },
   };
   // Baseline/competitor: expensive single-operator
   const defaultCfg = { q0: 0.85, qT: 0.92, l0: 6.5, lT: 6.0, c0: 0.13, cT: 0.12 };
@@ -54,8 +54,8 @@ function generateTrials(planId: string): Trial[] {
   });
 }
 
-const MAX_COST = 0.12;
-const MAX_LATENCY = 6.0;
+const MAX_COST = 12.5;    // baseline LLM-based cost on 5K products
+const MAX_LATENCY = 320;  // baseline LLM-based latency on 5K products
 function utilFn(q: number, l: number, c: number, wq: number, wl: number, wc: number) {
   return wq * q - wc * (Math.log1p(c) / Math.log1p(MAX_COST)) - wl * (Math.log1p(l) / Math.log1p(MAX_LATENCY));
 }
@@ -90,6 +90,13 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
   const logRef = useRef<HTMLDivElement>(null);
   const timersRef = useRef<NodeJS.Timeout[]>([]);
 
+  const switchToPlan = (pid: string) => {
+    setViewPlan(pid);
+    const p = allPlansMap[pid] || PLANS[pid];
+    const firstOp = p?.nodes.find(n => !NON_ROUTABLE_OPS.has(n.label) && OPERATOR_ROUTERS[n.label]);
+    setInspectOp(firstOp?.label ?? null);
+  };
+
   const applyPriority = (id: string) => {
     setPriorityId(id);
     const p = PRIORITY_PRESETS.find(pp => pp.id === id);
@@ -119,26 +126,52 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
     });
   }, [ensureValidation]);
 
-  const optimizeAll = useCallback(() => {
-    setStatus({ planA: "idle", planB: "idle", planC: "idle" });
-    setTrials({ planA: [], planB: [], planC: [] });
+  // Separate plan groups
+  const competitorIds = PLAN_IDS.filter(id => {
+    const p = allPlansMap[id];
+    return p && (p.nodes.some(n => n.label === "SemJoin" || n.label === "SemFilter"));
+  });
+  const cadenzaIds = PLAN_IDS.filter(id => !competitorIds.includes(id));
+
+  const optimizeGroup = useCallback((pids: string[], singleRun = false) => {
+    pids.forEach(pid => { setStatus(prev => ({ ...prev, [pid]: "idle" })); setTrials(prev => ({ ...prev, [pid]: [] })); });
     ensureValidation(() => {
-      PLAN_IDS.forEach((pid, pi) => {
-        const startDelay = pi * (TRIALS_PER_PLAN * 250 + 400);
-        const timer = setTimeout(() => {
-          setStatus(prev => ({ ...prev, [pid]: "running" }));
-          setViewPlan(pid);
-          const allTrials = generateTrials(pid);
-          allTrials.forEach((t, i) => {
+      if (singleRun) {
+        // Baselines: single trial each, instant
+        pids.forEach((pid, pi) => {
+          const timer = setTimeout(() => {
+            setStatus(prev => ({ ...prev, [pid]: "running" }));
+            switchToPlan(pid);
+            const allTrials = generateTrials(pid);
+            // Take only the last (converged) trial as the single result
+            const result = allTrials[allTrials.length - 1];
             const tt = setTimeout(() => {
-              setTrials(prev => ({ ...prev, [pid]: [...prev[pid], t] }));
-              if (i === allTrials.length - 1) setStatus(prev => ({ ...prev, [pid]: "done" }));
-            }, (i + 1) * 250);
+              setTrials(prev => ({ ...prev, [pid]: [result] }));
+              setStatus(prev => ({ ...prev, [pid]: "done" }));
+            }, 500);
             timersRef.current.push(tt);
-          });
-        }, startDelay);
-        timersRef.current.push(timer);
-      });
+          }, pi * 800);
+          timersRef.current.push(timer);
+        });
+      } else {
+        // CADENZA: full BO
+        pids.forEach((pid, pi) => {
+          const startDelay = pi * (TRIALS_PER_PLAN * 250 + 400);
+          const timer = setTimeout(() => {
+            setStatus(prev => ({ ...prev, [pid]: "running" }));
+            switchToPlan(pid);
+            const allTrials = generateTrials(pid);
+            allTrials.forEach((t, i) => {
+              const tt = setTimeout(() => {
+                setTrials(prev => ({ ...prev, [pid]: [...prev[pid], t] }));
+                if (i === allTrials.length - 1) setStatus(prev => ({ ...prev, [pid]: "done" }));
+              }, (i + 1) * 250);
+              timersRef.current.push(tt);
+            });
+          }, startDelay);
+          timersRef.current.push(timer);
+        });
+      }
     });
   }, [ensureValidation]);
 
@@ -200,6 +233,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
   const viewTrials = trials[viewPlan] || [];
   const latestTrial = viewTrials[viewTrials.length - 1];
   const viewPlanDef = allPlansMap[viewPlan] || PLANS[viewPlan];
+  const viewIsBaseline = competitorIds.includes(viewPlan);
   const viewOps = viewPlanDef?.nodes.filter(n => !NON_ROUTABLE_OPS.has(n.label) && OPERATOR_ROUTERS[n.label]) || [];
 
   const handleDagClick = (nodeId: string) => {
@@ -263,10 +297,20 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
           <button onClick={() => setShowWeights(!showWeights)}
             className={`px-2 py-1 text-sm rounded-md border ${showWeights ? "border-[#0071e3]/40 text-[#0071e3]" : "border-gray-200 text-gray-500"}`}>⚙</button>
           <span className="text-sm font-mono text-gray-400">w_q={wq} w_l={wl} w_c={wc}</span>
-          <button onClick={optimizeAll} disabled={anyRunning}
-            className="ml-auto px-4 py-1.5 rounded-xl text-sm font-medium bg-[#0071e3] text-white hover:bg-[#0077ed] disabled:opacity-40 transition-all">
-            {anyRunning ? "Running..." : anyDone ? "Re-optimize All" : "Optimize All"}
-          </button>
+          <div className="ml-auto flex gap-2">
+            {cadenzaIds.length > 0 && (
+              <button onClick={() => optimizeGroup(cadenzaIds, false)} disabled={anyRunning}
+                className="px-4 py-1.5 rounded-xl text-sm font-medium bg-[#0071e3] text-white hover:bg-[#0077ed] disabled:opacity-40 transition-all">
+                {anyRunning ? "Running..." : "Optimize CADENZA"}
+              </button>
+            )}
+            {competitorIds.length > 0 && (
+              <button onClick={() => optimizeGroup(competitorIds, true)} disabled={anyRunning}
+                className="px-4 py-1.5 rounded-xl text-sm font-medium border border-gray-400 text-gray-700 hover:bg-gray-50 disabled:opacity-40 transition-all">
+                {anyRunning ? "Running..." : "Optimize Baselines"}
+              </button>
+            )}
+          </div>
         </div>
 
         {showWeights && (
@@ -287,58 +331,86 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
           </div>
         )}
 
-        {/* Row 1: Plan cards */}
-        <div className="grid grid-cols-3 gap-2">
-          {PLAN_IDS.map(pid => {
-            const t = trials[pid];
-            const pct = (t.length / TRIALS_PER_PLAN) * 100;
-            const st = status[pid];
-            const isView = viewPlan === pid;
-            const bestTrial = t.length > 0 ? t.reduce((a, b) => utilFn(a.quality, a.latency, a.cost, wq, wl, wc) >= utilFn(b.quality, b.latency, b.cost, wq, wl, wc) ? a : b) : null;
-            return (
-              <button key={pid} onClick={() => {
-                  setViewPlan(pid);
-                  const firstOp = (allPlansMap[pid] || PLANS[pid])?.nodes.find(n => !NON_ROUTABLE_OPS.has(n.label) && OPERATOR_ROUTERS[n.label]);
-                  setInspectOp(firstOp?.label ?? null);
-                }}
-                className={`text-left rounded-lg border p-2.5 transition-all ${isView ? "border-gray-400 bg-white shadow-sm" : "border-gray-200 bg-gray-50/50 hover:border-gray-300"}`}>
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-sm font-semibold" style={{ color: PLAN_COLORS[pid] }}>{planLabel(pid)}</span>
-                  {st === "idle" && (
-                    <span onClick={(e) => { e.stopPropagation(); optimizePlan(pid); }}
-                      className={`px-2 py-0.5 text-xs rounded border border-gray-300 text-gray-500 hover:text-gray-700 ${anyRunning ? "opacity-30 pointer-events-none" : "cursor-pointer"}`}>
-                      Optimize
-                    </span>
-                  )}
-                  {st === "running" && <span className="text-sm text-orange-500 font-mono">{t.length}/{TRIALS_PER_PLAN}</span>}
-                  {st === "done" && <span className="text-xs text-emerald-500 font-medium">Done</span>}
-                </div>
-                <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden mb-1.5">
-                  <div className="h-full rounded-full transition-all duration-300" style={{ width: `${pct}%`, backgroundColor: PLAN_COLORS[pid] }} />
-                </div>
-                {bestTrial && (
-                  <div className="text-xs font-mono text-gray-500">
-                    Q={bestTrial.quality.toFixed(2)} L={bestTrial.latency.toFixed(1)}s C=${bestTrial.cost.toFixed(3)}
-                  </div>
-                )}
-              </button>
-            );
-          })}
-        </div>
+        {/* CADENZA Plans */}
+        {cadenzaIds.length > 0 && (
+          <div>
+            <div className="text-xs uppercase tracking-wider text-gray-400 font-medium mb-1.5">CADENZA Plans — Bayesian Optimization</div>
+            <div className="flex gap-2 flex-wrap">
+              {cadenzaIds.map(pid => {
+                const t = trials[pid] || [];
+                const pct = (t.length / TRIALS_PER_PLAN) * 100;
+                const st = status[pid] || "idle";
+                const isView = viewPlan === pid;
+                const bestTrial = t.length > 0 ? t.reduce((a, b) => utilFn(a.quality, a.latency, a.cost, wq, wl, wc) >= utilFn(b.quality, b.latency, b.cost, wq, wl, wc) ? a : b) : null;
+                return (
+                  <button key={pid} onClick={() => switchToPlan(pid)}
+                    className={`text-left rounded-lg border px-2.5 py-1.5 w-64 transition-all ${isView ? "border-[#0071e3] bg-white shadow-sm" : "border-gray-200 bg-gray-50/50 hover:border-gray-300"}`}>
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-sm font-semibold" style={{ color: PLAN_COLORS[pid] || "#0071e3" }}>{planLabel(pid)}</span>
+                      {st === "running" && <span className="text-sm text-orange-500 font-mono">{t.length}/{TRIALS_PER_PLAN}</span>}
+                      {st === "done" && <span className="text-xs text-emerald-500 font-medium">Done</span>}
+                    </div>
+                    <div className="h-1 bg-gray-100 rounded-full overflow-hidden mb-1">
+                      <div className="h-full rounded-full transition-all duration-300" style={{ width: `${pct}%`, backgroundColor: PLAN_COLORS[pid] || "#0071e3" }} />
+                    </div>
+                    {bestTrial && (
+                      <div className="text-xs font-mono text-gray-500">
+                        Q={bestTrial.quality.toFixed(2)} L={bestTrial.latency.toFixed(1)}s C=${bestTrial.cost.toFixed(3)}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Baseline Plans */}
+        {competitorIds.length > 0 && (
+          <div>
+            <div className="text-xs uppercase tracking-wider text-gray-400 font-medium mb-1.5">Baselines — Single Run</div>
+            <div className="flex gap-2 flex-wrap">
+              {competitorIds.map(pid => {
+                const t = trials[pid] || [];
+                const st = status[pid] || "idle";
+                const isView = viewPlan === pid;
+                const result = t[0];
+                return (
+                  <button key={pid} onClick={() => switchToPlan(pid)}
+                    className={`text-left rounded-lg border px-2.5 py-1.5 w-64 transition-all ${isView ? "border-gray-500 bg-white shadow-sm" : "border-gray-200 bg-gray-50/50 hover:border-gray-300"}`}>
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-sm font-semibold text-gray-700">{planLabel(pid)}</span>
+                      {st === "done" && <span className="text-xs text-emerald-500 font-medium">Done</span>}
+                    </div>
+                    {result ? (
+                      <div className="text-xs font-mono text-gray-500">
+                        Q={result.quality.toFixed(2)} L={result.latency.toFixed(1)}s C=${result.cost.toFixed(3)}
+                      </div>
+                    ) : (
+                      <div className="text-xs text-gray-400">Not evaluated</div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Row 2: 3 columns — DAG+Summary | Routing Detail | Trial Log + Pareto */}
-        <div className="grid grid-cols-[280px_1fr_300px] gap-3">
+        {PLAN_IDS.length > 0 && viewPlanDef && <div className="grid grid-cols-[280px_1fr_300px] gap-3">
           {/* Col 1: DAG + operator routing summary */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <div className="text-sm text-gray-400">
-                <span className="font-semibold" style={{ color: PLAN_COLORS[viewPlan] }}>{planLabel(viewPlan)}</span>
-                {latestTrial ? ` Trial ${latestTrial.trial}` : ""}
+                <span className="font-semibold" style={{ color: PLAN_COLORS[viewPlan] || "#666" }}>{planLabel(viewPlan)}</span>
+                {latestTrial && !viewIsBaseline ? ` Trial ${latestTrial.trial}/${TRIALS_PER_PLAN}` : ""}
               </div>
-              <button onClick={addManualTrial} disabled={anyRunning}
-                className="px-2.5 py-1 text-xs rounded-md border border-purple-300 text-purple-600 hover:bg-purple-50 transition-all disabled:opacity-30">
-                + Add Trial
-              </button>
+              {!viewIsBaseline && (
+                <button onClick={addManualTrial} disabled={anyRunning}
+                  className="px-2.5 py-1 text-xs rounded-md border border-purple-300 text-purple-600 hover:bg-purple-50 transition-all disabled:opacity-30">
+                  + Add Trial
+                </button>
+              )}
             </div>
               <FlowDag
                 dagNodes={viewPlanDef.nodes}
@@ -355,17 +427,22 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                   if (!dist || !router) return null;
                   const cat = OP_CATEGORIES[node.category as OpCategory];
                   const isActive = inspectOp === node.label;
+                  const isComp = node.label === "SemJoin" || node.label === "SemFilter";
                   return (
                     <button key={node.id} onClick={() => setInspectOp(isActive ? null : node.label)}
                       className={`w-full text-left rounded-md border px-2 py-1.5 transition-all ${isActive ? "ring-1 ring-gray-400 bg-white" : "bg-gray-50/50 hover:bg-white"}`}
                       style={{ borderColor: cat.color + "25" }}>
                       <div className="flex items-center gap-1.5">
                         <span className="text-xs font-mono font-bold" style={{ color: cat.color }}>{node.label}</span>
-                        <div className="flex-1 flex h-1.5 rounded-full overflow-hidden">
-                          {router.backends.map((b, bi) => (
-                            <div key={bi} className="h-full transition-all duration-500" style={{ width: `${dist[bi]}%`, backgroundColor: b.color }} />
-                          ))}
-                        </div>
+                        {isComp ? (
+                          <span className="text-[10px] text-gray-400 ml-auto">single impl</span>
+                        ) : (
+                          <div className="flex-1 flex h-1.5 rounded-full overflow-hidden">
+                            {router.backends.map((b, bi) => (
+                              <div key={bi} className="h-full transition-all duration-500" style={{ width: `${dist[bi]}%`, backgroundColor: b.color }} />
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </button>
                   );
@@ -504,8 +581,8 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                           style={{
                             width: isBest ? 14 : 8, height: isBest ? 14 : 8,
                             backgroundColor: PLAN_COLORS[pid], opacity: isBest ? 1 : 0.4,
-                            left: `${Math.min(88, (t.cost/0.12)*75+10)}%`,
-                            bottom: `${Math.min(88, (t.quality-0.4)/0.6*75+8)}%`,
+                            left: `${Math.min(88, (t.cost/2.0)*70+10)}%`,
+                            bottom: `${Math.min(88, (t.quality-0.4)/0.6*70+10)}%`,
                             border: isBest ? "2px solid white" : "none",
                             boxShadow: isBest ? "0 0 4px rgba(0,0,0,0.3)" : "none",
                             transform: "translate(-50%, 50%)",
@@ -525,10 +602,10 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                       const u = utilFn(t.quality, t.latency, t.cost, wq, wl, wc);
                       const isBest = winner?.planId === pid && winner?.trial.trial === t.trial;
                       return (
-                        <div key={`${pid}-${i}`} className={`text-sm font-mono flex gap-1.5 ${isBest ? "font-bold" : ""}`}
-                          style={{ color: isBest ? PLAN_COLORS[pid] : "#aaa" }}>
-                          <span className="w-6" style={{ color: PLAN_COLORS[pid] }}>{pid.replace("plan","")}</span>
-                          <span className="w-5">{t.trial}</span>
+                        <div key={`${pid}-${i}`} className={`text-xs font-mono flex gap-1 ${isBest ? "font-bold" : ""}`}
+                          style={{ color: isBest ? PLAN_COLORS[pid] || "#666" : "#aaa" }}>
+                          <span className="w-16 truncate" style={{ color: PLAN_COLORS[pid] || "#666" }}>{planLabel(pid)}</span>
+                          <span className="w-4">{t.trial}</span>
                           <span className="w-10">Q{t.quality.toFixed(2)}</span>
                           <span className="w-12">C{t.cost.toFixed(3)}</span>
                           <span className="w-10">U{u.toFixed(2)}</span>
@@ -540,7 +617,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                 </div>
               </div>
             </div>
-          </div>
+          </div>}
 
         {/* Winner */}
         {winner && !anyRunning && (

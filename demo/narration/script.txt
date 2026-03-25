@@ -74,7 +74,7 @@ We click Refine, and CADENZA fixes it automatically.
 
 Now we generate two more plans by LLM. 
 
-Plan B captions the image and compares as text. Plan C extracts attributes, classifies the image, and verifies with VQA.
+Plan B summarizes the text and captions the image, then compares both as clean text. Plan C extracts keyphrases, captions the image, and verifies each keyphrase via NLI — the most precise.
 
 Compare All shows all three strategies side by side — three completely different approaches from the same intent.
 

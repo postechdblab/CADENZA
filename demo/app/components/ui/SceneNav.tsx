@@ -12,7 +12,7 @@ interface SceneNavProps {
 }
 
 const INTRO_TABS = ["Semantic Query", "Problem", "Decompose", "CADENZA", "Demo"];
-const DEMO_TABS = ["Data", "Query", "Plans", "Physical", "Optimize", "Results"];
+const DEMO_TABS = ["Data", "Query", "Logical", "Physical", "Optimize", "Results"];
 
 export default function SceneNav({ scene, onSceneChange, mode, total, maxUnlocked }: SceneNavProps) {
   const tabs = mode === "intro" ? INTRO_TABS : DEMO_TABS;
