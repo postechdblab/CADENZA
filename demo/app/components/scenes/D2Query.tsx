@@ -113,9 +113,9 @@ export default function D2Query({ onNext }: { onNext?: () => void }) {
 
   return (
     <div className="flex flex-col items-center justify-center h-full px-6 overflow-y-auto">
-      <div className="max-w-6xl w-full space-y-3">
+      <div className="max-w-7xl w-full space-y-3">
         <div className="flex items-center justify-between">
-          <h1 className="text-5xl font-bold tracking-tight text-gray-900">Query</h1>
+          <h1 className="text-4xl font-bold tracking-tight text-gray-900 text-center">Query</h1>
           <div className="flex gap-1.5">
             {PRESETS.map((p, i) => (
               <button key={i} onClick={() => handlePreset(p)}

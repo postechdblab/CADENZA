@@ -1,13 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import dynamic from "next/dynamic";
 import { motion, AnimatePresence } from "framer-motion";
-import { PLANS, OPERATOR_ROUTERS, NON_ROUTABLE_OPS, OP_CATEGORIES, type OpCategory, type OperatorRouter } from "@/app/lib/data";
+import { PLANS, OPERATOR_ROUTERS, NON_ROUTABLE_OPS, OP_CATEGORIES, getActivePlanIds, getActivePlans, setPhysicalState, type OpCategory, type OperatorRouter } from "@/app/lib/data";
 
 const FlowDag = dynamic(() => import("@/app/components/ui/FlowDag"), { ssr: false });
-
-const PLAN_ORDER = ["planA", "planB", "planC"];
 
 function BackendList({ router, expandedBackend, setExpandedBackend, disabledBackends, toggleBackend }: {
   router: OperatorRouter;
@@ -58,18 +56,26 @@ function BackendList({ router, expandedBackend, setExpandedBackend, disabledBack
 }
 
 export default function D3Physical({ onNext }: { onNext?: () => void }) {
-  const [selectedPlanId, setSelectedPlanId] = useState("planA");
+  const planIds = getActivePlanIds();
+  const allPlans = getActivePlans();
+  const [selectedPlanId, setSelectedPlanId] = useState(planIds[0] || "planA");
   const [selectedOp, setSelectedOp] = useState<string | null>(null);
   const [expandedBackend, setExpandedBackend] = useState<number | null>(null);
-  // Per-operator disabled backends: opLabel → Set<backend index>
   const [disabledMap, setDisabledMap] = useState<Record<string, Set<number>>>({});
-  // Router generation state
   const [generatingRouter, setGeneratingRouter] = useState(false);
-  const [generatedRouters, setGeneratedRouters] = useState<Record<string, boolean>>({}); // opLabel → done
-  const [disabledFeatures, setDisabledFeatures] = useState<Record<string, Set<number>>>({}); // opLabel → Set<feature index>
+  const [generatedRouters, setGeneratedRouters] = useState<Record<string, boolean>>({});
+  const [disabledFeatures, setDisabledFeatures] = useState<Record<string, Set<number>>>({});
+  // For competitor single-ops: which physical impl is selected (only one)
+  const [selectedImpl, setSelectedImpl] = useState<Record<string, number>>({}); // opLabel → backend index
 
-  const plan = PLANS[selectedPlanId];
+  const plan = allPlans[selectedPlanId] || PLANS[selectedPlanId];
   const router = selectedOp ? OPERATOR_ROUTERS[selectedOp] : null;
+  const isCompetitorOp = selectedOp === "SemJoin" || selectedOp === "SemFilter";
+
+  // Sync physical state to shared store
+  useEffect(() => {
+    setPhysicalState({ disabledBackends: disabledMap, selectedImpl, generatedRouters });
+  }, [disabledMap, selectedImpl, generatedRouters]);
 
   const toggleBackend = (i: number) => {
     if (!selectedOp) return;
@@ -122,21 +128,25 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
         <motion.div
           initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}
           transition={{ type: "spring" as const, stiffness: 300, damping: 30 }}>
-          <h1 className="text-5xl font-bold tracking-tight text-gray-900">Physical Plans</h1>
+          <h1 className="text-4xl font-bold tracking-tight text-gray-900 text-center">Physical Plans</h1>
         </motion.div>
 
         {/* Plan tabs */}
         <div className="flex gap-2">
-          {PLAN_ORDER.map(pid => (
-            <button key={pid} onClick={() => { setSelectedPlanId(pid); setSelectedOp(null); setExpandedBackend(null); }}
-              className={`px-4 py-2 text-base rounded-md border transition-all ${
-                selectedPlanId === pid
-                  ? "border-[#0071e3]/40 bg-[#0071e3]/10 text-[#0071e3] font-medium"
-                  : "border-gray-200 text-gray-600 hover:text-gray-700"
-              }`}>
-              {PLANS[pid].name} <span className="text-sm text-gray-400 ml-1">{PLANS[pid].subtitle}</span>
-            </button>
-          ))}
+          {planIds.map(pid => {
+            const p = allPlans[pid];
+            if (!p) return null;
+            return (
+              <button key={pid} onClick={() => { setSelectedPlanId(pid); setSelectedOp(null); setExpandedBackend(null); }}
+                className={`px-4 py-2 text-base rounded-md border transition-all ${
+                  selectedPlanId === pid
+                    ? "border-[#0071e3]/40 bg-[#0071e3]/10 text-[#0071e3] font-medium"
+                    : "border-gray-200 text-gray-600 hover:text-gray-700"
+                }`}>
+                {p.name} <span className="text-sm text-gray-400 ml-1">{p.subtitle}</span>
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex gap-4">
@@ -162,6 +172,42 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
                   <div className="text-3xl mb-2 opacity-20">&#128270;</div>
                   <div className="text-lg text-gray-500 mb-1">Select an Operator</div>
                   <div className="text-base text-gray-400 max-w-[280px]">Click a node in the DAG to see its compiled backend implementations.</div>
+                </motion.div>
+              ) : isCompetitorOp ? (
+                /* Competitor single-op: pick one physical implementation */
+                <motion.div key={selectedOp} className="rounded-xl border border-gray-200 bg-gray-50/80 p-4 space-y-3"
+                  initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+                  <div>
+                    <div className="text-lg font-semibold text-gray-800">{router.title}</div>
+                    <div className="text-base text-gray-600 mt-0.5">{router.desc}</div>
+                  </div>
+                  <div className="text-sm text-gray-500">Select a physical implementation:</div>
+                  <div className="space-y-2 max-h-80 overflow-y-auto">
+                    {router.backends.map((b, i) => {
+                      const chosen = (selectedImpl[selectedOp!] ?? 0) === i;
+                      return (
+                        <button key={i} onClick={() => setSelectedImpl(prev => ({ ...prev, [selectedOp!]: i }))}
+                          className={`w-full text-left rounded-lg border p-3.5 transition-all ${
+                            chosen ? "border-[#0071e3] bg-[#0071e3]/5 ring-1 ring-[#0071e3]/30" : "border-gray-200 hover:border-gray-300"
+                          }`}>
+                          <div className="flex items-center gap-2 mb-1">
+                            <div className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${chosen ? "border-[#0071e3]" : "border-gray-300"}`}>
+                              {chosen && <div className="w-2 h-2 rounded-full bg-[#0071e3]" />}
+                            </div>
+                            <span className="text-base font-semibold" style={{ color: b.color }}>{b.name}</span>
+                            <span className="text-sm text-gray-400 italic">{b.role.replace('_', '-')}</span>
+                          </div>
+                          <div className="text-sm text-gray-600 ml-6">{b.desc}</div>
+                          <div className="text-xs text-gray-400 font-mono ml-6 mt-0.5">{b.model}</div>
+                          {chosen && b.code && (
+                            <div className="mt-2 ml-6 px-3 py-2 rounded bg-gray-100 border border-gray-200">
+                              <code className="text-xs font-mono text-gray-600 whitespace-pre-wrap">{b.code}</code>
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </motion.div>
               ) : (
                 <motion.div key={selectedOp} className="rounded-xl border border-gray-200 bg-gray-50/80 p-4 space-y-3"

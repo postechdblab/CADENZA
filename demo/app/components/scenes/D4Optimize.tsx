@@ -3,12 +3,9 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import dynamic from "next/dynamic";
 import { motion, AnimatePresence } from "framer-motion";
-import { PLANS, OPERATOR_ROUTERS, NON_ROUTABLE_OPS, OP_CATEGORIES, PRIORITY_PRESETS, PLAN_COLORS, type OpCategory } from "@/app/lib/data";
+import { PLANS, OPERATOR_ROUTERS, NON_ROUTABLE_OPS, OP_CATEGORIES, PRIORITY_PRESETS, PLAN_COLORS, getActivePlanIds, getActivePlans, getPhysicalState, type OpCategory } from "@/app/lib/data";
 
 const FlowDag = dynamic(() => import("@/app/components/ui/FlowDag"), { ssr: false });
-
-const PLAN_IDS = ["planA", "planB", "planC"] as const;
-const PLAN_LABELS: Record<string, string> = { planA: "Plan A", planB: "Plan B", planC: "Plan C" };
 const TRIALS_PER_PLAN = 20;
 
 interface OperatorState { routerDist: number[]; threshold: number; }
@@ -18,15 +15,18 @@ interface Trial {
 }
 
 function generateTrials(planId: string): Trial[] {
-  const plan = PLANS[planId];
-  const seed = planId === "planA" ? 1 : planId === "planB" ? 2 : 3;
+  const allPlans = getActivePlans();
+  const plan = allPlans[planId] || PLANS[planId];
+  const seed = planId === "planA" ? 1 : planId === "planB" ? 2 : planId === "planC" ? 3 : 4;
   const rng = (i: number) => { const x = Math.sin(seed * 1000 + i * 137.5) * 10000; return x - Math.floor(x); };
   const configs: Record<string, { q0: number; qT: number; l0: number; lT: number; c0: number; cT: number }> = {
     planA: { q0: 0.48, qT: 0.63, l0: 2.2, lT: 1.2, c0: 0.022, cT: 0.012 },
     planB: { q0: 0.65, qT: 0.80, l0: 5.5, lT: 3.5, c0: 0.11, cT: 0.065 },
     planC: { q0: 0.72, qT: 0.89, l0: 4.2, lT: 2.5, c0: 0.07, cT: 0.038 },
   };
-  const cfg = configs[planId] || configs.planC;
+  // Baseline/competitor: expensive single-operator
+  const defaultCfg = { q0: 0.85, qT: 0.92, l0: 6.5, lT: 6.0, c0: 0.13, cT: 0.12 };
+  const cfg = configs[planId] || defaultCfg;
   const ops = plan.nodes.filter(n => !NON_ROUTABLE_OPS.has(n.label) && OPERATOR_ROUTERS[n.label]);
 
   return Array.from({ length: TRIALS_PER_PLAN }, (_, i) => {
@@ -63,6 +63,11 @@ function utilFn(q: number, l: number, c: number, wq: number, wl: number, wc: num
 type PlanState = "idle" | "running" | "done";
 
 export default function D4Optimize({ onNext }: { onNext?: () => void }) {
+  const PLAN_IDS = getActivePlanIds();
+  const allPlansMap = getActivePlans();
+  const physicalState = getPhysicalState();
+  const planLabel = (pid: string) => allPlansMap[pid]?.name || pid;
+
   const [wq, setWq] = useState(1.0);
   const [wl, setWl] = useState(0.4);
   const [wc, setWc] = useState(0.3);
@@ -71,9 +76,13 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
   const [validationDone, setValidationDone] = useState(false);
   const [validating, setValidating] = useState(false);
 
-  const [status, setStatus] = useState<Record<string, PlanState>>({ planA: "idle", planB: "idle", planC: "idle" });
-  const [trials, setTrials] = useState<Record<string, Trial[]>>({ planA: [], planB: [], planC: [] });
-  const [viewPlan, setViewPlan] = useState<string>("planA");
+  const initStatus: Record<string, PlanState> = {};
+  const initTrials: Record<string, Trial[]> = {};
+  PLAN_IDS.forEach(id => { initStatus[id] = "idle"; initTrials[id] = []; });
+
+  const [status, setStatus] = useState<Record<string, PlanState>>(initStatus);
+  const [trials, setTrials] = useState<Record<string, Trial[]>>(initTrials);
+  const [viewPlan, setViewPlan] = useState<string>(PLAN_IDS[0] || "planA");
   const [inspectOp, setInspectOp] = useState<string | null>(null);
   // User-overridden router_p logits: opLabel → number[] (softmax weights)
   const [userLogits, setUserLogits] = useState<Record<string, number[]>>({});
@@ -160,7 +169,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
     const rng = () => Math.random();
 
     // Compute metrics based on user logits — more cheap backends → lower cost but potentially lower quality
-    const ops = PLANS[pid].nodes.filter(n => !NON_ROUTABLE_OPS.has(n.label) && OPERATOR_ROUTERS[n.label]);
+    const ops = (allPlansMap[pid] || PLANS[pid])?.nodes.filter(n => !NON_ROUTABLE_OPS.has(n.label) && OPERATOR_ROUTERS[n.label]) || [];
     let avgCheapRatio = 0;
     const operators: Record<string, OperatorState> = {};
     ops.forEach(node => {
@@ -190,7 +199,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
 
   const viewTrials = trials[viewPlan] || [];
   const latestTrial = viewTrials[viewTrials.length - 1];
-  const viewPlanDef = PLANS[viewPlan];
+  const viewPlanDef = allPlansMap[viewPlan] || PLANS[viewPlan];
   const viewOps = viewPlanDef?.nodes.filter(n => !NON_ROUTABLE_OPS.has(n.label) && OPERATOR_ROUTERS[n.label]) || [];
 
   const handleDagClick = (nodeId: string) => {
@@ -289,12 +298,12 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
             return (
               <button key={pid} onClick={() => {
                   setViewPlan(pid);
-                  const firstOp = PLANS[pid].nodes.find(n => !NON_ROUTABLE_OPS.has(n.label) && OPERATOR_ROUTERS[n.label]);
+                  const firstOp = (allPlansMap[pid] || PLANS[pid])?.nodes.find(n => !NON_ROUTABLE_OPS.has(n.label) && OPERATOR_ROUTERS[n.label]);
                   setInspectOp(firstOp?.label ?? null);
                 }}
                 className={`text-left rounded-lg border p-2.5 transition-all ${isView ? "border-gray-400 bg-white shadow-sm" : "border-gray-200 bg-gray-50/50 hover:border-gray-300"}`}>
                 <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-sm font-semibold" style={{ color: PLAN_COLORS[pid] }}>{PLAN_LABELS[pid]}</span>
+                  <span className="text-sm font-semibold" style={{ color: PLAN_COLORS[pid] }}>{planLabel(pid)}</span>
                   {st === "idle" && (
                     <span onClick={(e) => { e.stopPropagation(); optimizePlan(pid); }}
                       className={`px-2 py-0.5 text-xs rounded border border-gray-300 text-gray-500 hover:text-gray-700 ${anyRunning ? "opacity-30 pointer-events-none" : "cursor-pointer"}`}>
@@ -323,7 +332,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <div className="text-sm text-gray-400">
-                <span className="font-semibold" style={{ color: PLAN_COLORS[viewPlan] }}>{PLAN_LABELS[viewPlan]}</span>
+                <span className="font-semibold" style={{ color: PLAN_COLORS[viewPlan] }}>{planLabel(viewPlan)}</span>
                 {latestTrial ? ` Trial ${latestTrial.trial}` : ""}
               </div>
               <button onClick={addManualTrial} disabled={anyRunning}
@@ -378,8 +387,40 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                   const dist = getOpDist(inspectOp);
                   const opState = latestTrial?.operators[inspectOp];
                   if (!router || !dist) return null;
+                  const isCompetitorOp = inspectOp === "SemJoin" || inspectOp === "SemFilter";
+
+                  if (isCompetitorOp) {
+                    const chosenIdx = physicalState.selectedImpl[inspectOp] ?? 0;
+                    const chosen = router.backends[chosenIdx];
+                    return (
+                      <motion.div key={inspectOp} className="rounded-xl border border-gray-200 bg-gray-50/80 p-4 space-y-3"
+                        initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <div className="text-base font-semibold text-gray-800">{router.title}</div>
+                            <div className="text-sm text-gray-500">{router.desc}</div>
+                          </div>
+                          <button onClick={() => setInspectOp(null)} className="text-gray-400 hover:text-gray-600 text-lg">×</button>
+                        </div>
+                        <div className="rounded-lg border p-3" style={{ borderColor: chosen.color + "40", backgroundColor: chosen.color + "08" }}>
+                          <div className="flex items-center gap-2 mb-1">
+                            <div className="w-3 h-3 rounded-full" style={{ backgroundColor: chosen.color }} />
+                            <span className="text-base font-semibold" style={{ color: chosen.color }}>{chosen.name}</span>
+                            <span className="text-sm text-gray-400 italic">{chosen.role.replace('_', '-')}</span>
+                          </div>
+                          <div className="text-sm text-gray-600">{chosen.desc}</div>
+                          {chosen.code && (
+                            <div className="mt-2 px-3 py-2 rounded bg-gray-100 border border-gray-200">
+                              <code className="text-xs font-mono text-gray-600 whitespace-pre-wrap">{chosen.code}</code>
+                            </div>
+                          )}
+                        </div>
+                        <div className="text-xs text-gray-400">Selected in Physical Plans. No router — single implementation.</div>
+                      </motion.div>
+                    );
+                  }
+
                   const logits = getLogits(inspectOp);
-                  const isOverridden = !!userLogits[inspectOp];
                   return (
                     <motion.div key={inspectOp} className="rounded-xl border border-gray-200 bg-gray-50/80 p-4 space-y-3"
                       initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
@@ -507,7 +548,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
             initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
             <span className="text-2xl">🏆</span>
             <div className="flex-1">
-              <div className="text-base font-semibold text-gray-800">{PLAN_LABELS[winner.planId]} — Utility {winner.u.toFixed(3)}</div>
+              <div className="text-base font-semibold text-gray-800">{planLabel(winner.planId)} — Utility {winner.u.toFixed(3)}</div>
               <div className="text-sm text-gray-600">Q: {winner.trial.quality.toFixed(2)} | L: {winner.trial.latency.toFixed(1)}s | C: ${winner.trial.cost.toFixed(3)}</div>
             </div>
             <button onClick={onNext}

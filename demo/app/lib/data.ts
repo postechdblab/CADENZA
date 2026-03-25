@@ -18,7 +18,7 @@ export interface DagNode {
   category: OpCategory;
   desc: string;
 }
-export interface DagEdge { source: string; target: string; }
+export interface DagEdge { source: string; target: string; label?: string; }
 export interface PlanDef {
   id: string;
   name: string;
@@ -51,11 +51,11 @@ export const PLANS: Record<string, PlanDef> = {
       { id: 'sigma',     label: 'σ sim≥λ',          category: 'filter',      desc: 'Similarity threshold' },
     ],
     edges: [
-      { source: 'scan_desc', target: 'txt_embed' },
-      { source: 'scan_img', target: 'img_embed' },
-      { source: 'txt_embed', target: 'sim' },
-      { source: 'img_embed', target: 'sim' },
-      { source: 'sim', target: 'sigma' },
+      { source: 'scan_desc', target: 'txt_embed', label: 'desc' },
+      { source: 'scan_img', target: 'img_embed', label: 'image' },
+      { source: 'txt_embed', target: 'sim', label: 'vector' },
+      { source: 'img_embed', target: 'sim', label: 'vector' },
+      { source: 'sim', target: 'sigma', label: 'score' },
     ],
   },
   planB: {
@@ -74,10 +74,10 @@ export const PLANS: Record<string, PlanDef> = {
       { id: 'sigma',     label: 'σ sim≥λ',          category: 'filter',      desc: 'Similarity threshold' },
     ],
     edges: [
-      { source: 'scan_img', target: 'caption' },
-      { source: 'scan_desc', target: 'txt_sim' },
-      { source: 'caption', target: 'txt_sim' },
-      { source: 'txt_sim', target: 'sigma' },
+      { source: 'scan_img', target: 'caption', label: 'image' },
+      { source: 'scan_desc', target: 'txt_sim', label: 'desc' },
+      { source: 'caption', target: 'txt_sim', label: 'caption' },
+      { source: 'txt_sim', target: 'sigma', label: 'score' },
     ],
   },
   planC: {
@@ -100,16 +100,52 @@ export const PLANS: Record<string, PlanDef> = {
       { id: 'sigma',     label: 'σ score≥λ',       category: 'filter',      desc: 'Final confidence threshold' },
     ],
     edges: [
-      { source: 'scan_desc', target: 'split' },
-      { source: 'split', target: 'ner' },
-      { source: 'scan_img', target: 'img_cls' },
-      { source: 'ner', target: 'nli' },
-      { source: 'img_cls', target: 'nli' },
-      { source: 'nli', target: 'vqa' },
-      { source: 'vqa', target: 'sigma' },
+      { source: 'scan_desc', target: 'split', label: 'desc' },
+      { source: 'split', target: 'ner', label: 'content' },
+      { source: 'scan_img', target: 'img_cls', label: 'image' },
+      { source: 'ner', target: 'nli', label: 'entity' },
+      { source: 'img_cls', target: 'nli', label: 'label' },
+      { source: 'nli', target: 'vqa', label: 'label' },
+      { source: 'vqa', target: 'sigma', label: 'score' },
     ],
   },
 };
+
+// ─── Shared plan store (cross-page state for demo) ───────────────────────────
+// D2Plans writes to this, D3Physical/D4Optimize read from it.
+let _activePlanIds: string[] = ["planA", "planB", "planC"];
+let _customPlans: Record<string, PlanDef> = {};
+
+export function setActivePlans(ids: string[], customs: Record<string, PlanDef>) {
+  _activePlanIds = ids;
+  _customPlans = customs;
+}
+
+export function getActivePlanIds(): string[] { return _activePlanIds; }
+export function getActivePlans(): Record<string, PlanDef> {
+  const all: Record<string, PlanDef> = {};
+  _activePlanIds.forEach(id => {
+    if (PLANS[id]) all[id] = PLANS[id];
+    else if (_customPlans[id]) all[id] = _customPlans[id];
+  });
+  return all;
+}
+
+// ─── Shared physical compilation state ───────────────────────────────────────
+export interface PhysicalState {
+  disabledBackends: Record<string, Set<number>>; // opLabel → disabled backend indices
+  selectedImpl: Record<string, number>;           // competitor opLabel → chosen backend index
+  generatedRouters: Record<string, boolean>;       // opLabel → router generated
+}
+
+let _physicalState: PhysicalState = {
+  disabledBackends: {},
+  selectedImpl: {},
+  generatedRouters: {},
+};
+
+export function setPhysicalState(state: PhysicalState) { _physicalState = state; }
+export function getPhysicalState(): PhysicalState { return _physicalState; }
 
 // ─── Physical Operator: Data-Aware Router ────────────────────────────────────
 // Each operator has a Data-Aware Router that scores input difficulty [0,1]
@@ -354,6 +390,39 @@ export const OPERATOR_ROUTERS: Record<string, OperatorRouter> = {
       { text: '"Brand: Nike; Color: Black"', score: 0.94, label: 'Clean → Regex' },
       { text: '"material_comp: 60%..."', score: 0.44, label: 'Semi-structured → Regex' },
       { text: '"{nested:{deep:...}}"', score: 0.08, label: 'Complex → GPT-4' },
+    ],
+  },
+  // ─── Competitor Single Operators ─────────────────────────────────────────
+  SemJoin: {
+    title: 'Semantic Join (Single Operator)',
+    desc: 'Monolithic semantic join — no decomposition into sub-tasks.',
+    feature: 'N/A (single operator)',
+    backends: [
+      { name: 'LLM-based', role: 'general_purpose', model: 'GPT-4V', cost: '$0.060', color: '#ff453a', desc: 'LLM evaluates each pair end-to-end', code: '"Does this description match this image? Rate 0-1."' },
+      { name: 'Embedding-based', role: 'specialized', model: 'openai/clip-vit-large-patch14', cost: '$0.002', color: '#ff9f0a', desc: 'Cross-modal embedding similarity', code: 'score = cosine(clip_text(desc), clip_image(img))' },
+      { name: 'LLM-Cascades', role: 'composite', model: 'LLM chain with early-stop', cost: '$0.025', color: '#0071e3', desc: 'Sequential LLM calls with early termination on confident results', code: 'if llm_quick(pair) > 0.9: accept\nelif llm_quick(pair) < 0.1: reject\nelse: llm_full(pair)' },
+      { name: 'LLM-Embedding-Cascades', role: 'composite', model: 'CLIP → GPT-4V fallback', cost: '$0.015', color: '#5856d6', desc: 'Embedding pre-filter + LLM verification for uncertain pairs', code: 'if clip_score > 0.8: accept\nelif clip_score < 0.3: reject\nelse: gpt4v_verify(desc, img)' },
+    ],
+    samples: [
+      { text: 'Obvious match', score: 0.95, label: 'Easy → CLIP' },
+      { text: 'Ambiguous pair', score: 0.50, label: 'Medium → Cascade' },
+      { text: 'Subtle mismatch', score: 0.10, label: 'Hard → GPT-4V' },
+    ],
+  },
+  SemFilter: {
+    title: 'Semantic Filter (Single Operator)',
+    desc: 'Monolithic semantic filter — no decomposition.',
+    feature: 'N/A (single operator)',
+    backends: [
+      { name: 'LLM-based', role: 'general_purpose', model: 'GPT-4V', cost: '$0.030', color: '#ff453a', desc: 'LLM evaluates each row end-to-end', code: '"Does this row match the condition? Yes/No."' },
+      { name: 'Embedding-based', role: 'specialized', model: 'openai/clip-vit-large-patch14', cost: '$0.001', color: '#ff9f0a', desc: 'Zero-shot classification via embeddings', code: 'score = clip_classify(input, [condition, "not " + condition])' },
+      { name: 'LLM-Cascades', role: 'composite', model: 'LLM chain with early-stop', cost: '$0.012', color: '#0071e3', desc: 'Sequential LLM calls with early termination', code: 'if llm_quick(row) > 0.9: accept\nelse: llm_full(row)' },
+      { name: 'LLM-Embedding-Cascades', role: 'composite', model: 'CLIP → GPT-4V fallback', cost: '$0.008', color: '#5856d6', desc: 'Embedding pre-filter + LLM for uncertain rows', code: 'if clip_score > 0.8: accept\nelse: gpt4v_verify(row)' },
+    ],
+    samples: [
+      { text: 'Clear match', score: 0.92, label: 'Easy → CLIP' },
+      { text: 'Borderline', score: 0.50, label: 'Medium → Cascade' },
+      { text: 'Complex condition', score: 0.15, label: 'Hard → GPT-4V' },
     ],
   },
 };

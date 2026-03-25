@@ -53,9 +53,9 @@ export default function D5Results() {
 
   return (
     <div className="flex flex-col items-center h-full px-6 overflow-y-auto">
-      <div className="max-w-6xl w-full space-y-4 py-3">
-        <motion.div className="text-center" {...fade(0)}>
-          <h1 className="text-4xl font-bold tracking-tight text-gray-900">Execution Results</h1>
+      <div className="max-w-7xl w-full space-y-4 py-3">
+        <motion.div className="" {...fade(0)}>
+          <h1 className="text-4xl font-bold tracking-tight text-gray-900 text-center">Execution Results</h1>
         </motion.div>
 
         {/* Execution progress */}

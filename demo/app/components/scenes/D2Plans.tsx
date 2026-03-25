@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import dynamic from "next/dynamic";
 import { motion, AnimatePresence } from "framer-motion";
-import { PLANS, OP_CATEGORIES, type PlanDef, type OpCategory, type DagNode, type DagEdge } from "@/app/lib/data";
+import { PLANS, OP_CATEGORIES, setActivePlans, type PlanDef, type OpCategory, type DagNode, type DagEdge } from "@/app/lib/data";
 
 const FlowDag = dynamic(() => import("@/app/components/ui/FlowDag"), { ssr: false });
 
@@ -53,11 +53,27 @@ const IMG_OPS: OpInfo[] = [
   { op: "Embed", cat: "latent", prefix: "OpImg", desc: "Encodes image into vector", bindings: "image: image", outputs: "vector", opType: "MAP" },
 ];
 
+const REL_OPS: OpInfo[] = [
+  { op: "SCAN", cat: "filter", prefix: "", desc: "Reads a table from the dataset", bindings: "table: relation", outputs: "row", opType: "SOURCE" },
+  { op: "Const", cat: "filter", prefix: "", desc: "Emits a constant string value (e.g., label list, question template)", bindings: "—", outputs: "value", opType: "SOURCE" },
+  { op: "σ", cat: "filter", prefix: "", desc: "Filters rows by a predicate (selection)", bindings: "input: relation", outputs: "row", opType: "MAP" },
+  { op: "π", cat: "filter", prefix: "", desc: "Projects specific columns", bindings: "input: relation", outputs: "row", opType: "MAP" },
+  { op: "⋈", cat: "filter", prefix: "", desc: "Joins two relations on a condition", bindings: "left: relation, right: relation", outputs: "row", opType: "MAP" },
+  { op: "γ", cat: "filter", prefix: "", desc: "Groups and aggregates rows", bindings: "input: relation", outputs: "group, agg", opType: "MAP" },
+  { op: "τ", cat: "filter", prefix: "", desc: "Sorts rows by a key (order by)", bindings: "input: relation", outputs: "row", opType: "MAP" },
+  { op: "δ", cat: "filter", prefix: "", desc: "Removes duplicate rows (distinct)", bindings: "input: relation", outputs: "row", opType: "MAP" },
+  { op: "TopK", cat: "filter", prefix: "", desc: "Selects top-K rows by score", bindings: "input: relation", outputs: "row, rank", opType: "MAP" },
+];
+
 /* DagGraph removed — now using FlowDag (React Flow) */
 
 export default function D2Plans({ onNext }: { onNext?: () => void }) {
   const [selectedPlan, setSelectedPlan] = useState("planA");
   const [selectedOp, setSelectedOp] = useState<OpInfo | null>(null);
+  const [catalogExpanded, setCatalogExpanded] = useState(true);
+  const [catalogFilter, setCatalogFilter] = useState("");
+  const [catalogCatFilter, setCatalogCatFilter] = useState<string | null>(null); // category filter
+  const [catalogArityFilter, setCatalogArityFilter] = useState<"all" | "unary" | "binary">("all");
   const [selectedDagNode, setSelectedDagNode] = useState<string | null>(null);
   const [revealedCount, setRevealedCount] = useState(0);
   const [generating, setGenerating] = useState(false);
@@ -76,6 +92,11 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
   const [refining, setRefining] = useState<string | null>(null);
   const [highlightedCatalogOp, setHighlightedCatalogOp] = useState<string | null>(null);
   const allPlanIds = [...PLAN_ORDER.slice(0, revealedCount), ...Object.keys(customPlans)];
+
+  // Sync to shared store so Physical/Optimize pages can read it
+  useEffect(() => {
+    setActivePlans(allPlanIds, customPlans);
+  }, [allPlanIds.join(","), customPlans]);
 
   const addPlanLLM = () => {
     if (revealedCount >= PLAN_ORDER.length || generating) return;
@@ -97,12 +118,43 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
     setEditingNodeId(null);
   };
 
+  const addCompetitor = () => {
+    setShowAddMenu(false);
+    const planId = `competitor_${customPlanCount}`;
+    const plan: PlanDef = {
+      id: planId,
+      name: "Baseline",
+      subtitle: "Single Operator",
+      description: "No decomposition — applies a single SemJoin operator.",
+      qualityBadge: "0.92", costBadge: "$0.12", latencyBadge: "6.0s",
+      nodes: [
+        { id: "comp_scan_desc", label: "SCAN(desc)",    category: "filter",      desc: "Read product descriptions" },
+        { id: "comp_scan_img",  label: "SCAN(images)",   category: "filter",      desc: "Read product images" },
+        { id: "comp_join",      label: "SemJoin",        category: "associative", desc: "Single LLM call per pair — no decomposition" },
+      ],
+      edges: [
+        { source: "comp_scan_desc", target: "comp_join", label: "desc" },
+        { source: "comp_scan_img",  target: "comp_join", label: "image" },
+      ],
+    };
+    setCustomPlans(prev => ({ ...prev, [planId]: plan }));
+    setCustomPlanCount(c => c + 1);
+    setSelectedPlan(planId);
+  };
+
+  const [pendingScan, setPendingScan] = useState(false);
+  const [pendingConst, setPendingConst] = useState(false);
+  const [constValue, setConstValue] = useState("");
+  const TABLES = ["StyleDetails", "ImageMapping"];
+
   const addNodeFromCatalog = (info: OpInfo) => {
     if (!buildingManually) return;
+    if (info.op === "SCAN") { setPendingScan(true); return; }
+    if (info.op === "Const") { setPendingConst(true); setConstValue(""); return; }
     const id = `custom_${info.prefix}${info.op}_${Date.now()}`;
     const catMap: Record<string, OpCategory> = {
       structural: "structural", attributive: "attributive", associative: "associative",
-      generative: "generative", latent: "latent",
+      generative: "generative", latent: "latent", filter: "filter",
     };
     setCustomNodes(prev => [...prev, {
       id, label: `${info.prefix}${info.op}`,
@@ -111,15 +163,60 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
     }]);
   };
 
+  const addScanNode = (table: string) => {
+    const id = `custom_SCAN_${table}_${Date.now()}`;
+    setCustomNodes(prev => [...prev, {
+      id, label: `SCAN(${table})`,
+      category: "filter" as OpCategory,
+      desc: `Read ${table} table`,
+    }]);
+    setPendingScan(false);
+  };
+
+  const addConstNode = () => {
+    if (!constValue.trim()) return;
+    const short = constValue.length > 15 ? constValue.slice(0, 15) + "..." : constValue;
+    const id = `custom_Const_${Date.now()}`;
+    setCustomNodes(prev => [...prev, {
+      id, label: `"${short}"`,
+      category: "filter" as OpCategory,
+      desc: `Constant: ${constValue}`,
+    }]);
+    setPendingConst(false);
+  };
+
   const handleManualNodeClick = (nodeId: string) => {
     if (!buildingManually) return;
     setEditingNodeId(editingNodeId === nodeId ? null : nodeId);
   };
 
+  // Pending connection: waiting for user to pick a column
+  const [pendingConnect, setPendingConnect] = useState<{ source: string; target: string } | null>(null);
+  const pendingConnectRef = useRef(pendingConnect);
+  pendingConnectRef.current = pendingConnect;
+  const [autoHighlightCol, setAutoHighlightCol] = useState<string | null>(null);
+
   const handleManualConnect = (source: string, target: string) => {
-    // Prevent duplicate edges
     if (customEdges.some(e => e.source === source && e.target === target)) return;
-    setCustomEdges(prev => [...prev, { source, target }]);
+    const srcNode = customNodes.find(n => n.id === source);
+    const allOps = [...TEXT_OPS, ...IMG_OPS, ...REL_OPS];
+    const srcOp = srcNode ? allOps.find(o => srcNode.label === o.prefix + o.op) : null;
+    const srcOutputs = srcOp ? srcOp.outputs.split(", ").map(s => s.trim()) : [];
+    const datasetCols = ["productDescriptors", "brandName", "articleType", "baseColour", "images", "filename"];
+    const availableCols = srcOutputs.length > 0 ? srcOutputs : datasetCols;
+
+    if (availableCols.length <= 1) {
+      setCustomEdges(prev => [...prev, { source, target, label: availableCols[0] || undefined }]);
+    } else {
+      setPendingConnect({ source, target });
+    }
+  };
+
+  const finishConnect = (col: string) => {
+    const pc = pendingConnectRef.current;
+    if (!pc) return;
+    setCustomEdges(prev => [...prev, { source: pc.source, target: pc.target, label: col }]);
+    setPendingConnect(null);
   };
 
   const removeCustomNode = (nodeId: string) => {
@@ -175,7 +272,7 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
   const [refineLog, setRefineLog] = useState<string[] | null>(null);
 
   // ─── Auto-play: triggered when user clicks "Build manually" ─────────────
-  // Simulates building a wrong plan with node additions + binding edits
+  // Simulates building a wrong plan: adds nodes, connects with column labels
   const autoPlayTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const autoPlayRan = useRef(false);
   useEffect(() => {
@@ -199,25 +296,16 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
     t(1800, () => setHighlightedCatalogOp("OpTextSim"));
     t(2100, () => { setCustomNodes(prev => [...prev, node3]); setHighlightedCatalogOp(null); });
 
-    // 2. Connect edges
-    t(2600, () => setCustomEdges(prev => [...prev, { source: "w_txt_embed", target: "w_txt_sim" }]));
-    t(3000, () => setCustomEdges(prev => [...prev, { source: "w_img_embed", target: "w_txt_sim" }]));
+    // 2. Connect edges — show column picker popup → highlight → select
+    t(2800, () => setPendingConnect({ source: "w_txt_embed", target: "w_txt_sim" }));
+    t(3200, () => setAutoHighlightCol("vector"));
+    t(3600, () => { finishConnect("vector"); setAutoHighlightCol(null); });
 
-    // 3. Click OpTextEmbed → show binding panel, set binding
-    t(3600, () => setEditingNodeId("w_txt_embed"));
-    t(4100, () => setNodeBindings(prev => ({ ...prev, "w_txt_embed": { input: "productDescriptors" } })));
+    t(4100, () => setPendingConnect({ source: "w_img_embed", target: "w_txt_sim" }));
+    t(4500, () => setAutoHighlightCol("vector"));
+    t(4900, () => { finishConnect("vector"); setAutoHighlightCol(null); });
 
-    // 4. Click OpImgEmbed → show binding panel, set binding
-    t(4700, () => setEditingNodeId("w_img_embed"));
-    t(5200, () => setNodeBindings(prev => ({ ...prev, "w_img_embed": { image: "images" } })));
-
-    // 5. Click OpTextSim → show binding panel, set bindings (wrong: text sim on embeddings)
-    t(5800, () => setEditingNodeId("w_txt_sim"));
-    t(6300, () => setNodeBindings(prev => ({ ...prev, "w_txt_sim": { left: "vector" } })));
-    t(6800, () => setNodeBindings(prev => ({ ...prev, "w_txt_sim": { left: "vector", right: "vector" } })));
-
-    // 6. Close editor — user will click Save Plan manually
-    t(7400, () => setEditingNodeId(null));
+    // Auto-play stops here — user clicks Save Plan, Refine, Generate manually
 
     return () => { timers.forEach(clearTimeout); timers.length = 0; };
   }, [buildingManually]);
@@ -225,11 +313,11 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
   return (
     <div className="flex flex-col items-center h-full px-6 overflow-y-auto">
       <div className="max-w-7xl w-full space-y-3 py-3">
-        <div className="flex items-center justify-between">
-          <h1 className="text-5xl font-bold tracking-tight text-gray-900">Logical Plans</h1>
+        <div className="relative">
+          <h1 className="text-4xl font-bold tracking-tight text-gray-900 text-center">Logical Plans</h1>
           {allPlanIds.length > 1 && (
             <button onClick={() => setCompareMode(!compareMode)}
-              className={`px-3 py-1 text-sm rounded-md border transition-all ${compareMode ? "border-[#0071e3]/50 bg-[#0071e3]/10 text-[#0071e3] font-medium" : "border-gray-300 text-gray-500 hover:text-gray-700"}`}>
+              className={`absolute right-0 top-1/2 -translate-y-1/2 px-3 py-1 text-sm rounded-md border transition-all ${compareMode ? "border-[#0071e3]/50 bg-[#0071e3]/10 text-[#0071e3] font-medium" : "border-gray-300 text-gray-500 hover:text-gray-700"}`}>
               {compareMode ? "← Single View" : "Compare All"}
             </button>
           )}
@@ -258,64 +346,167 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
 
         <div className="flex gap-4">
           {/* Left: Operator Catalog (vertical) */}
-          <motion.div className="w-64 flex-shrink-0 rounded-xl border border-gray-200 bg-gray-50/80 p-4 space-y-3"
+          <motion.div className={`${catalogExpanded ? "flex-1 max-w-[48%]" : "w-76"} flex-shrink-0 rounded-xl border border-gray-200 bg-gray-50/80 p-4 space-y-3 transition-all overflow-y-auto`} style={{ maxHeight: "calc(100vh - 180px)" }}
             initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.1 }}>
-            <div className="text-xs uppercase tracking-wider text-gray-500 font-medium">Operator Catalog</div>
-            {/* Legend */}
-            <div className="flex flex-wrap gap-x-3 gap-y-1">
-              {Object.entries(OP_CATEGORIES).filter(([k]) => k !== "filter").map(([key, cat]) => (
-                <div key={key} className="flex items-center gap-1">
-                  <div className="w-2 h-2 rounded-sm" style={{ backgroundColor: cat.color }} />
-                  <span className="text-xs text-gray-500">{cat.label}</span>
-                </div>
-              ))}
+            <div className="flex items-center justify-between">
+              <span className="text-sm uppercase tracking-wider text-gray-700 font-semibold">Operator Catalog</span>
+              <button onClick={() => setCatalogExpanded(!catalogExpanded)}
+                className="text-xs text-gray-400 hover:text-gray-600 transition-colors">
+                {catalogExpanded ? "▼ Collapse" : "▶ Expand"}
+              </button>
+            </div>
+            {/* Filters: category + arity */}
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap gap-1 items-center">
+                <span className="text-xs text-gray-400 font-medium mr-0.5">Category:</span>
+                <button onClick={() => setCatalogCatFilter(null)}
+                  className={`text-xs px-2 py-0.5 rounded-full border transition-all ${catalogCatFilter === null ? "bg-gray-700 text-white border-gray-700" : "border-gray-200 text-gray-500 hover:border-gray-300"}`}>
+                  All
+                </button>
+                {Object.entries(OP_CATEGORIES).filter(([k]) => k !== "filter").map(([key, cat]) => (
+                  <button key={key} onClick={() => setCatalogCatFilter(catalogCatFilter === key ? null : key)}
+                    className={`text-xs px-2 py-0.5 rounded-full border transition-all flex items-center gap-1 ${catalogCatFilter === key ? "font-bold text-white" : "text-gray-600 hover:border-gray-300"}`}
+                    style={{
+                      borderColor: catalogCatFilter === key ? cat.color : undefined,
+                      backgroundColor: catalogCatFilter === key ? cat.color : undefined,
+                    }}>
+                    <div className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: catalogCatFilter === key ? "white" : cat.color }} />
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex gap-1 items-center">
+                <span className="text-xs text-gray-400 font-medium mr-0.5">Arity:</span>
+                {(["all", "unary", "binary"] as const).map(a => (
+                  <button key={a} onClick={() => setCatalogArityFilter(a)}
+                    className={`text-xs px-2 py-0.5 rounded-full border transition-all ${catalogArityFilter === a
+                      ? a === "binary" ? "bg-orange-100 text-orange-600 border-orange-200 font-bold"
+                        : a === "unary" ? "bg-emerald-50 text-emerald-600 border-emerald-200 font-bold"
+                        : "bg-gray-700 text-white border-gray-700"
+                      : "border-gray-200 text-gray-500 hover:border-gray-300"}`}>
+                    {a === "all" ? "All" : a === "unary" ? "Unary" : "Binary"}
+                  </button>
+                ))}
+              </div>
             </div>
             {/* Text + Image ops */}
-            {[{ label: "Text", count: TEXT_OPS.length, ops: TEXT_OPS },
+            {[{ label: "Relational", count: REL_OPS.length, ops: REL_OPS },
+              { label: "Text", count: TEXT_OPS.length, ops: TEXT_OPS },
               { label: "Image", count: IMG_OPS.length, ops: IMG_OPS }].map(group => (
               <div key={group.label}>
-                <div className="text-xs font-medium text-gray-400 uppercase mb-1">{group.label} ({group.count})</div>
-                <div className="flex flex-wrap gap-1">
-                  {group.ops.map(info => {
-                    const c = OP_CATEGORIES[info.cat as OpCategory];
-                    const fullName = info.prefix + info.op;
-                    const used = plan?.nodes.some(n => n.label === fullName) ?? false;
-                    const isAutoHighlight = highlightedCatalogOp === fullName;
-                    return (
-                      <button key={info.prefix + info.op} onClick={() => {
-                          if (buildingManually) { addNodeFromCatalog(info); }
-                          else { setSelectedOp(selectedOp?.op === info.op && selectedOp?.prefix === info.prefix ? null : info); }
-                        }}
-                        className={`text-xs font-mono px-2 py-1 rounded border cursor-pointer transition-all hover:shadow-sm ${buildingManually ? "hover:ring-2 hover:ring-orange-300" : ""} ${used ? "ring-2 ring-offset-1 font-bold" : ""} ${selectedOp?.op === info.op && selectedOp?.prefix === info.prefix ? "ring-2 ring-gray-400" : ""} ${isAutoHighlight ? "ring-2 ring-orange-400 scale-110 shadow-md" : ""}`}
-                        style={{ borderColor: c.color + "30", backgroundColor: isAutoHighlight ? c.color + "20" : c.color + "08", color: c.color }}>
-                        {info.op}
-                      </button>
-                    );
-                  })}
-                </div>
+                {(() => {
+                  const q = catalogFilter.toLowerCase();
+                  const filtered = group.ops.filter(info => {
+                    // Text search
+                    if (q) {
+                      const full = (info.prefix + info.op).toLowerCase();
+                      if (!full.includes(q) && !info.desc.toLowerCase().includes(q) && !info.cat.includes(q)) return false;
+                    }
+                    // Category filter
+                    if (catalogCatFilter && info.cat !== catalogCatFilter) return false;
+                    // Arity filter
+                    if (catalogArityFilter !== "all") {
+                      const isBin = info.bindings.split(", ").length >= 2;
+                      if (catalogArityFilter === "binary" && !isBin) return false;
+                      if (catalogArityFilter === "unary" && isBin) return false;
+                    }
+                    return true;
+                  });
+                  return (<>
+                <div className="text-sm font-semibold text-gray-600 uppercase mb-2 mt-1 border-b border-gray-200 pb-1">{group.label} ({filtered.length})</div>
+                {catalogExpanded ? (
+                  /* Expanded: 2-col grid with type notation */
+                  <div className="grid grid-cols-2 gap-1">
+                    {filtered.map(info => {
+                      const c = OP_CATEGORIES[info.cat as OpCategory];
+                      const fullName = info.prefix + info.op;
+                      const used = plan?.nodes.some(n => n.label === fullName) ?? false;
+                      const inputs = info.bindings.split(", ").map(s => s.split(":")[0].trim());
+                      const outputs = info.outputs.split(", ").map(s => s.trim());
+                      const isBinary = inputs.length >= 2;
+                      const isFlatMap = info.opType === "FLAT_MAP";
+                      const notation = isBinary
+                        ? `R[${inputs[0]}] × S[${inputs[1]}] → T[..., ${outputs.slice(0, 2).join(", ")}]`
+                        : `R[${inputs[0]}] ${isFlatMap ? "→*" : "→"} R[..., ${outputs.slice(0, 2).join(", ")}]`;
+                      return (
+                        <button key={fullName} onClick={() => {
+                            if (buildingManually) addNodeFromCatalog(info);
+                            else setSelectedOp(selectedOp?.op === info.op && selectedOp?.prefix === info.prefix ? null : info);
+                          }}
+                          className={`w-full text-left px-2.5 py-2 rounded-lg border-l-[3px] border transition-all hover:shadow-sm ${used ? "ring-1 ring-offset-1 font-bold" : ""} ${selectedOp?.op === info.op && selectedOp?.prefix === info.prefix ? "ring-1 ring-gray-400 bg-white" : ""}`}
+                          style={{ borderLeftColor: c.color, borderColor: c.color + "20", backgroundColor: c.color + "06" }}>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-sm font-mono font-bold" style={{ color: c.color }}>{info.op}</span>
+                            <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${isBinary ? "bg-orange-100 text-orange-600 border border-orange-200" : "bg-emerald-50 text-emerald-600 border border-emerald-200"}`}>
+                              {isBinary ? "Binary" : "Unary"}
+                            </span>
+                          </div>
+                          <div className="text-xs text-gray-500 mt-0.5 truncate">{info.desc}</div>
+                          <div className="text-xs font-mono text-purple-500 mt-0.5">{notation}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  /* Collapsed: compact pills with tooltip */
+                  <div className="flex flex-wrap gap-1">
+                    {filtered.map(info => {
+                      const c = OP_CATEGORIES[info.cat as OpCategory];
+                      const fullName = info.prefix + info.op;
+                      const used = plan?.nodes.some(n => n.label === fullName) ?? false;
+                      const isAutoHighlight = highlightedCatalogOp === fullName;
+                      const inputs = info.bindings.split(", ");
+                      const isBinary = inputs.length >= 2;
+                      return (
+                        <button key={fullName}
+                          onClick={() => {
+                            if (buildingManually) addNodeFromCatalog(info);
+                            else setSelectedOp(selectedOp?.op === info.op && selectedOp?.prefix === info.prefix ? null : info);
+                          }}
+                          title={`${fullName} — ${info.desc}\n${isBinary ? "Binary" : "Unary"} ${info.opType}\nIn: ${info.bindings}\nOut: ${info.outputs}`}
+                          className={`text-xs font-mono px-2 py-1 rounded border cursor-pointer transition-all hover:shadow-sm ${buildingManually ? "hover:ring-2 hover:ring-orange-300" : ""} ${used ? "ring-2 ring-offset-1 font-bold" : ""} ${selectedOp?.op === info.op && selectedOp?.prefix === info.prefix ? "ring-2 ring-gray-400" : ""} ${isAutoHighlight ? "ring-2 ring-orange-400 scale-110 shadow-md" : ""}`}
+                          style={{ borderColor: c.color + "30", backgroundColor: isAutoHighlight ? c.color + "20" : c.color + "08", color: c.color }}>
+                          {info.op}{isBinary ? "×" : ""}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                </>); })()}
               </div>
             ))}
-            {/* Operator detail */}
-            <AnimatePresence>
-              {selectedOp && (
-                <motion.div className="rounded-lg border border-gray-200 bg-white p-2 space-y-1"
-                  initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-mono font-bold" style={{ color: OP_CATEGORIES[selectedOp.cat as OpCategory].color }}>
-                      {selectedOp.prefix}{selectedOp.op}
-                    </span>
-                    <button onClick={() => setSelectedOp(null)} className="text-gray-400 hover:text-gray-600 text-xs">×</button>
-                  </div>
-                  <div className="text-xs text-gray-600">{selectedOp.desc}</div>
-                  <div className="text-xs">
-                    <span className="text-gray-400">In: </span><span className="font-mono text-gray-600">{selectedOp.bindings}</span>
-                  </div>
-                  <div className="text-xs">
-                    <span className="text-gray-400">Out: </span><span className="font-mono text-gray-600">{selectedOp.outputs}</span>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
+            {/* Selected op detail (collapsed mode only) */}
+            {!catalogExpanded && (
+              <AnimatePresence>
+                {selectedOp && (() => {
+                  const inputs = selectedOp.bindings.split(", ").map(s => s.split(":")[0].trim());
+                  const outputs = selectedOp.outputs.split(", ").map(s => s.trim());
+                  const isBinary = inputs.length >= 2;
+                  const isFlatMap = selectedOp.opType === "FLAT_MAP";
+                  const notation = isBinary
+                    ? `R[${inputs[0]}] × S[${inputs[1]}] → T[${[...inputs, ...outputs].join(", ")}]`
+                    : `R[${inputs[0]}] ${isFlatMap ? "→*" : "→"} R[${[...inputs, ...outputs].join(", ")}]`;
+                  return (
+                    <motion.div className="rounded-lg border border-gray-200 bg-white p-2 space-y-1"
+                      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-mono font-bold" style={{ color: OP_CATEGORIES[selectedOp.cat as OpCategory].color }}>
+                          {selectedOp.prefix}{selectedOp.op}
+                        </span>
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${isBinary ? "bg-orange-100 text-orange-600 border border-orange-200" : "bg-emerald-50 text-emerald-600 border border-emerald-200"}`}>
+                          {isBinary ? "Binary" : "Unary"} {selectedOp.opType}
+                        </span>
+                        <button onClick={() => setSelectedOp(null)} className="text-gray-400 hover:text-gray-600 text-xs">×</button>
+                      </div>
+                      <div className="text-xs text-gray-600">{selectedOp.desc}</div>
+                      <div className="text-[11px] font-mono text-purple-600 bg-purple-50 rounded px-1.5 py-1 border border-purple-100">
+                        {notation}
+                      </div>
+                    </motion.div>
+                  );
+                })()}
+              </AnimatePresence>
+            )}
           </motion.div>
 
           {/* Center+Right: Plan tabs + DAG */}
@@ -380,6 +571,10 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
                         className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 flex items-center gap-2">
                         <span>✏️</span> Build manually
                       </button>
+                      <button onClick={addCompetitor}
+                        className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 flex items-center gap-2 border-t border-gray-100">
+                        <span>⚔️</span> Add Competitor
+                      </button>
                     </div>
                   )}
                 </div>
@@ -390,118 +585,128 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
             {buildingManually ? (
               /* Manual build mode — React Flow with drag-to-connect */
               <div className="rounded-xl border-2 border-orange-200 bg-orange-50/20 p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <span className="text-sm font-semibold text-orange-600">Manual Plan Builder</span>
-                    <span className="text-xs text-gray-500 ml-2">
-                      Drag between node handles to connect. Click a node to edit bindings.
-                    </span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-base font-semibold text-orange-600 flex-shrink-0">Manual Plan Builder</span>
+                    <span className="text-xs text-gray-400">Click catalog to add, drag handles to connect</span>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex gap-2 flex-shrink-0">
                     <button onClick={() => setBuildingManually(false)}
-                      className="px-3 py-1 text-xs rounded-md border border-gray-300 text-gray-500 hover:text-gray-700">Cancel</button>
+                      className="px-3 py-1 text-xs rounded-md border border-gray-300 text-gray-500 hover:text-gray-700 whitespace-nowrap">Cancel</button>
                     <button onClick={finishManualBuild} disabled={customNodes.length === 0}
-                      className="px-3 py-1 text-xs rounded-md bg-orange-500 text-white hover:bg-orange-600 disabled:opacity-40">Save Plan</button>
+                      className="px-3 py-1 text-xs rounded-md bg-orange-500 text-white hover:bg-orange-600 disabled:opacity-40 whitespace-nowrap">Save Plan</button>
                   </div>
                 </div>
                 {customNodes.length === 0 ? (
                   <div className="text-center py-8 text-sm text-gray-400">Click operators in the catalog on the left to add nodes</div>
-                ) : (
-                  <div className="flex gap-3">
-                    {/* DAG — React Flow editable */}
-                    <div className="flex-1">
-                      <FlowDag
-                        dagNodes={customNodes}
-                        dagEdges={customEdges}
-                        editable={true}
-                        onNodeClick={handleManualNodeClick}
-                        onConnect={handleManualConnect}
-                        selectedNodeId={editingNodeId}
-                        height={380}
-                      />
-                      {/* Node chips with delete */}
-                      <div className="flex flex-wrap gap-1 mt-2">
-                        {customNodes.map(n => {
-                          const cat = OP_CATEGORIES[n.category as OpCategory];
-                          const isEditing = editingNodeId === n.id;
-                          return (
-                            <span key={n.id} className={`text-xs font-mono px-2 py-0.5 rounded border flex items-center gap-1 cursor-pointer ${isEditing ? "ring-2 ring-orange-400" : ""}`}
-                              style={{ borderColor: cat.color + "40", color: cat.color, backgroundColor: cat.color + "08" }}
-                              onClick={() => setEditingNodeId(isEditing ? null : n.id)}>
-                              {n.label}
-                              <button onClick={(e) => { e.stopPropagation(); removeCustomNode(n.id); }} className="hover:text-red-500" title="Delete">×</button>
-                            </span>
-                          );
-                        })}
+                ) : (<>
+                  <div>
+                    <FlowDag
+                      dagNodes={customNodes}
+                      dagEdges={customEdges}
+                      editable={true}
+                      onNodeClick={handleManualNodeClick}
+                      onConnect={handleManualConnect}
+                      selectedNodeId={editingNodeId}
+                      height={380}
+                    />
+                    {/* Node chips with delete */}
+                    <div className="flex flex-wrap gap-1 mt-2">
+                      {customNodes.map(n => {
+                        const cat = OP_CATEGORIES[n.category as OpCategory];
+                        return (
+                          <span key={n.id} className="text-xs font-mono px-2 py-0.5 rounded border flex items-center gap-1"
+                            style={{ borderColor: cat.color + "40", color: cat.color, backgroundColor: cat.color + "08" }}>
+                            {n.label}
+                            <button onClick={() => removeCustomNode(n.id)} className="hover:text-red-500" title="Delete">×</button>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* SCAN table picker popup */}
+                  <AnimatePresence>
+                    {pendingScan && (
+                      <motion.div className="fixed inset-0 z-50 flex items-center justify-center bg-black/20"
+                        initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+                        onClick={() => setPendingScan(false)}>
+                        <motion.div className="bg-white rounded-xl border border-gray-200 shadow-xl p-4 max-w-xs w-full mx-4"
+                          initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }}
+                          onClick={e => e.stopPropagation()}>
+                          <div className="text-sm font-semibold text-gray-800 mb-3">Select Table to Scan</div>
+                          <div className="space-y-1.5">
+                            {TABLES.map(t => (
+                              <button key={t} onClick={() => addScanNode(t)}
+                                className="w-full text-left px-3 py-2.5 text-sm font-mono rounded-lg border border-gray-200 hover:border-blue-300 hover:bg-blue-50 transition-all">
+                                {t}
+                              </button>
+                            ))}
+                          </div>
+                        </motion.div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
+                  {/* Const value popup */}
+                  {pendingConst && (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/20"
+                      onClick={() => setPendingConst(false)}>
+                      <div className="bg-white rounded-xl border border-gray-200 shadow-xl p-4 max-w-xs w-full mx-4"
+                        onClick={e => e.stopPropagation()}>
+                        <div className="text-sm font-semibold text-gray-800 mb-3">Enter Constant Value</div>
+                        <input type="text" value={constValue} onChange={e => setConstValue(e.target.value)}
+                          onKeyDown={e => { if (e.key === "Enter") addConstNode(); }}
+                          placeholder='e.g., "shoe, sandal, boot"'
+                          className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-gray-200 outline-none focus:border-orange-300 mb-3" autoFocus />
+                        <button onClick={addConstNode} disabled={!constValue.trim()}
+                          className="w-full py-2 rounded-lg bg-orange-500 text-white text-sm font-medium hover:bg-orange-600 disabled:opacity-40 transition-colors">
+                          Add Constant
+                        </button>
                       </div>
                     </div>
+                  )}
 
-                    {/* Right: Binding editor */}
-                    {editingNodeId && (() => {
-                      const node = customNodes.find(n => n.id === editingNodeId);
-                      if (!node) return null;
+                  {/* Column picker popup */}
+                  <AnimatePresence>
+                    {pendingConnect && (() => {
+                      const srcNode = customNodes.find(n => n.id === pendingConnect.source);
+                      const tgtNode = customNodes.find(n => n.id === pendingConnect.target);
                       const allOps = [...TEXT_OPS, ...IMG_OPS];
-                      const opInfo = allOps.find(o => node.label === o.prefix + o.op);
-                      const incomingEdges = customEdges.filter(e => e.target === editingNodeId);
-                      const sourceNodes = incomingEdges.map(e => customNodes.find(n => n.id === e.source)).filter(Boolean);
-                      const bindings = nodeBindings[editingNodeId] || {};
-
-                      // Upstream outputs + dataset columns as available binding sources
-                      const upstreamCols: string[] = [];
-                      sourceNodes.forEach(src => {
-                        if (!src) return;
-                        const srcOp = allOps.find(o => src.label === o.prefix + o.op);
-                        if (srcOp) srcOp.outputs.split(", ").forEach(c => upstreamCols.push(c.trim()));
-                      });
-                      // Add dataset columns for root nodes
-                      const datasetCols = ["productDescriptors", "brandName", "articleType", "baseColour", "price", "images", "filename"];
-                      const allCols = Array.from(new Set([...upstreamCols, ...datasetCols]));
-
+                      const srcOp = srcNode ? allOps.find(o => srcNode.label === o.prefix + o.op) : null;
+                      const srcOutputs = srcOp ? srcOp.outputs.split(", ").map(s => s.trim()) : [];
+                      const datasetCols = ["productDescriptors", "brandName", "articleType", "baseColour", "images", "filename"];
+                      const cols = srcOutputs.length > 0 ? srcOutputs : datasetCols;
                       return (
-                        <motion.div className="w-56 rounded-lg border border-orange-200 bg-white p-3 space-y-2"
-                          initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} key={editingNodeId}>
-                          <div className="flex items-center justify-between">
-                            <span className="text-sm font-mono font-bold text-orange-600">{node.label}</span>
-                            <button onClick={() => setEditingNodeId(null)} className="text-gray-400 hover:text-gray-600 text-xs">×</button>
-                          </div>
-                          {opInfo && (
-                            <>
-                              <div className="text-xs text-gray-500">{opInfo.desc}</div>
-                              <div>
-                                <div className="text-xs text-gray-400 font-medium mb-1">Input Bindings</div>
-                                {opInfo.bindings.split(", ").map(slot => {
-                                  const slotName = slot.split(":")[0].trim();
-                                  const val = bindings[slotName] || "";
-                                  return (
-                                    <div key={slotName} className="flex items-center gap-1 mb-1">
-                                      <span className="text-xs font-mono text-gray-600 w-14">{slotName}:</span>
-                                      <select value={val}
-                                        onChange={e => setNodeBindings(prev => ({
-                                          ...prev, [editingNodeId]: { ...prev[editingNodeId], [slotName]: e.target.value }
-                                        }))}
-                                        className={`flex-1 px-1 py-0.5 rounded border text-xs outline-none bg-white transition-colors ${val ? "border-orange-300 bg-orange-50/50" : "border-gray-200"}`}>
-                                        <option value="">-- select --</option>
-                                        {allCols.map(c => <option key={c} value={c}>{c}</option>)}
-                                      </select>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                              <div>
-                                <div className="text-xs text-gray-400 font-medium mb-0.5">Outputs</div>
-                                <div className="text-xs font-mono text-gray-500">{opInfo.outputs}</div>
-                              </div>
-                            </>
-                          )}
-                          {!opInfo && <div className="text-xs text-gray-400 italic">No binding info available</div>}
-                          <div className="text-xs text-gray-400">
-                            Sources: {sourceNodes.map(s => s?.label).join(", ") || "dataset"}
-                          </div>
+                        <motion.div className="fixed inset-0 z-50 flex items-center justify-center bg-black/20"
+                          initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+                          onClick={() => setPendingConnect(null)}>
+                          <motion.div className="bg-white rounded-xl border border-gray-200 shadow-xl p-4 max-w-xs w-full mx-4"
+                            initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }}
+                            onClick={e => e.stopPropagation()}>
+                            <div className="text-sm font-semibold text-gray-800 mb-1">Select Column</div>
+                            <div className="text-xs text-gray-500 mb-3">
+                              {srcNode?.label} → {tgtNode?.label}
+                            </div>
+                            <div className="space-y-1">
+                              {cols.map(col => {
+                                const highlighted = autoHighlightCol === col;
+                                return (
+                                  <button key={col} onClick={() => { finishConnect(col); setAutoHighlightCol(null); }}
+                                    className={`w-full text-left px-3 py-2 text-sm font-mono rounded-lg border transition-all ${
+                                      highlighted ? "border-orange-400 bg-orange-100 scale-[1.02] shadow-sm" : "border-gray-200 hover:border-orange-300 hover:bg-orange-50"
+                                    }`}>
+                                    {col}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </motion.div>
                         </motion.div>
                       );
                     })()}
-                  </div>
-                )}
+                  </AnimatePresence>
+                </>)}
               </div>
             ) : allPlanIds.length === 0 ? (
               <div className="rounded-xl border-2 border-dashed border-gray-300 bg-gray-50/30 p-8 flex flex-col items-center justify-center h-48 relative">
@@ -525,73 +730,29 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
                   initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
                   transition={{ duration: 0.2 }}>
                   <div className="text-sm text-gray-600 mb-2">{plan.description}</div>
-                  <div className="flex gap-3">
-                    {/* DAG — React Flow read-only */}
-                    <div className={`${selectedDagNode ? "flex-1" : "w-full"} transition-all`}>
-                      <FlowDag
-                        dagNodes={plan.nodes}
-                        dagEdges={plan.edges}
-                        onNodeClick={(id) => setSelectedDagNode(selectedDagNode === id ? null : id)}
-                        selectedNodeId={selectedDagNode}
-                        height={380}
-                      />
-                      {/* Refine button */}
-                      <div className="flex items-center gap-2 mt-2">
-                        <button onClick={() => refinePlan(selectedPlan)}
-                          disabled={refining !== null}
-                          className={`px-3 py-1.5 text-xs rounded-md border transition-all flex items-center gap-1.5 ${
-                            refining === selectedPlan
-                              ? "border-purple-300 bg-purple-50 text-purple-500"
-                              : "border-gray-300 text-gray-500 hover:border-purple-300 hover:text-purple-600 hover:bg-purple-50/50"
-                          } disabled:opacity-50`}>
-                          {refining === selectedPlan ? (
-                            <>
-                              <span className="w-3 h-3 rounded-full border-2 border-purple-300 border-t-purple-500 animate-spin" />
-                              Refining...
-                            </>
-                          ) : (
-                            <>Refine with LLM</>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Node detail (right side) */}
-                    <AnimatePresence>
-                      {selectedDagNode && (() => {
-                        const node = plan.nodes.find(n => n.id === selectedDagNode);
-                        if (!node) return null;
-                        const allOps = [...TEXT_OPS, ...IMG_OPS];
-                        const opInfo = allOps.find(o => o.prefix + o.op === node.label);
-                        const cat = OP_CATEGORIES[node.category as OpCategory];
-                        return (
-                          <motion.div className="w-56 flex-shrink-0 rounded-xl border p-4 space-y-2"
-                            style={{ borderColor: cat.color + "30", backgroundColor: cat.color + "04" }}
-                            initial={{ opacity: 0, x: 20, width: 0 }} animate={{ opacity: 1, x: 0, width: 224 }} exit={{ opacity: 0, x: 20, width: 0 }}>
-                            <div className="flex items-center justify-between">
-                              <span className="text-base font-mono font-bold" style={{ color: cat.color }}>{node.label}</span>
-                              <button onClick={() => setSelectedDagNode(null)} className="text-gray-400 hover:text-gray-600">×</button>
-                            </div>
-                            <div className="text-sm text-gray-600">{node.desc}</div>
-                            {opInfo ? (
-                              <div className="space-y-2 text-sm">
-                                <div>
-                                  <div className="text-gray-400 font-medium text-xs mb-0.5">Bindings</div>
-                                  <div className="font-mono text-gray-700 bg-white rounded px-2 py-1.5 border border-gray-100 text-xs">{opInfo.bindings}</div>
-                                </div>
-                                <div>
-                                  <div className="text-gray-400 font-medium text-xs mb-0.5">Outputs</div>
-                                  <div className="font-mono text-gray-700 bg-white rounded px-2 py-1.5 border border-gray-100 text-xs">{opInfo.outputs}</div>
-                                </div>
-                                <div className="text-xs text-gray-400">{opInfo.opType}</div>
-                              </div>
-                            ) : (
-                              <div className="text-sm text-gray-400 italic">Task-agnostic operator</div>
-                            )}
-                          </motion.div>
-                        );
-                      })()}
-                    </AnimatePresence>
+                  <div>
+                    <FlowDag
+                      dagNodes={plan.nodes}
+                      dagEdges={plan.edges}
+                      height={380}
+                    />
+                    {/* Refine button */}
+                    <button onClick={() => refinePlan(selectedPlan)}
+                      disabled={refining !== null}
+                      className={`w-full mt-2 py-2 text-sm rounded-lg border transition-all flex items-center justify-center gap-2 ${
+                        refining === selectedPlan
+                          ? "border-purple-300 bg-purple-50 text-purple-500"
+                          : "border-gray-300 text-gray-500 hover:border-purple-300 hover:text-purple-600 hover:bg-purple-50/50"
+                      } disabled:opacity-50`}>
+                      {refining === selectedPlan ? (
+                        <>
+                          <span className="w-4 h-4 rounded-full border-2 border-purple-300 border-t-purple-500 animate-spin" />
+                          Refining...
+                        </>
+                      ) : (
+                        <>Refine with LLM</>
+                      )}
+                    </button>
                   </div>
                 </motion.div>
               </AnimatePresence>

@@ -227,9 +227,9 @@ export default function D1Data({ onNext }: { onNext?: () => void }) {
 
   return (
     <div className="flex flex-col items-center justify-center h-full px-6">
-      <div className="max-w-6xl w-full space-y-4">
-        <motion.div className="text-center" {...fade(0)}>
-          <h1 className="text-5xl font-bold tracking-tight text-gray-900">Dataset</h1>
+      <div className="max-w-7xl w-full space-y-4">
+        <motion.div {...fade(0)}>
+          <h1 className="text-4xl font-bold tracking-tight text-gray-900 text-center">Dataset</h1>
         </motion.div>
 
         {/* Dataset selector */}
