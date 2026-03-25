@@ -64,7 +64,7 @@ export const PLANS: Record<string, PlanDef> = {
     id: 'planB',
     name: 'Plan B',
     subtitle: 'Summary + Caption + TextSim',
-    description: 'Summarize description and caption the image, then compare both as clean text via semantic similarity.',
+    description: 'Both sides to clean text — summarize description, caption image, then compare via text similarity.',
     qualityBadge: '0.80',
     costBadge: '$0.62',
     latencyBadge: '45s',
@@ -135,9 +135,9 @@ export function getActivePlans(): Record<string, PlanDef> {
 
 // ─── Shared physical compilation state ───────────────────────────────────────
 export interface PhysicalState {
-  disabledBackends: Record<string, Set<number>>; // opLabel → disabled backend indices
-  selectedImpl: Record<string, number>;           // competitor opLabel → chosen backend index
-  generatedRouters: Record<string, boolean>;       // opLabel → router generated
+  disabledBackends: Record<string, Set<number>>; // planId:opLabel → disabled backend indices
+  selectedImpl: Record<string, number>;           // planId:opLabel → chosen backend index
+  generatedRouters: Record<string, boolean>;       // planId:opLabel → router generated
 }
 
 let _physicalState: PhysicalState = {
@@ -432,8 +432,8 @@ export const OPERATOR_ROUTERS: Record<string, OperatorRouter> = {
     backends: [
       { name: 'LLM-based', role: 'general_purpose', model: 'GPT-4V', cost: '$0.060', color: '#ff453a', desc: 'LLM evaluates each pair end-to-end', code: '"Does this description match this image? Rate 0-1."' },
       { name: 'Embedding-based', role: 'specialized', model: 'openai/clip-vit-large-patch14', cost: '$0.002', color: '#ff9f0a', desc: 'Cross-modal embedding similarity', code: 'score = cosine(clip_text(desc), clip_image(img))' },
-      { name: 'LLM-Cascades', role: 'composite', model: 'LLM chain with early-stop', cost: '$0.025', color: '#0071e3', desc: 'Sequential LLM calls with early termination on confident results', code: 'if llm_quick(pair) > 0.9: accept\nelif llm_quick(pair) < 0.1: reject\nelse: llm_full(pair)' },
-      { name: 'LLM-Embedding-Cascades', role: 'composite', model: 'CLIP → GPT-4V fallback', cost: '$0.015', color: '#5856d6', desc: 'Embedding pre-filter + LLM verification for uncertain pairs', code: 'if clip_score > 0.8: accept\nelif clip_score < 0.3: reject\nelse: gpt4v_verify(desc, img)' },
+      { name: 'LLM-Cascades', role: 'composite', model: 'LLM chain with early-stop', cost: '$0.025', color: '#0071e3', desc: 'Sequential LLM calls with early termination on confident results', code: 'if llm_quick(pair) > θ₁: accept\nelif llm_quick(pair) < θ₂: reject\nelse: llm_full(pair)\n# θ₁, θ₂ determined by optimization' },
+      { name: 'LLM-Embedding-Cascades', role: 'composite', model: 'CLIP → GPT-4V fallback', cost: '$0.015', color: '#5856d6', desc: 'Embedding pre-filter + LLM verification for uncertain pairs', code: 'if clip_score > θ₁: accept\nelif clip_score < θ₂: reject\nelse: gpt4v_verify(desc, img)\n# θ₁, θ₂ determined by optimization' },
     ],
     samples: [
       { text: 'Obvious match', score: 0.95, label: 'Easy → CLIP' },
@@ -448,8 +448,8 @@ export const OPERATOR_ROUTERS: Record<string, OperatorRouter> = {
     backends: [
       { name: 'LLM-based', role: 'general_purpose', model: 'GPT-4V', cost: '$0.030', color: '#ff453a', desc: 'LLM evaluates each row end-to-end', code: '"Does this row match the condition? Yes/No."' },
       { name: 'Embedding-based', role: 'specialized', model: 'openai/clip-vit-large-patch14', cost: '$0.001', color: '#ff9f0a', desc: 'Zero-shot classification via embeddings', code: 'score = clip_classify(input, [condition, "not " + condition])' },
-      { name: 'LLM-Cascades', role: 'composite', model: 'LLM chain with early-stop', cost: '$0.012', color: '#0071e3', desc: 'Sequential LLM calls with early termination', code: 'if llm_quick(row) > 0.9: accept\nelse: llm_full(row)' },
-      { name: 'LLM-Embedding-Cascades', role: 'composite', model: 'CLIP → GPT-4V fallback', cost: '$0.008', color: '#5856d6', desc: 'Embedding pre-filter + LLM for uncertain rows', code: 'if clip_score > 0.8: accept\nelse: gpt4v_verify(row)' },
+      { name: 'LLM-Cascades', role: 'composite', model: 'LLM chain with early-stop', cost: '$0.012', color: '#0071e3', desc: 'Sequential LLM calls with early termination', code: 'if llm_quick(row) > θ₁: accept\nelse: llm_full(row)\n# θ₁ determined by optimization' },
+      { name: 'LLM-Embedding-Cascades', role: 'composite', model: 'CLIP → GPT-4V fallback', cost: '$0.008', color: '#5856d6', desc: 'Embedding pre-filter + LLM for uncertain rows', code: 'if clip_score > θ₁: accept\nelse: gpt4v_verify(row)\n# θ₁ determined by optimization' },
     ],
     samples: [
       { text: 'Clear match', score: 0.92, label: 'Easy → CLIP' },

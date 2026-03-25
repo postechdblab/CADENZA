@@ -58,8 +58,9 @@ function BackendList({ router, expandedBackend, setExpandedBackend, disabledBack
 export default function D3Physical({ onNext }: { onNext?: () => void }) {
   const planIds = getActivePlanIds();
   const allPlans = getActivePlans();
-  const [selectedPlanId, setSelectedPlanId] = useState(planIds[0] || "planA");
+  const [selectedPlanId, setSelectedPlanId] = useState(planIds[0] || "");
   const [selectedOp, setSelectedOp] = useState<string | null>(null);
+  const [selectedOpPerPlan, setSelectedOpPerPlan] = useState<Record<string, string | null>>({});
   const [expandedBackend, setExpandedBackend] = useState<number | null>(null);
   const [disabledMap, setDisabledMap] = useState<Record<string, Set<number>>>({});
   const [generatingRouter, setGeneratingRouter] = useState(false);
@@ -71,6 +72,8 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
   const plan = allPlans[selectedPlanId] || PLANS[selectedPlanId];
   const router = selectedOp ? OPERATOR_ROUTERS[selectedOp] : null;
   const isCompetitorOp = selectedOp === "SemJoin" || selectedOp === "SemFilter";
+  // Key scoped to current plan to avoid cross-plan state sharing
+  const stateKey = (op: string) => `${selectedPlanId}:${op}`;
 
   // Sync physical state to shared store
   useEffect(() => {
@@ -79,21 +82,23 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
 
   const toggleBackend = (i: number) => {
     if (!selectedOp) return;
+    const key = stateKey(selectedOp);
     setDisabledMap(prev => {
-      const current = new Set(prev[selectedOp] || []);
+      const current = new Set(prev[key] || []);
       if (current.has(i)) current.delete(i);
       else current.add(i);
-      return { ...prev, [selectedOp]: current };
+      return { ...prev, [key]: current };
     });
   };
 
   const toggleFeature = (i: number) => {
     if (!selectedOp) return;
+    const key = stateKey(selectedOp);
     setDisabledFeatures(prev => {
-      const current = new Set(prev[selectedOp] || []);
+      const current = new Set(prev[key] || []);
       if (current.has(i)) current.delete(i);
       else current.add(i);
-      return { ...prev, [selectedOp]: current };
+      return { ...prev, [key]: current };
     });
   };
 
@@ -101,7 +106,7 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
     if (!selectedOp || generatingRouter) return;
     setGeneratingRouter(true);
     setTimeout(() => {
-      setGeneratedRouters(prev => ({ ...prev, [selectedOp!]: true }));
+      setGeneratedRouters(prev => ({ ...prev, [stateKey(selectedOp!)]: true }));
       setGeneratingRouter(false);
     }, 1200);
   };
@@ -111,7 +116,9 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
     if (!node) return;
     const hasRouter = !NON_ROUTABLE_OPS.has(node.label) && OPERATOR_ROUTERS[node.label];
     if (hasRouter) {
-      setSelectedOp(selectedOp === node.label ? null : node.label);
+      const newOp = selectedOp === node.label ? null : node.label;
+      setSelectedOp(newOp);
+      setSelectedOpPerPlan(prev => ({ ...prev, [selectedPlanId]: newOp }));
       setExpandedBackend(null);
     }
   };
@@ -131,13 +138,25 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
           <h1 className="text-4xl font-bold tracking-tight text-gray-900 text-center">Physical Plans</h1>
         </motion.div>
 
+        {planIds.length === 0 && (
+          <div className="rounded-xl border-2 border-dashed border-gray-300 bg-gray-50/30 p-8 text-center text-base text-gray-400">
+            No plans yet — create plans in the Logical Plans step first.
+          </div>
+        )}
+
         {/* Plan tabs */}
-        <div className="flex gap-2">
+        {planIds.length > 0 && <div className="flex gap-2">
           {planIds.map(pid => {
             const p = allPlans[pid];
             if (!p) return null;
             return (
-              <button key={pid} onClick={() => { setSelectedPlanId(pid); setSelectedOp(null); setExpandedBackend(null); }}
+              <button key={pid} onClick={() => {
+                  // Save current op selection before switching
+                  if (selectedOp) setSelectedOpPerPlan(prev => ({ ...prev, [selectedPlanId]: selectedOp }));
+                  setSelectedPlanId(pid);
+                  setSelectedOp(selectedOpPerPlan[pid] ?? null);
+                  setExpandedBackend(null);
+                }}
                 className={`px-4 py-2 text-base rounded-md border transition-all ${
                   selectedPlanId === pid
                     ? "border-[#0071e3]/40 bg-[#0071e3]/10 text-[#0071e3] font-medium"
@@ -147,9 +166,9 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
               </button>
             );
           })}
-        </div>
+        </div>}
 
-        <div className="flex gap-4">
+        {planIds.length > 0 && plan && <div className="flex gap-4">
           {/* Left: Plan DAG */}
           <div className="w-80 flex-shrink-0 space-y-2">
             <div className="text-sm text-gray-400">Click an operator node to inspect its backends</div>
@@ -184,9 +203,9 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
                   <div className="text-sm text-gray-500">Select a physical implementation:</div>
                   <div className="space-y-2 max-h-80 overflow-y-auto">
                     {router.backends.map((b, i) => {
-                      const chosen = (selectedImpl[selectedOp!] ?? 0) === i;
+                      const chosen = (selectedImpl[stateKey(selectedOp!)] ?? 0) === i;
                       return (
-                        <button key={i} onClick={() => setSelectedImpl(prev => ({ ...prev, [selectedOp!]: i }))}
+                        <button key={i} onClick={() => setSelectedImpl(prev => ({ ...prev, [stateKey(selectedOp!)]: i }))}
                           className={`w-full text-left rounded-lg border p-3.5 transition-all ${
                             chosen ? "border-[#0071e3] bg-[#0071e3]/5 ring-1 ring-[#0071e3]/30" : "border-gray-200 hover:border-gray-300"
                           }`}>
@@ -221,7 +240,7 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
                   <div className="flex items-stretch gap-2">
                     {/* Left: Router */}
                     <div className="w-72 flex-shrink-0 flex flex-col justify-center">
-                      {!generatedRouters[selectedOp!] ? (
+                      {!generatedRouters[stateKey(selectedOp!)] ? (
                         <div className="rounded-lg border-2 border-dashed border-purple-200 bg-purple-50/30 p-8 flex flex-col items-center justify-center gap-3 my-4">
                           <div className="text-sm text-purple-400">No router yet</div>
                           <button onClick={generateRouter} disabled={generatingRouter}
@@ -243,7 +262,7 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
                           <div className="space-y-1.5">
                             <div className="text-xs text-gray-400 font-medium">Features</div>
                             {router.feature !== "N/A" && router.feature.split(" · ").map((feat, i) => {
-                              const off = (disabledFeatures[selectedOp!] || new Set()).has(i);
+                              const off = (disabledFeatures[stateKey(selectedOp!)] || new Set()).has(i);
                               return (
                                 <div key={feat} className={`flex items-center justify-between px-2.5 py-1.5 rounded-md border transition-all ${off ? "border-gray-200 bg-gray-50 opacity-50" : "border-purple-200 bg-white"}`}>
                                   <span className={`text-xs font-mono ${off ? "text-gray-400 line-through" : "text-gray-700"}`}>{feat}</span>
@@ -261,8 +280,8 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
                             <code className="text-xs font-mono text-gray-600 whitespace-pre-wrap leading-relaxed">{
                               (() => {
                                 const feats = router.feature.split(" · ");
-                                const active = feats.filter((_, i) => !(disabledFeatures[selectedOp!] || new Set()).has(i));
-                                const enabledBackends = router.backends.filter((_, i) => !(disabledMap[selectedOp!] || new Set()).has(i));
+                                const active = feats.filter((_, i) => !(disabledFeatures[stateKey(selectedOp!)] || new Set()).has(i));
+                                const enabledBackends = router.backends.filter((_, i) => !(disabledMap[stateKey(selectedOp!)] || new Set()).has(i));
                                 if (active.length === 0) return "# No features selected";
                                 const lines = [`def router_fn(row):`, `  score = f(${active.join(", ")})`];
                                 enabledBackends.forEach((b, i) => {
@@ -279,12 +298,12 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
                     </div>
 
                     {/* Middle: SVG connection lines */}
-                    {generatedRouters[selectedOp!] && (
+                    {generatedRouters[stateKey(selectedOp!)] && (
                       <div className="w-16 flex-shrink-0 relative">
                         <svg className="w-full h-full" preserveAspectRatio="none">
                           {router.backends.map((b, i) => {
                             const n = router.backends.length;
-                            const off = (disabledMap[selectedOp!] || new Set()).has(i);
+                            const off = (disabledMap[stateKey(selectedOp!)] || new Set()).has(i);
                             // Fan out from center-left to evenly spaced points on right
                             const yPct = n === 1 ? 50 : (15 + (i / (n - 1)) * 70);
                             return (
@@ -306,7 +325,7 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
                         router={router}
                         expandedBackend={expandedBackend}
                         setExpandedBackend={setExpandedBackend}
-                        disabledBackends={disabledMap[selectedOp!] || new Set()}
+                        disabledBackends={disabledMap[stateKey(selectedOp!)] || new Set()}
                         toggleBackend={toggleBackend}
                       />
                     </div>
@@ -315,7 +334,7 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
               )}
             </AnimatePresence>
           </div>
-        </div>
+        </div>}
 
         <div className="flex justify-center pt-2">
           <motion.button onClick={onNext}

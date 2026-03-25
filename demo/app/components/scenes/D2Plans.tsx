@@ -118,12 +118,14 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
     setEditingNodeId(null);
   };
 
+  const [competitorCount, setCompetitorCount] = useState(0);
+
   const addCompetitor = () => {
     setShowAddMenu(false);
-    const planId = `competitor_${customPlanCount}`;
+    const planId = `competitor_${competitorCount}`;
     const plan: PlanDef = {
       id: planId,
-      name: "Baseline",
+      name: `Baseline ${competitorCount + 1}`,
       subtitle: "Single Operator",
       description: "No decomposition — applies a single SemJoin operator.",
       qualityBadge: "0.92", costBadge: "$0.12", latencyBadge: "6.0s",
@@ -138,7 +140,7 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
       ],
     };
     setCustomPlans(prev => ({ ...prev, [planId]: plan }));
-    setCustomPlanCount(c => c + 1);
+    setCompetitorCount(c => c + 1);
     setSelectedPlan(planId);
   };
 
@@ -230,7 +232,7 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
       id: planId,
       name: `Custom ${customPlanCount + 1}`,
       subtitle: "User-defined plan",
-      description: "Manually constructed operator DAG.",
+      description: "Manually constructed operator DAG. May have issues — try Refine with LLM to fix.",
       qualityBadge: "?", costBadge: "?", latencyBadge: "?",
       nodes: customNodes,
       edges: customEdges,
@@ -255,10 +257,8 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
         setSelectedPlan("planA");
         // Show changelog popup
         setRefineLog([
-          "+ Added SCAN(desc), SCAN(images) input nodes",
-          "+ Added OpTextSum to clean HTML noise before embedding",
-          "~ Replaced OpTextSim → OpImgSim (cross-modal similarity)",
-          "+ Added σ sim≥λ threshold filter",
+          "+ Added SCAN(desc), SCAN(images) as input sources",
+          "+ Added σ sim≥λ threshold filter at output",
         ]);
       }
       setRefining(null);
@@ -279,31 +279,40 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
     if (!buildingManually || autoPlayRan.current) return;
     autoPlayRan.current = true;
 
-    const node1: DagNode = { id: "w_txt_embed", label: "OpTextEmbed", category: "latent",      desc: "Embed description into vector" };
-    const node2: DagNode = { id: "w_img_embed", label: "OpImgEmbed",  category: "latent",      desc: "Embed image into vector" };
-    const node3: DagNode = { id: "w_txt_sim",   label: "OpTextSim",   category: "associative", desc: "Text-to-text similarity" };
+    // Wrong plan: correct operators but missing SCAN inputs and σ threshold
+    const node1: DagNode = { id: "w_sum",       label: "OpTextSum",   category: "generative",  desc: "Summarize HTML description" };
+    const node2: DagNode = { id: "w_txt_embed", label: "OpTextEmbed", category: "latent",      desc: "Embed summary into vector" };
+    const node3: DagNode = { id: "w_img_embed", label: "OpImgEmbed",  category: "latent",      desc: "Embed image into vector" };
+    const node4: DagNode = { id: "w_sim",       label: "OpImgSim",    category: "associative", desc: "Cross-modal similarity in CLIP space" };
 
     const timers = autoPlayTimers.current;
     const t = (ms: number, fn: () => void) => { timers.push(setTimeout(fn, ms)); };
 
     // 1. Add nodes one by one with catalog highlight
-    t(400, () => setHighlightedCatalogOp("OpTextEmbed"));
+    t(400, () => setHighlightedCatalogOp("OpTextSum"));
     t(700, () => { setCustomNodes(prev => [...prev, node1]); setHighlightedCatalogOp(null); });
 
-    t(1100, () => setHighlightedCatalogOp("OpImgEmbed"));
+    t(1100, () => setHighlightedCatalogOp("OpTextEmbed"));
     t(1400, () => { setCustomNodes(prev => [...prev, node2]); setHighlightedCatalogOp(null); });
 
-    t(1800, () => setHighlightedCatalogOp("OpTextSim"));
+    t(1800, () => setHighlightedCatalogOp("OpImgEmbed"));
     t(2100, () => { setCustomNodes(prev => [...prev, node3]); setHighlightedCatalogOp(null); });
 
-    // 2. Connect edges — show column picker popup → highlight → select
-    t(2800, () => setPendingConnect({ source: "w_txt_embed", target: "w_txt_sim" }));
-    t(3200, () => setAutoHighlightCol("vector"));
-    t(3600, () => { finishConnect("vector"); setAutoHighlightCol(null); });
+    t(2500, () => setHighlightedCatalogOp("OpImgSim"));
+    t(2800, () => { setCustomNodes(prev => [...prev, node4]); setHighlightedCatalogOp(null); });
 
-    t(4100, () => setPendingConnect({ source: "w_img_embed", target: "w_txt_sim" }));
-    t(4500, () => setAutoHighlightCol("vector"));
-    t(4900, () => { finishConnect("vector"); setAutoHighlightCol(null); });
+    // 2. Connect edges
+    t(3400, () => setPendingConnect({ source: "w_sum", target: "w_txt_embed" }));
+    t(3700, () => setAutoHighlightCol("summary"));
+    t(4000, () => { finishConnect("summary"); setAutoHighlightCol(null); });
+
+    t(4400, () => setPendingConnect({ source: "w_txt_embed", target: "w_sim" }));
+    t(4700, () => setAutoHighlightCol("vector"));
+    t(5000, () => { finishConnect("vector"); setAutoHighlightCol(null); });
+
+    t(5400, () => setPendingConnect({ source: "w_img_embed", target: "w_sim" }));
+    t(5700, () => setAutoHighlightCol("vector"));
+    t(6000, () => { finishConnect("vector"); setAutoHighlightCol(null); });
 
     // Auto-play stops here — user clicks Save Plan, Refine, Generate manually
 
@@ -561,12 +570,13 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
                   </button>
                   {showAddMenu && (
                     <div className="absolute top-full mt-1 right-0 bg-white rounded-lg border border-gray-200 shadow-lg z-10 w-44 py-1">
-                      {revealedCount < PLAN_ORDER.length && (
-                        <button onClick={addPlanLLM}
-                          className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 flex items-center gap-2">
-                          <span>🤖</span> Generate by LLM
-                        </button>
-                      )}
+                      <button onClick={() => {
+                          if (revealedCount >= PLAN_ORDER.length) { alert("No more plans available to generate."); setShowAddMenu(false); }
+                          else addPlanLLM();
+                        }}
+                        className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 flex items-center gap-2">
+                        <span>🤖</span> Generate by LLM
+                      </button>
                       <button onClick={startManualBuild}
                         className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 flex items-center gap-2">
                         <span>✏️</span> Build manually
@@ -712,12 +722,10 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
               <div className="rounded-xl border-2 border-dashed border-gray-300 bg-gray-50/30 p-8 flex flex-col items-center justify-center h-48 relative">
                 <div className="text-base text-gray-400 mb-4">No logical plans yet</div>
                 <div className="flex gap-3">
-                  {revealedCount < PLAN_ORDER.length && (
-                    <button onClick={addPlanLLM}
-                      className="px-5 py-2.5 rounded-lg bg-[#0071e3] text-white text-sm font-medium hover:bg-[#0077ed] transition-colors flex items-center gap-2">
-                      Generate by LLM
-                    </button>
-                  )}
+                  <button onClick={addPlanLLM}
+                    className="px-5 py-2.5 rounded-lg bg-[#0071e3] text-white text-sm font-medium hover:bg-[#0077ed] transition-colors flex items-center gap-2">
+                    Generate by LLM
+                  </button>
                   <button onClick={startManualBuild}
                     className="px-5 py-2.5 rounded-lg border border-gray-300 text-gray-600 text-sm font-medium hover:border-gray-400 hover:bg-gray-50 transition-colors flex items-center gap-2">
                     Build manually

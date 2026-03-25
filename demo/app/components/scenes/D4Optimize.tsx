@@ -20,42 +20,55 @@ function generateTrials(planId: string): Trial[] {
   const seed = planId === "planA" ? 1 : planId === "planB" ? 2 : planId === "planC" ? 3 : 4;
   const rng = (i: number) => { const x = Math.sin(seed * 1000 + i * 137.5) * 10000; return x - Math.floor(x); };
   const configs: Record<string, { q0: number; qT: number; l0: number; lT: number; c0: number; cT: number }> = {
-    planA: { q0: 0.50, qT: 0.65, l0: 25, lT: 18, c0: 0.25, cT: 0.15 },
-    planB: { q0: 0.62, qT: 0.80, l0: 58, lT: 45, c0: 0.90, cT: 0.62 },
-    planC: { q0: 0.72, qT: 0.89, l0: 85, lT: 62, c0: 1.40, cT: 0.95 },
+    // 50-tuple validation set: latency in seconds, cost in dollars
+    planA: { q0: 0.55, qT: 0.72, l0: 0.8, lT: 0.3, c0: 0.005, cT: 0.002 },
+    planB: { q0: 0.62, qT: 0.80, l0: 1.5, lT: 0.6, c0: 0.012, cT: 0.007 },
+    planC: { q0: 0.72, qT: 0.89, l0: 2.5, lT: 1.2, c0: 0.020, cT: 0.010 },
   };
-  // Baseline/competitor: expensive single-operator
-  const defaultCfg = { q0: 0.85, qT: 0.92, l0: 6.5, lT: 6.0, c0: 0.13, cT: 0.12 };
-  const cfg = configs[planId] || defaultCfg;
+  // Per-baseline configs (keyed by plan ID pattern)
+  const baselineConfigs: Record<string, typeof configs.planA> = {
+    "competitor_0": { q0: 0.88, qT: 0.90, l0: 9.0, lT: 7.5, c0: 0.16, cT: 0.14 },  // Baseline 1: LLM-based (high Q, high C)
+    "competitor_1": { q0: 0.78, qT: 0.84, l0: 4.0, lT: 2.5, c0: 0.06, cT: 0.035 },  // Baseline 2: Cascades (mid Q, mid C)
+  };
+  const defaultCfg = { q0: 0.85, qT: 0.90, l0: 8.0, lT: 6.0, c0: 0.15, cT: 0.12 };
+  const cfg = configs[planId] || baselineConfigs[planId] || defaultCfg;
   const ops = plan.nodes.filter(n => !NON_ROUTABLE_OPS.has(n.label) && OPERATOR_ROUTERS[n.label]);
 
   return Array.from({ length: TRIALS_PER_PLAN }, (_, i) => {
-    const p = i / (TRIALS_PER_PLAN - 1);
-    const explore = Math.max(0.1, 1 - p * 1.2);
-    const q = Math.min(1, Math.max(0, cfg.q0 + (cfg.qT - cfg.q0) * p + (rng(i*3) - 0.5) * 0.12 * explore));
-    const l = Math.max(0.3, cfg.l0 + (cfg.lT - cfg.l0) * p + (rng(i*3+1) - 0.5) * 1.5 * explore);
-    const c = Math.max(0.003, cfg.c0 + (cfg.cT - cfg.c0) * p + (rng(i*3+2) - 0.5) * 0.03 * explore);
+    const t = i / (TRIALS_PER_PLAN - 1); // 0→1
+    // BO-like progression: slow start (explore), rapid middle (exploit), plateau (converge)
+    // S-curve: progress = 1 / (1 + exp(-8*(t-0.45)))
+    const progress = 1 / (1 + Math.exp(-8 * (t - 0.45)));
+    // Exploration noise: high early, drops mid, very low late
+    const explore = t < 0.3 ? 0.9 : t < 0.6 ? 0.5 : 0.12;
+    // Occasional regression (BO tries bad configs early)
+    const regression = (i === 2 || i === 5) ? -0.06 : (i === 8) ? -0.02 : 0;
+    const lRange = Math.abs(cfg.l0 - cfg.lT);
+    const cRange = Math.abs(cfg.c0 - cfg.cT);
+    const q = Math.min(1, Math.max(0, cfg.q0 + (cfg.qT - cfg.q0) * progress + regression + (rng(i*3) - 0.5) * 0.10 * explore));
+    const l = Math.max(cfg.lT * 0.85, cfg.l0 + (cfg.lT - cfg.l0) * progress + (rng(i*3+1) - 0.5) * lRange * 0.5 * explore);
+    const c = Math.max(cfg.cT * 0.7, cfg.c0 + (cfg.cT - cfg.c0) * progress + (rng(i*3+2) - 0.5) * cRange * 0.5 * explore);
     const operators: Record<string, OperatorState> = {};
     ops.forEach((node, oi) => {
       const router = OPERATOR_ROUTERS[node.label];
       if (!router) return;
       const nB = router.backends.length;
       const raw = Array.from({ length: nB }, (_, bi) => {
-        if (bi === 0) return 25 + p*30 + (rng(i*17+oi*7+bi)-0.5)*15;
-        if (bi === nB-1) return 25 - p*15 + (rng(i*17+oi*7+bi)-0.5)*10;
+        if (bi === 0) return 25 + progress*30 + (rng(i*17+oi*7+bi)-0.5)*15;
+        if (bi === nB-1) return 25 - progress*15 + (rng(i*17+oi*7+bi)-0.5)*10;
         return 25 + (rng(i*17+oi*7+bi)-0.5)*10;
       });
       const sum = raw.reduce((a,b)=>a+b,0);
       const dist = raw.map(v => Math.max(3, Math.round(v/sum*100)));
       dist[0] += 100 - dist.reduce((a,b)=>a+b,0);
-      operators[node.label] = { routerDist: dist, threshold: +(0.3+p*0.4+(rng(i*23+oi)-0.5)*0.2).toFixed(2) };
+      operators[node.label] = { routerDist: dist, threshold: +(0.3+progress*0.4+(rng(i*23+oi)-0.5)*0.2).toFixed(2) };
     });
     return { trial: i+1, quality: +q.toFixed(3), latency: +l.toFixed(1), cost: +c.toFixed(4), operators };
   });
 }
 
-const MAX_COST = 12.5;    // baseline LLM-based cost on 5K products
-const MAX_LATENCY = 320;  // baseline LLM-based latency on 5K products
+const MAX_COST = 0.15;    // baseline LLM-based cost on 50-tuple validation
+const MAX_LATENCY = 8.0;  // baseline LLM-based latency on 50-tuple validation
 function utilFn(q: number, l: number, c: number, wq: number, wl: number, wc: number) {
   return wq * q - wc * (Math.log1p(c) / Math.log1p(MAX_COST)) - wl * (Math.log1p(l) / Math.log1p(MAX_LATENCY));
 }
@@ -137,21 +150,31 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
     pids.forEach(pid => { setStatus(prev => ({ ...prev, [pid]: "idle" })); setTrials(prev => ({ ...prev, [pid]: [] })); });
     ensureValidation(() => {
       if (singleRun) {
-        // Baselines: single trial each, instant
-        pids.forEach((pid, pi) => {
+        // Baselines: single run each
+        // LLM-based: instant (no params to tune)
+        // Cascades: brief computation to determine θ, then single result
+        let cumDelay = 0;
+        pids.forEach((pid) => {
+          const plan = allPlansMap[pid] || PLANS[pid];
+          const semOp = plan?.nodes.find(n => n.label === "SemJoin" || n.label === "SemFilter");
+          const implIdx = semOp ? (physicalState.selectedImpl[`${pid}:${semOp.label}`] ?? 0) : 0;
+          const implName = semOp ? (OPERATOR_ROUTERS[semOp.label]?.backends[implIdx]?.name || "") : "";
+          const needsTuning = implName.includes("Cascades");
+
           const timer = setTimeout(() => {
             setStatus(prev => ({ ...prev, [pid]: "running" }));
             switchToPlan(pid);
             const allTrials = generateTrials(pid);
-            // Take only the last (converged) trial as the single result
-            const result = allTrials[allTrials.length - 1];
+            const result = allTrials[allTrials.length - 1]; // converged result
+            const delay = needsTuning ? 1500 : 500; // Cascades: θ computation takes a moment
             const tt = setTimeout(() => {
               setTrials(prev => ({ ...prev, [pid]: [result] }));
               setStatus(prev => ({ ...prev, [pid]: "done" }));
-            }, 500);
+            }, delay);
             timersRef.current.push(tt);
-          }, pi * 800);
+          }, cumDelay);
           timersRef.current.push(timer);
+          cumDelay += (needsTuning ? 2200 : 1000);
         });
       } else {
         // CADENZA: full BO
@@ -405,7 +428,14 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                 <span className="font-semibold" style={{ color: PLAN_COLORS[viewPlan] || "#666" }}>{planLabel(viewPlan)}</span>
                 {latestTrial && !viewIsBaseline ? ` Trial ${latestTrial.trial}/${TRIALS_PER_PLAN}` : ""}
               </div>
-              {!viewIsBaseline && (
+              {(!viewIsBaseline || (() => {
+                // Allow Add Trial for Cascades baselines
+                const p = allPlansMap[viewPlan] || PLANS[viewPlan];
+                const semOp = p?.nodes.find(n => n.label === "SemJoin" || n.label === "SemFilter");
+                const idx = semOp ? (physicalState.selectedImpl[`${viewPlan}:${semOp.label}`] ?? 0) : 0;
+                const impl = semOp ? (OPERATOR_ROUTERS[semOp.label]?.backends[idx]?.name || "") : "";
+                return impl.includes("Cascades");
+              })()) && (
                 <button onClick={addManualTrial} disabled={anyRunning}
                   className="px-2.5 py-1 text-xs rounded-md border border-purple-300 text-purple-600 hover:bg-purple-50 transition-all disabled:opacity-30">
                   + Add Trial
@@ -467,7 +497,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                   const isCompetitorOp = inspectOp === "SemJoin" || inspectOp === "SemFilter";
 
                   if (isCompetitorOp) {
-                    const chosenIdx = physicalState.selectedImpl[inspectOp] ?? 0;
+                    const chosenIdx = physicalState.selectedImpl[`${viewPlan}:${inspectOp}`] ?? 0;
                     const chosen = router.backends[chosenIdx];
                     return (
                       <motion.div key={inspectOp} className="rounded-xl border border-gray-200 bg-gray-50/80 p-4 space-y-3"
@@ -492,7 +522,33 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                             </div>
                           )}
                         </div>
-                        <div className="text-xs text-gray-400">Selected in Physical Plans. No router — single implementation.</div>
+                        {/* θ values — show if Cascades impl */}
+                        {chosen.name.includes("Cascades") && (() => {
+                          const t = trials[viewPlan] || [];
+                          const hasTuned = t.length > 0;
+                          return (
+                            <div className="rounded-lg border border-purple-100 bg-purple-50/30 p-3 space-y-2">
+                              <div className="text-xs font-semibold text-purple-700 uppercase tracking-wider">Threshold Parameters</div>
+                              <div className="flex gap-4">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-sm font-mono text-gray-500">θ₁ =</span>
+                                  <input type="number" step="0.01" min="0" max="1"
+                                    value={hasTuned ? 0.78 : ""}
+                                    placeholder="?"
+                                    className="w-16 text-sm font-mono font-bold text-purple-600 bg-white border border-purple-200 rounded px-1.5 py-0.5 outline-none focus:border-purple-400" readOnly={!hasTuned} />
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <span className="text-sm font-mono text-gray-500">θ₂ =</span>
+                                  <input type="number" step="0.01" min="0" max="1"
+                                    value={hasTuned ? 0.25 : ""}
+                                    placeholder="?"
+                                    className="w-16 text-sm font-mono font-bold text-purple-600 bg-white border border-purple-200 rounded px-1.5 py-0.5 outline-none focus:border-purple-400" readOnly={!hasTuned} />
+                                </div>
+                              </div>
+                              {hasTuned && <div className="text-xs text-gray-400">Computed from validation set</div>}
+                            </div>
+                          );
+                        })()}
                       </motion.div>
                     );
                   }
@@ -572,24 +628,30 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                 <div className="relative h-44 border border-gray-200 rounded bg-white">
                   <div className="absolute bottom-0.5 inset-x-0 text-xs text-gray-400 text-center pointer-events-none">Cost →</div>
                   <div className="absolute text-xs text-gray-400 pointer-events-none" style={{ writingMode: "vertical-rl", transform: "rotate(180deg)", left: 2, top: "50%", marginTop: "-1em" }}>Quality →</div>
-                  {PLAN_IDS.map(pid =>
-                    trials[pid].map((t, i) => {
+                  {PLAN_IDS.map(pid => {
+                    const isBaseline = competitorIds.includes(pid);
+                    return trials[pid].map((t, i) => {
                       const isBest = winner?.planId === pid && winner?.trial.trial === t.trial;
+                      // Log scale for cost to fit both $0.15 and $12.50
+                      const costPct = Math.min(88, (t.cost / 0.15) * 70 + 10);
+                      const qualPct = Math.min(88, (t.quality - 0.4) / 0.6 * 75 + 8);
                       return (
                         <div key={`${pid}-${i}`}
-                          className="absolute rounded-full transition-all duration-300"
+                          className={`absolute transition-all duration-300 ${isBaseline ? "rotate-45" : "rounded-full"}`}
                           style={{
-                            width: isBest ? 14 : 8, height: isBest ? 14 : 8,
-                            backgroundColor: PLAN_COLORS[pid], opacity: isBest ? 1 : 0.4,
-                            left: `${Math.min(88, (t.cost/2.0)*70+10)}%`,
-                            bottom: `${Math.min(88, (t.quality-0.4)/0.6*70+10)}%`,
-                            border: isBest ? "2px solid white" : "none",
-                            boxShadow: isBest ? "0 0 4px rgba(0,0,0,0.3)" : "none",
+                            width: isBaseline ? 12 : isBest ? 14 : 8,
+                            height: isBaseline ? 12 : isBest ? 14 : 8,
+                            backgroundColor: PLAN_COLORS[pid] || (isBaseline ? "#f97316" : "#666"),
+                            opacity: isBest || isBaseline ? 1 : 0.4,
+                            left: `${costPct}%`,
+                            bottom: `${qualPct}%`,
+                            border: isBest ? "2px solid white" : isBaseline ? "2px solid white" : "none",
+                            boxShadow: isBest || isBaseline ? "0 0 4px rgba(0,0,0,0.3)" : "none",
                             transform: "translate(-50%, 50%)",
                           }} />
                       );
-                    })
-                  )}
+                    });
+                  })}
                 </div>
               </div>
 
@@ -604,7 +666,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                       return (
                         <div key={`${pid}-${i}`} className={`text-xs font-mono flex gap-1 ${isBest ? "font-bold" : ""}`}
                           style={{ color: isBest ? PLAN_COLORS[pid] || "#666" : "#aaa" }}>
-                          <span className="w-16 truncate" style={{ color: PLAN_COLORS[pid] || "#666" }}>{planLabel(pid)}</span>
+                          <span className="w-14 truncate" style={{ color: PLAN_COLORS[pid] || "#666" }}>{planLabel(pid).replace("Baseline ", "Base ")}</span>
                           <span className="w-4">{t.trial}</span>
                           <span className="w-10">Q{t.quality.toFixed(2)}</span>
                           <span className="w-12">C{t.cost.toFixed(3)}</span>

@@ -13,14 +13,14 @@ const fade = (delay: number) => ({
 
 // Mock execution results per method
 const EXEC_RESULTS: Record<string, { quality: number; latency: string; cost: string }> = {
-  planA: { quality: 0.65, latency: "18s", cost: "$0.15" },
+  planA: { quality: 0.72, latency: "18s", cost: "$0.15" },
   planB: { quality: 0.80, latency: "45s", cost: "$0.62" },
   planC: { quality: 0.89, latency: "62s", cost: "$0.95" },
 };
 
 // Baseline results (single operator, no decomposition)
 const BASELINE_RESULTS: Record<string, { quality: number; latency: string; cost: string; label: string }> = {
-  "LLM-based":                { quality: 0.92, latency: "320s", cost: "$12.50", label: "LLM-based" },
+  "LLM-based":                { quality: 0.90, latency: "320s", cost: "$12.50", label: "LLM-based" },
   "Embedding-based":          { quality: 0.55, latency: "8s",   cost: "$0.08",  label: "Embedding-based" },
   "LLM-Cascades":             { quality: 0.88, latency: "185s", cost: "$5.20",  label: "LLM-Cascades" },
   "LLM-Embedding-Cascades":   { quality: 0.84, latency: "95s",  cost: "$2.80",  label: "LLM-Embedding-Cascades" },
