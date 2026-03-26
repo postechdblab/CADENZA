@@ -264,10 +264,6 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
     saveRun({ priority: priorityId, wq, wl, wc, trials: trialData, winners, routing: routingData, overallWinner });
   };
   const autoCompareShown = useRef(false);
-  // Auto-save when optimization finishes (winner available)
-  useEffect(() => {
-    if (winner && !anyRunning) saveCurrentRun();
-  }, [winner, anyRunning]);
 
   const findWinner = () => {
     let best = { planId: "", trial: null as Trial | null, u: -Infinity };
@@ -280,6 +276,11 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
     return best.trial ? (best as { planId: string; trial: Trial; u: number }) : null;
   };
   const winner = allDone ? findWinner() : null;
+
+  // Auto-save when optimization finishes
+  useEffect(() => {
+    if (winner && !anyRunning) saveCurrentRun();
+  }, [winner, anyRunning]);
 
   // Add a manual trial using current user-adjusted router_p logits
   const addManualTrial = () => {
