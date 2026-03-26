@@ -37,16 +37,17 @@ function generateTrials(planId: string, costWeight = 0.3): Trial[] {
   const defaultCfg = { q0: 0.85, qT: 0.90, l0: 8.0, lT: 6.0, c0: 0.15, cT: 0.12 };
   const baseCfg = configs[planId] || baselineConfigs[planId] || defaultCfg;
 
-  // Adjust targets based on costWeight: budget (high wc) → lower Q target, lower cost target
-  // balanced (wc=0.3): no adjustment. budget (wc=1.0): Q drops ~0.08, cost drops ~40%
+  // Adjust targets based on costWeight: budget (high wc) → BO pushes toward cheaper routing
+  // Plans with expensive structural ops (C: ObjDetect) can't reduce cost as much
   const costShift = Math.max(0, (costWeight - 0.3) / 0.7); // 0 for balanced, 1 for budget
+  const isExpensivePlan = planId === "planC"; // ObjDetect is structurally expensive
   const cfg = {
-    q0: baseCfg.q0 - costShift * 0.05,
-    qT: baseCfg.qT - costShift * 0.08,  // budget trades quality
+    q0: baseCfg.q0 - costShift * (isExpensivePlan ? 0.03 : 0.06),
+    qT: baseCfg.qT - costShift * (isExpensivePlan ? 0.05 : 0.10),  // cheap plans trade more quality
     l0: baseCfg.l0 * (1 - costShift * 0.2),
-    lT: baseCfg.lT * (1 - costShift * 0.3),  // faster (skips expensive steps)
-    c0: baseCfg.c0 * (1 - costShift * 0.3),
-    cT: baseCfg.cT * (1 - costShift * 0.5),  // much cheaper
+    lT: baseCfg.lT * (1 - costShift * 0.3),
+    c0: baseCfg.c0 * (1 - costShift * 0.2),
+    cT: baseCfg.cT * (1 - costShift * (isExpensivePlan ? 0.25 : 0.55)),  // C can't reduce cost much
   };
 
   const ops = plan.nodes.filter(n => !NON_ROUTABLE_OPS.has(n.label) && OPERATOR_ROUTERS[n.label]);
