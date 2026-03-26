@@ -214,10 +214,10 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
   const allDone = PLAN_IDS.every(pid => status[pid] === "done");
   const anyDone = PLAN_IDS.some(pid => status[pid] === "done");
 
-  // Auto-save run when all plans are done
+  // Auto-save run when no plans are running and at least some are done
   const savedRef = useRef(false);
   useEffect(() => {
-    if (allDone && !savedRef.current && anyDone) {
+    if (!anyRunning && anyDone && !savedRef.current) {
       savedRef.current = true;
       const winners: Record<string, { quality: number; latency: number; cost: number; utility: number }> = {};
       let overallWinner = "";
@@ -234,7 +234,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
       PLAN_IDS.forEach(pid => { trialData[pid] = trials[pid].map(t => ({ trial: t.trial, quality: t.quality, latency: t.latency, cost: t.cost })); });
       saveRun({ priority: priorityId, wq, wl, wc, trials: trialData, winners, overallWinner });
     }
-  }, [allDone]);
+  }, [anyRunning, anyDone]);
   useEffect(() => { if (anyRunning) savedRef.current = false; }, [anyRunning]);
 
   const findWinner = () => {
@@ -798,113 +798,149 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
         const history = getRunHistory();
         const runA = compareRuns ? history.find(r => r.id === compareRuns[0]) : null;
         const runB = compareRuns ? history.find(r => r.id === compareRuns[1]) : null;
-        const allPids = PLAN_IDS;
-        // Plan selectors for each run
+        const comparablePids = PLAN_IDS.filter(pid => runA?.winners[pid] || runB?.winners[pid]);
         return (
           <div className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center" onClick={() => setShowCompare(false)}>
-            <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full mx-4 max-h-[85vh] overflow-y-auto p-6 space-y-4"
+            <div className="bg-white rounded-2xl shadow-2xl max-w-5xl w-full mx-4 max-h-[90vh] overflow-y-auto p-6 space-y-4"
               onClick={e => e.stopPropagation()}>
               <div className="flex items-center justify-between">
                 <h2 className="text-xl font-bold text-gray-800">Compare Optimization Runs</h2>
                 <button onClick={() => setShowCompare(false)} className="text-gray-400 hover:text-gray-600 text-xl">&times;</button>
               </div>
 
-              {/* Run selectors */}
+              {/* Run selectors + summary */}
               <div className="grid grid-cols-2 gap-4">
                 {[0, 1].map(side => {
-                  const selectedId = compareRuns?.[side] ?? 0;
+                  const selId = compareRuns?.[side] ?? 0;
+                  const run = side === 0 ? runA : runB;
+                  const color = side === 0 ? "purple" : "orange";
                   return (
-                    <div key={side}>
-                      <div className="text-xs text-gray-400 font-medium mb-1">Run {side === 0 ? "A" : "B"}</div>
-                      <select value={selectedId} onChange={e => {
+                    <div key={side} className={`rounded-lg border p-3 ${side === 0 ? "border-purple-200 bg-purple-50/30" : "border-orange-200 bg-orange-50/30"}`}>
+                      <select value={selId} onChange={e => {
                           const newId = Number(e.target.value);
                           setCompareRuns(prev => prev ? (side === 0 ? [newId, prev[1]] : [prev[0], newId]) as [number, number] : [newId, newId]);
                         }}
-                        className="w-full px-2 py-1.5 text-sm rounded-md border border-gray-200 bg-white">
+                        className="w-full px-2 py-1.5 text-sm rounded-md border border-gray-200 bg-white mb-2">
                         {history.map(r => (
-                          <option key={r.id} value={r.id}>Run #{r.id + 1} — {r.priority} (w_q={r.wq} w_c={r.wc})</option>
+                          <option key={r.id} value={r.id}>Run #{r.id + 1} — {r.priority}</option>
                         ))}
                       </select>
+                      {run && (
+                        <div className="text-xs space-y-0.5">
+                          <div className="font-mono text-gray-500">w_q={run.wq} w_l={run.wl} w_c={run.wc}</div>
+                          <div className={`font-semibold text-${color}-600`}>Winner: {planLabel(run.overallWinner)}</div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
               </div>
 
-              {runA && runB && (
-                <>
-                  {/* Overall comparison */}
-                  <table className="w-full text-sm border-collapse">
-                    <thead>
-                      <tr className="border-b border-gray-200 text-gray-500">
-                        <th className="text-left py-2"></th>
-                        <th className="text-center py-2 text-purple-600">Run A: {runA.priority}</th>
-                        <th className="text-center py-2 text-orange-600">Run B: {runB.priority}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr className="border-b border-gray-100">
-                        <td className="py-2 text-gray-500">Priority Weights</td>
-                        <td className="py-2 text-center font-mono text-xs">q={runA.wq} l={runA.wl} c={runA.wc}</td>
-                        <td className="py-2 text-center font-mono text-xs">q={runB.wq} l={runB.wl} c={runB.wc}</td>
-                      </tr>
-                      <tr className="border-b border-gray-100">
-                        <td className="py-2 text-gray-500">Winner</td>
-                        <td className="py-2 text-center font-semibold text-purple-600">{planLabel(runA.overallWinner)}</td>
-                        <td className="py-2 text-center font-semibold text-orange-600">{planLabel(runB.overallWinner)}</td>
-                      </tr>
-                    </tbody>
-                  </table>
+              {/* Plan selector + DAG + routing comparison */}
+              {runA && runB && (() => {
+                const [cmpPlan, setCmpPlan] = React.useState(comparablePids[0] || "");
+                const [cmpOp, setCmpOp] = React.useState<string | null>(null);
+                const plan = allPlansMap[cmpPlan] || PLANS[cmpPlan];
+                const aWin = runA.winners[cmpPlan];
+                const bWin = runB.winners[cmpPlan];
+                const ops = plan?.nodes.filter(n => !NON_ROUTABLE_OPS.has(n.label) && OPERATOR_ROUTERS[n.label]) || [];
 
-                  {/* Per-plan comparison */}
-                  <div className="text-sm font-semibold text-gray-700">Per-Plan Results</div>
-                  <div className="space-y-2">
-                    {allPids.filter(pid => runA.winners[pid] || runB.winners[pid]).map(pid => {
-                      const a = runA.winners[pid];
-                      const b = runB.winners[pid];
-                      const isWinnerA = runA.overallWinner === pid;
-                      const isWinnerB = runB.overallWinner === pid;
-                      return (
-                        <div key={pid} className={`rounded-lg border p-3 ${isWinnerA || isWinnerB ? "border-yellow-300 bg-yellow-50/30" : "border-gray-200"}`}>
-                          <div className="flex items-center gap-2 mb-2">
-                            <span className="text-sm font-semibold" style={{ color: PLAN_COLORS[pid] || "#666" }}>{planLabel(pid)}</span>
-                            {isWinnerA && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-purple-100 text-purple-600 font-bold">Winner A</span>}
-                            {isWinnerB && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-orange-100 text-orange-600 font-bold">Winner B</span>}
-                          </div>
-                          <div className="grid grid-cols-2 gap-3 text-xs font-mono">
-                            <div className="space-y-0.5">
-                              <div className="text-purple-500 font-semibold text-[10px]">Run A</div>
-                              {a ? (
-                                <>
-                                  <div>Q: {a.quality.toFixed(3)}</div>
-                                  <div>L: {a.latency.toFixed(1)}s</div>
-                                  <div>C: ${a.cost.toFixed(4)}</div>
-                                  <div className="font-bold">U: {a.utility.toFixed(3)}</div>
-                                </>
-                              ) : <div className="text-gray-400">—</div>}
-                            </div>
-                            <div className="space-y-0.5">
-                              <div className="text-orange-500 font-semibold text-[10px]">Run B</div>
-                              {b ? (
-                                <>
-                                  <div>Q: {b.quality.toFixed(3)}</div>
-                                  <div>L: {b.latency.toFixed(1)}s</div>
-                                  <div>C: ${b.cost.toFixed(4)}</div>
-                                  <div className="font-bold">U: {b.utility.toFixed(3)}</div>
-                                </>
-                              ) : <div className="text-gray-400">—</div>}
-                            </div>
-                          </div>
-                          {/* Trial count comparison */}
-                          <div className="flex gap-4 mt-1.5 text-[10px] text-gray-400">
-                            <span>Trials A: {runA.trials[pid]?.length || 0}</span>
-                            <span>Trials B: {runB.trials[pid]?.length || 0}</span>
-                          </div>
-                        </div>
-                      );
-                    })}
+                return (<>
+                  {/* Plan tabs */}
+                  <div className="flex gap-2 flex-wrap">
+                    {comparablePids.map(pid => (
+                      <button key={pid} onClick={() => { setCmpPlan(pid); setCmpOp(null); }}
+                        className={`px-3 py-1.5 text-sm rounded-md border transition-all ${cmpPlan === pid ? "border-gray-500 bg-white shadow-sm font-medium" : "border-gray-200 text-gray-500 hover:border-gray-300"}`}>
+                        {planLabel(pid)}
+                        {runA.overallWinner === pid && <span className="ml-1 text-[10px] text-purple-500">A</span>}
+                        {runB.overallWinner === pid && <span className="ml-1 text-[10px] text-orange-500">B</span>}
+                      </button>
+                    ))}
                   </div>
-                </>
-              )}
+
+                  {plan && (
+                    <div className="flex gap-4">
+                      {/* Left: DAG + operator list */}
+                      <div className="w-64 flex-shrink-0 space-y-2">
+                        <FlowDag dagNodes={plan.nodes} dagEdges={plan.edges} height={220}
+                          onNodeClick={(id) => {
+                            const n = plan.nodes.find(nd => nd.id === id);
+                            if (n && !NON_ROUTABLE_OPS.has(n.label) && OPERATOR_ROUTERS[n.label])
+                              setCmpOp(cmpOp === n.label ? null : n.label);
+                          }}
+                          selectedNodeId={cmpOp ? plan.nodes.find(n => n.label === cmpOp)?.id ?? null : null}
+                          disabledNodeIds={new Set(plan.nodes.filter(n => NON_ROUTABLE_OPS.has(n.label) || !OPERATOR_ROUTERS[n.label]).map(n => n.id))}
+                        />
+                        {/* Metrics comparison */}
+                        <div className="rounded-lg border border-gray-200 p-2.5 text-xs">
+                          <table className="w-full font-mono">
+                            <thead><tr className="text-gray-400"><th></th><th className="text-right text-purple-500">Run A</th><th className="text-right text-orange-500">Run B</th></tr></thead>
+                            <tbody>
+                              <tr><td className="text-gray-500">Quality</td><td className="text-right">{aWin?.quality.toFixed(3) ?? "—"}</td><td className="text-right">{bWin?.quality.toFixed(3) ?? "—"}</td></tr>
+                              <tr><td className="text-gray-500">Latency</td><td className="text-right">{aWin?.latency.toFixed(1) ?? "—"}s</td><td className="text-right">{bWin?.latency.toFixed(1) ?? "—"}s</td></tr>
+                              <tr><td className="text-gray-500">Cost</td><td className="text-right">${aWin?.cost.toFixed(4) ?? "—"}</td><td className="text-right">${bWin?.cost.toFixed(4) ?? "—"}</td></tr>
+                              <tr className="font-bold"><td className="text-gray-500">Utility</td><td className="text-right">{aWin?.utility.toFixed(3) ?? "—"}</td><td className="text-right">{bWin?.utility.toFixed(3) ?? "—"}</td></tr>
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+
+                      {/* Right: selected operator routing comparison */}
+                      <div className="flex-1">
+                        {!cmpOp ? (
+                          <div className="flex items-center justify-center h-full text-gray-400 text-sm">Click an operator to compare routing</div>
+                        ) : (() => {
+                          const router = OPERATOR_ROUTERS[cmpOp];
+                          if (!router) return null;
+                          // Find the last trial's operator state for each run
+                          const aTrials = runA.trials[cmpPlan] || [];
+                          const bTrials = runB.trials[cmpPlan] || [];
+                          // We don't have per-operator data in RunRecord, so show trial progression
+                          return (
+                            <div className="rounded-xl border border-gray-200 p-4 space-y-3">
+                              <div className="text-base font-semibold text-gray-800">{router.title}</div>
+                              <div className="text-sm text-gray-500">{router.desc}</div>
+
+                              {/* Backend list */}
+                              <div className="space-y-1.5">
+                                {router.backends.map((b, bi) => (
+                                  <div key={bi} className="rounded-md border p-2" style={{ borderColor: b.color + "25", backgroundColor: b.color + "05" }}>
+                                    <div className="flex items-center gap-2">
+                                      <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: b.color }} />
+                                      <span className="text-sm font-semibold" style={{ color: b.color }}>{b.name}</span>
+                                      <span className="text-xs text-gray-400 italic">{b.role.replace('_', '-')}</span>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+
+                              {/* Trial progression comparison */}
+                              <div className="grid grid-cols-2 gap-3">
+                                <div>
+                                  <div className="text-xs font-semibold text-purple-600 mb-1">Run A — {aTrials.length} trials</div>
+                                  <div className="space-y-px text-[10px] font-mono text-gray-500 max-h-32 overflow-y-auto">
+                                    {aTrials.map((t, i) => (
+                                      <div key={i}>t{t.trial} Q={t.quality.toFixed(2)} C={t.cost.toFixed(4)}</div>
+                                    ))}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="text-xs font-semibold text-orange-600 mb-1">Run B — {bTrials.length} trials</div>
+                                  <div className="space-y-px text-[10px] font-mono text-gray-500 max-h-32 overflow-y-auto">
+                                    {bTrials.map((t, i) => (
+                                      <div key={i}>t{t.trial} Q={t.quality.toFixed(2)} C={t.cost.toFixed(4)}</div>
+                                    ))}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    </div>
+                  )}
+                </>);
+              })()}
             </div>
           </div>
         );
