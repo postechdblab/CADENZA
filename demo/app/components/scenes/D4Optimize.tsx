@@ -870,23 +870,20 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                   const color = side === 0 ? "purple" : "orange";
                   return (
                     <div key={side} className={`rounded-lg border p-3 ${side === 0 ? "border-purple-200 bg-purple-50/30" : "border-orange-200 bg-orange-50/30"}`}>
-                      <div className={`text-xs font-semibold mb-1 ${side === 0 ? "text-purple-600" : "text-orange-600"}`}>
+                      <div className={`text-sm font-semibold mb-1.5 ${side === 0 ? "text-purple-600" : "text-orange-600"}`}>
                         {side === 0 ? "Run A" : "Run B"}
                       </div>
                       <select value={selId} onChange={e => {
                           const newId = Number(e.target.value);
                           setCompareRuns(prev => prev ? (side === 0 ? [newId, prev[1]] : [prev[0], newId]) as [number, number] : [newId, newId]);
                         }}
-                        className="w-full px-2 py-1.5 text-sm rounded-md border border-gray-200 bg-white mb-2">
+                        className="w-full px-3 py-2 text-sm rounded-md border border-gray-200 bg-white mb-2">
                         {history.map(r => (
                           <option key={r.id} value={r.id}>Run #{r.id + 1} — {r.priority} (w_q={r.wq} w_c={r.wc})</option>
                         ))}
                       </select>
                       {run && (
-                        <div className="text-xs space-y-0.5">
-                          <div className="font-mono text-gray-500">w_q={run.wq} w_l={run.wl} w_c={run.wc}</div>
-                          <div className={`font-semibold text-${color}-600`}>Winner: {planLabel(run.overallWinner)}</div>
-                        </div>
+                        <div className={`text-sm font-semibold text-${color}-600`}>Winner: {planLabel(run.overallWinner)}</div>
                       )}
                     </div>
                   );
@@ -906,10 +903,10 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                   <div className="flex gap-2 flex-wrap">
                     {comparablePids.map(pid => (
                       <button key={pid} onClick={() => { setCmpPlan(pid); setCmpOp(null); }}
-                        className={`px-3 py-1.5 text-sm rounded-md border transition-all ${activeCmpPlan === pid ? "border-gray-500 bg-white shadow-sm font-medium" : "border-gray-200 text-gray-500 hover:border-gray-300"}`}>
+                        className={`px-4 py-2 text-base rounded-md border transition-all ${activeCmpPlan === pid ? "border-gray-500 bg-white shadow-sm font-medium" : "border-gray-200 text-gray-500 hover:border-gray-300"}`}>
                         {planLabel(pid)}
-                        {runA.overallWinner === pid && <span className="ml-1 text-[10px] text-purple-500">A</span>}
-                        {runB.overallWinner === pid && <span className="ml-1 text-[10px] text-orange-500">B</span>}
+                        {runA.overallWinner === pid && <span className="ml-1 text-xs text-purple-500 font-bold">★A</span>}
+                        {runB.overallWinner === pid && <span className="ml-1 text-xs text-orange-500 font-bold">★B</span>}
                       </button>
                     ))}
                   </div>
@@ -928,9 +925,9 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                           disabledNodeIds={new Set(plan.nodes.filter(n => NON_ROUTABLE_OPS.has(n.label) || !OPERATOR_ROUTERS[n.label]).map(n => n.id))}
                         />
                         {/* Metrics comparison */}
-                        <div className="rounded-lg border border-gray-200 p-3 text-sm">
-                          <table className="w-full font-mono">
-                            <thead><tr className="text-gray-400 text-xs"><th></th><th className="text-right text-purple-500">Run A</th><th className="text-right text-orange-500">Run B</th></tr></thead>
+                        <div className="rounded-lg border border-gray-200 p-3">
+                          <table className="w-full font-mono text-sm">
+                            <thead><tr className="text-gray-400 text-sm"><th></th><th className="text-right text-purple-600">Run A</th><th className="text-right text-orange-600">Run B</th></tr></thead>
                             <tbody>
                               <tr><td className="text-gray-500">Quality</td><td className="text-right">{aWin?.quality.toFixed(3) ?? "—"}</td><td className="text-right">{bWin?.quality.toFixed(3) ?? "—"}</td></tr>
                               <tr><td className="text-gray-500">Latency</td><td className="text-right">{aWin?.latency.toFixed(1) ?? "—"}s</td><td className="text-right">{bWin?.latency.toFixed(1) ?? "—"}s</td></tr>
@@ -970,18 +967,18 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                                     {/* Side-by-side routing bars */}
                                     <div className="grid grid-cols-2 gap-2">
                                       <div className="flex items-center gap-1.5">
-                                        <span className="text-[10px] text-purple-500 w-6">A:</span>
+                                        <span className="text-xs text-purple-600 font-semibold w-5">A</span>
                                         <div className="flex-1 h-3 bg-gray-100 rounded-full overflow-hidden">
                                           <div className="h-full rounded-full" style={{ width: `${aDist?.[bi] ?? 0}%`, backgroundColor: b.color, opacity: 0.7 }} />
                                         </div>
-                                        <span className="text-xs font-mono font-bold" style={{ color: b.color }}>{aDist?.[bi] ?? "—"}%</span>
+                                        <span className="text-sm font-mono font-bold" style={{ color: b.color }}>{aDist?.[bi] ?? "—"}%</span>
                                       </div>
                                       <div className="flex items-center gap-1.5">
-                                        <span className="text-[10px] text-orange-500 w-6">B:</span>
+                                        <span className="text-xs text-orange-600 font-semibold w-5">B</span>
                                         <div className="flex-1 h-3 bg-gray-100 rounded-full overflow-hidden">
                                           <div className="h-full rounded-full" style={{ width: `${bDist?.[bi] ?? 0}%`, backgroundColor: b.color }} />
                                         </div>
-                                        <span className="text-xs font-mono font-bold" style={{ color: b.color }}>{bDist?.[bi] ?? "—"}%</span>
+                                        <span className="text-sm font-mono font-bold" style={{ color: b.color }}>{bDist?.[bi] ?? "—"}%</span>
                                       </div>
                                     </div>
                                   </div>
