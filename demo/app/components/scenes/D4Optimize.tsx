@@ -233,9 +233,8 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
   useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [trials]);
 
   const anyRunning = PLAN_IDS.some(pid => status[pid] === "running");
-  // allDone = no plan is running AND at least some finished (idle plans are OK — they weren't part of this run)
-  const allDone = !anyRunning && anyDone;
   const anyDone = PLAN_IDS.some(pid => status[pid] === "done");
+  const allDone = !anyRunning && anyDone;
 
   // Auto-save run — only when user explicitly triggers via "Save Run" or navigates to Results
   // Not auto-save on every group finish to avoid duplicate runs
