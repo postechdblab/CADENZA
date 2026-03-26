@@ -255,7 +255,11 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
         });
       }
     });
-    console.log("[saveRun]", PLAN_IDS.map(pid => `${pid}:${(currentTrials[pid]||[]).length}trials`).join(", "));
+    console.log("[saveRun]", PLAN_IDS.map(pid => {
+      const ts = currentTrials[pid] || [];
+      const lastOps = ts[ts.length - 1]?.operators;
+      return `${pid}:${ts.length}t,routing:${lastOps ? Object.keys(lastOps).join("+") : "none"}`;
+    }).join(" | "));
     saveRun({ priority: priorityId, wq, wl, wc, trials: trialData, winners, routing: routingData, overallWinner });
   };
   const autoCompareShown = useRef(false); // kept for ref in optimizeGroup reset
@@ -824,7 +828,8 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
         const comparablePids = PLAN_IDS.filter(pid => runA?.winners[pid] || runB?.winners[pid]);
         return (
           <div className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center" onClick={() => setShowCompare(false)}>
-            <div className="bg-white rounded-2xl shadow-2xl max-w-5xl w-full mx-4 max-h-[90vh] overflow-y-auto p-6 space-y-4"
+            <div className="bg-white rounded-2xl shadow-2xl w-[90vw] max-w-6xl max-h-[90vh] overflow-y-auto p-6 space-y-4 resize"
+              style={{ minWidth: 600, minHeight: 400 }}
               onClick={e => e.stopPropagation()}>
               <div className="flex items-center justify-between">
                 <h2 className="text-xl font-bold text-gray-800">Compare Optimization Runs</h2>
@@ -914,12 +919,15 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                         ) : (() => {
                           const router = OPERATOR_ROUTERS[cmpOp];
                           if (!router) return null;
-                          const aDist = runA.routing?.[activeCmpPlan]?.[cmpOp];
-                          const bDist = runB.routing?.[activeCmpPlan]?.[cmpOp];
+                          const aDist = runA.routing?.[activeCmpPlan]?.[cmpOp] || null;
+                          const bDist = runB.routing?.[activeCmpPlan]?.[cmpOp] || null;
+                          const hasData = aDist || bDist;
                           return (
                             <div className="rounded-xl border border-gray-200 p-4 space-y-3">
                               <div className="text-base font-semibold text-gray-800">{router.title}</div>
                               <div className="text-sm text-gray-500">{router.desc}</div>
+
+                              {!hasData && <div className="text-sm text-gray-400 italic py-4">No routing data available for this operator. Make sure optimization was run for this plan in both runs.</div>}
 
                               {/* Routing distribution comparison */}
                               <div className="space-y-2">
