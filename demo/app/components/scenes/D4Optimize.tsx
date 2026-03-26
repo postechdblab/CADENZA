@@ -183,7 +183,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
     if (winner) setPrevWinner({ ...winner, priority: priorityId });
     savedRef.current = false;
     autoCompareShown.current = false;
-    setPendingPids(prev => [...new Set([...prev, ...pids])]);
+    setPendingPids(pids);
     pids.forEach(pid => { setStatus(prev => ({ ...prev, [pid]: "idle" })); setTrials(prev => ({ ...prev, [pid]: [] })); });
     ensureValidation(() => {
       if (singleRun) {
