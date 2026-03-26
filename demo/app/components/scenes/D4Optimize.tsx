@@ -14,7 +14,7 @@ interface Trial {
   operators: Record<string, OperatorState>;
 }
 
-function generateTrials(planId: string): Trial[] {
+function generateTrials(planId: string, costWeight = 0.3): Trial[] {
   const allPlans = getActivePlans();
   const plan = allPlans[planId] || PLANS[planId];
   const seed = planId === "planA" ? 1 : planId === "planB" ? 2 : planId === "planC" ? 3 : 4;
@@ -53,9 +53,11 @@ function generateTrials(planId: string): Trial[] {
       const router = OPERATOR_ROUTERS[node.label];
       if (!router) return;
       const nB = router.backends.length;
+      // costWeight affects routing: high cost weight → more cheap, low → more expensive
+      const cheapBias = costWeight * 25;  // 0.3→7.5, 1.0→25
       const raw = Array.from({ length: nB }, (_, bi) => {
-        if (bi === 0) return 25 + progress*30 + (rng(i*17+oi*7+bi)-0.5)*15;
-        if (bi === nB-1) return 25 - progress*15 + (rng(i*17+oi*7+bi)-0.5)*10;
+        if (bi === 0) return 25 + progress*30 + cheapBias + (rng(i*17+oi*7+bi)-0.5)*12;
+        if (bi === nB-1) return 25 - progress*15 - cheapBias*0.6 + (rng(i*17+oi*7+bi)-0.5)*8;
         return 25 + (rng(i*17+oi*7+bi)-0.5)*10;
       });
       const sum = raw.reduce((a,b)=>a+b,0);
@@ -137,7 +139,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
       setStatus(prev => ({ ...prev, [pid]: "running" }));
       setTrials(prev => ({ ...prev, [pid]: [] }));
       setViewPlan(pid);
-      const allTrials = generateTrials(pid);
+      const allTrials = generateTrials(pid, wc);
       allTrials.forEach((t, i) => {
         const timer = setTimeout(() => {
           setTrials(prev => ({ ...prev, [pid]: [...prev[pid], t] }));
@@ -158,6 +160,8 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
   const optimizeGroup = useCallback((pids: string[], singleRun = false) => {
     // Save current winner before re-optimizing
     if (winner) setPrevWinner({ ...winner, priority: priorityId });
+    savedRef.current = false;
+    autoCompareShown.current = false;
     pids.forEach(pid => { setStatus(prev => ({ ...prev, [pid]: "idle" })); setTrials(prev => ({ ...prev, [pid]: [] })); });
     ensureValidation(() => {
       if (singleRun) {
@@ -175,7 +179,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
           const timer = setTimeout(() => {
             setStatus(prev => ({ ...prev, [pid]: "running" }));
             switchToPlan(pid);
-            const allTrials = generateTrials(pid);
+            const allTrials = generateTrials(pid, wc);
             const result = allTrials[allTrials.length - 1]; // converged result
             const delay = needsTuning ? 1500 : 500; // Cascades: θ computation takes a moment
             const tt = setTimeout(() => {
@@ -194,7 +198,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
           const timer = setTimeout(() => {
             setStatus(prev => ({ ...prev, [pid]: "running" }));
             switchToPlan(pid);
-            const allTrials = generateTrials(pid);
+            const allTrials = generateTrials(pid, wc);
             allTrials.forEach((t, i) => {
               const tt = setTimeout(() => {
                 setTrials(prev => ({ ...prev, [pid]: [...prev[pid], t] }));
@@ -248,8 +252,8 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
     });
     saveRun({ priority: priorityId, wq, wl, wc, trials: trialData, winners, routing: routingData, overallWinner });
   };
-  useEffect(() => { if (anyRunning) savedRef.current = false; }, [anyRunning]);
-  // Auto-show Compare after re-optimize completes in comparison mode
+  // Reset save flag only when user triggers a new optimize group (in optimizeGroup)
+  // Auto-show Compare after all optimization finishes in comparison mode
   const autoCompareShown = useRef(false);
   useEffect(() => {
     if (compMode && !anyRunning && anyDone && !autoCompareShown.current) {
@@ -263,8 +267,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
         setCompareRuns([hist.length - 2, hist.length - 1]);
       }
     }
-    if (anyRunning) autoCompareShown.current = false;
-  }, [anyRunning]);
+  }, [anyRunning, anyDone]);
 
   const findWinner = () => {
     let best = { planId: "", trial: null as Trial | null, u: -Infinity };
