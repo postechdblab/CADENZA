@@ -791,7 +791,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                 <div className="text-sm text-gray-600">Q: {winner.trial.quality.toFixed(2)} | L: {winner.trial.latency.toFixed(1)}s | C: ${winner.trial.cost.toFixed(3)}</div>
               </div>
               <div className="flex gap-2">
-                {prevWinner && (
+                {(compMode || getRunHistory().length >= 1) && (
                   <button onClick={() => {
                       saveCurrentRun();
                       const h = getRunHistory();
