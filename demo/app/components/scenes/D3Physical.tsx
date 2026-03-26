@@ -124,9 +124,9 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
   };
 
   // Highlight the selected node / disable non-routable nodes
-  const selectedNodeId = selectedOp ? plan.nodes.find(n => n.label === selectedOp)?.id ?? null : null;
+  const selectedNodeId = selectedOp && plan ? plan.nodes.find(n => n.label === selectedOp)?.id ?? null : null;
   const disabledNodeIds = new Set(
-    plan.nodes.filter(n => NON_ROUTABLE_OPS.has(n.label) || !OPERATOR_ROUTERS[n.label]).map(n => n.id)
+    (plan?.nodes || []).filter(n => NON_ROUTABLE_OPS.has(n.label) || !OPERATOR_ROUTERS[n.label]).map(n => n.id)
   );
 
   return (
