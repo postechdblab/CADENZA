@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import dynamic from "next/dynamic";
 import { motion, AnimatePresence } from "framer-motion";
 import { PLANS, OPERATOR_ROUTERS, NON_ROUTABLE_OPS, OP_CATEGORIES, PRIORITY_PRESETS, PLAN_COLORS, getActivePlanIds, getActivePlans, getPhysicalState, isComparisonMode, getPrevRun, exitComparisonMode, saveRun, getRunHistory, type RunRecord, type OpCategory } from "@/app/lib/data";
@@ -236,6 +236,16 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
     saveRun({ priority: priorityId, wq, wl, wc, trials: trialData, winners, overallWinner });
   };
   useEffect(() => { if (anyRunning) savedRef.current = false; }, [anyRunning]);
+  // Auto-show Compare after re-optimize completes in comparison mode
+  useEffect(() => {
+    if (compMode && !anyRunning && anyDone && getRunHistory().length >= 1) {
+      saveCurrentRun();
+      if (getRunHistory().length >= 2) {
+        setShowCompare(true);
+        setCompareRuns([getRunHistory().length - 2, getRunHistory().length - 1]);
+      }
+    }
+  }, [anyRunning]);
 
   const findWinner = () => {
     let best = { planId: "", trial: null as Trial | null, u: -Infinity };
