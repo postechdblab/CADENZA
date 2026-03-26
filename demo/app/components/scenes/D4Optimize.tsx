@@ -151,7 +151,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
     timersRef.current.push(t);
   }, [validationDone]);
 
-  const optimizePlan = useCallback((pid: string) => {
+  const optimizePlan = (pid: string) => {
     ensureValidation(() => {
       setStatus(prev => ({ ...prev, [pid]: "running" }));
       setTrials(prev => ({ ...prev, [pid]: [] }));
@@ -165,7 +165,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
         timersRef.current.push(timer);
       });
     });
-  }, [ensureValidation]);
+  };
 
   // Separate plan groups
   const competitorIds = PLAN_IDS.filter(id => {
@@ -174,7 +174,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
   });
   const cadenzaIds = PLAN_IDS.filter(id => !competitorIds.includes(id));
 
-  const optimizeGroup = useCallback((pids: string[], singleRun = false) => {
+  const optimizeGroup = (pids: string[], singleRun = false) => {
     // Save current winner before re-optimizing
     if (winner) setPrevWinner({ ...winner, priority: priorityId });
     savedRef.current = false;
@@ -229,7 +229,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
         });
       }
     });
-  }, [ensureValidation]);
+  };
 
   useEffect(() => () => { timersRef.current.forEach(clearTimeout); }, []);
   useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [trials]);
