@@ -768,32 +768,32 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
             </div>
             {/* Comparison with previous run */}
             {(compMode && prevRun && prevRun.winnerId !== winner.planId) ? (
-              <div className="pt-2 border-t border-yellow-200 space-y-1">
-                <div className="text-xs text-orange-600 font-semibold">Winner changed! Different priority → different optimal plan.</div>
-                <table className="w-full text-xs">
+              <div className="pt-3 border-t border-yellow-200 space-y-2">
+                <div className="text-sm text-orange-600 font-semibold">Winner changed! Different priority → different optimal plan.</div>
+                <table className="w-full text-sm">
                   <thead>
-                    <tr className="text-gray-400">
-                      <th className="text-left py-0.5">Run</th>
-                      <th className="text-left py-0.5">Priority</th>
-                      <th className="text-left py-0.5">Winner</th>
-                      <th className="text-right py-0.5">Quality</th>
-                      <th className="text-right py-0.5">Cost</th>
+                    <tr className="text-gray-400 text-xs">
+                      <th className="text-left py-1">Run</th>
+                      <th className="text-left py-1">Priority</th>
+                      <th className="text-left py-1">Winner</th>
+                      <th className="text-right py-1">Quality</th>
+                      <th className="text-right py-1">Cost</th>
                     </tr>
                   </thead>
                   <tbody className="font-mono">
                     <tr className="text-gray-500">
-                      <td className="py-0.5">Previous</td>
-                      <td className="py-0.5 capitalize">{prevRun.priority}</td>
-                      <td className="py-0.5 font-semibold">{prevRun.winnerName}</td>
-                      <td className="py-0.5 text-right">{prevRun.quality.toFixed(2)}</td>
-                      <td className="py-0.5 text-right">${prevRun.cost.toFixed(3)}</td>
+                      <td className="py-1">Previous</td>
+                      <td className="py-1 capitalize">{prevRun.priority}</td>
+                      <td className="py-1 font-semibold">{prevRun.winnerName}</td>
+                      <td className="py-1 text-right">{prevRun.quality.toFixed(2)}</td>
+                      <td className="py-1 text-right">${prevRun.cost.toFixed(3)}</td>
                     </tr>
                     <tr className="text-emerald-600 font-semibold">
-                      <td className="py-0.5">Current</td>
-                      <td className="py-0.5 capitalize">{priorityId}</td>
+                      <td className="py-1">Current</td>
+                      <td className="py-1 capitalize">{priorityId}</td>
                       <td className="py-0.5">{planLabel(winner.planId)}</td>
-                      <td className="py-0.5 text-right">{winner.trial.quality.toFixed(2)}</td>
-                      <td className="py-0.5 text-right">${winner.trial.cost.toFixed(3)}</td>
+                      <td className="py-1 text-right">{winner.trial.quality.toFixed(2)}</td>
+                      <td className="py-1 text-right">${winner.trial.cost.toFixed(3)}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -809,7 +809,8 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
           </motion.div>
         )}
 
-        {/* Compare Runs button */}
+        {/* Compare Runs button — auto-save current run when winner is ready */}
+        {winner && !anyRunning && (() => { saveCurrentRun(); return null; })()}
         {getRunHistory().length >= 2 && !anyRunning && (
           <div className="flex justify-center">
             <button onClick={() => { setShowCompare(true); setCompareRuns([getRunHistory().length - 2, getRunHistory().length - 1]); }}
