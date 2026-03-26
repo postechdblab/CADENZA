@@ -103,7 +103,9 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
   const [inspectOp, setInspectOp] = useState<string | null>(null);
   const [userLogits, setUserLogits] = useState<Record<string, number[]>>({});
   const [showCompare, setShowCompare] = useState(false);
-  const [compareRuns, setCompareRuns] = useState<[number, number] | null>(null); // two run IDs to compare
+  const [compareRuns, setCompareRuns] = useState<[number, number] | null>(null);
+  const [cmpPlan, setCmpPlan] = useState("");
+  const [cmpOp, setCmpOp] = useState<string | null>(null);
 
   const logRef = useRef<HTMLDivElement>(null);
   const timersRef = useRef<NodeJS.Timeout[]>([]);
@@ -848,11 +850,10 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
 
               {/* Plan selector + DAG + routing comparison */}
               {runA && runB && (() => {
-                const [cmpPlan, setCmpPlan] = React.useState(comparablePids[0] || "");
-                const [cmpOp, setCmpOp] = React.useState<string | null>(null);
-                const plan = allPlansMap[cmpPlan] || PLANS[cmpPlan];
-                const aWin = runA.winners[cmpPlan];
-                const bWin = runB.winners[cmpPlan];
+                const activeCmpPlan = cmpPlan || comparablePids[0] || "";
+                const plan = allPlansMap[activeCmpPlan] || PLANS[activeCmpPlan];
+                const aWin = runA.winners[activeCmpPlan];
+                const bWin = runB.winners[activeCmpPlan];
                 const ops = plan?.nodes.filter(n => !NON_ROUTABLE_OPS.has(n.label) && OPERATOR_ROUTERS[n.label]) || [];
 
                 return (<>
@@ -860,7 +861,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                   <div className="flex gap-2 flex-wrap">
                     {comparablePids.map(pid => (
                       <button key={pid} onClick={() => { setCmpPlan(pid); setCmpOp(null); }}
-                        className={`px-3 py-1.5 text-sm rounded-md border transition-all ${cmpPlan === pid ? "border-gray-500 bg-white shadow-sm font-medium" : "border-gray-200 text-gray-500 hover:border-gray-300"}`}>
+                        className={`px-3 py-1.5 text-sm rounded-md border transition-all ${activeCmpPlan === pid ? "border-gray-500 bg-white shadow-sm font-medium" : "border-gray-200 text-gray-500 hover:border-gray-300"}`}>
                         {planLabel(pid)}
                         {runA.overallWinner === pid && <span className="ml-1 text-[10px] text-purple-500">A</span>}
                         {runB.overallWinner === pid && <span className="ml-1 text-[10px] text-orange-500">B</span>}
@@ -903,8 +904,8 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                           const router = OPERATOR_ROUTERS[cmpOp];
                           if (!router) return null;
                           // Find the last trial's operator state for each run
-                          const aTrials = runA.trials[cmpPlan] || [];
-                          const bTrials = runB.trials[cmpPlan] || [];
+                          const aTrials = runA.trials[activeCmpPlan] || [];
+                          const bTrials = runB.trials[activeCmpPlan] || [];
                           // We don't have per-operator data in RunRecord, so show trial progression
                           return (
                             <div className="rounded-xl border border-gray-200 p-4 space-y-3">
