@@ -54,7 +54,7 @@ export const PLANS: Record<string, PlanDef> = {
     edges: [
       { source: 'scan_img', target: 'caption', label: 'image' },
       { source: 'scan_desc', target: 'ner', label: 'desc' },
-      { source: 'ner', target: 'sigma_org', label: 'entity' },
+      { source: 'ner', target: 'sigma_org', label: 'entity, type' },
       { source: 'caption', target: 'nli', label: 'caption' },
       { source: 'sigma_org', target: 'nli', label: 'entity' },
       { source: 'nli', target: 'sigma', label: 'label, score' },
@@ -80,7 +80,7 @@ export const PLANS: Record<string, PlanDef> = {
     edges: [
       { source: 'scan_img', target: 'ocr', label: 'image' },
       { source: 'scan_desc', target: 'ner', label: 'desc' },
-      { source: 'ner', target: 'sigma_org', label: 'entity' },
+      { source: 'ner', target: 'sigma_org', label: 'entity, type' },
       { source: 'ocr', target: 'txt_sim', label: 'text' },
       { source: 'sigma_org', target: 'txt_sim', label: 'entity' },
       { source: 'txt_sim', target: 'sigma', label: 'score' },
@@ -109,7 +109,7 @@ export const PLANS: Record<string, PlanDef> = {
       { source: 'scan_img', target: 'obj', label: 'image' },
       { source: 'obj', target: 'sigma_logo', label: 'object' },
       { source: 'scan_desc', target: 'ner', label: 'desc' },
-      { source: 'ner', target: 'sigma_org', label: 'entity' },
+      { source: 'ner', target: 'sigma_org', label: 'entity, type' },
       { source: 'sigma_logo', target: 'sim', label: 'object' },
       { source: 'sigma_org', target: 'sim', label: 'entity' },
       { source: 'sim', target: 'sigma', label: 'score' },
