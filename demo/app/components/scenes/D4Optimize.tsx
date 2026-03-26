@@ -32,7 +32,20 @@ function generateTrials(planId: string, costWeight = 0.3): Trial[] {
     "competitor_1": { q0: 0.78, qT: 0.84, l0: 4.0, lT: 2.5, c0: 0.06, cT: 0.035 },  // Baseline 2: Cascades (mid Q, mid C)
   };
   const defaultCfg = { q0: 0.85, qT: 0.90, l0: 8.0, lT: 6.0, c0: 0.15, cT: 0.12 };
-  const cfg = configs[planId] || baselineConfigs[planId] || defaultCfg;
+  const baseCfg = configs[planId] || baselineConfigs[planId] || defaultCfg;
+
+  // Adjust targets based on costWeight: budget (high wc) → lower Q target, lower cost target
+  // balanced (wc=0.3): no adjustment. budget (wc=1.0): Q drops ~0.08, cost drops ~40%
+  const costShift = Math.max(0, (costWeight - 0.3) / 0.7); // 0 for balanced, 1 for budget
+  const cfg = {
+    q0: baseCfg.q0 - costShift * 0.05,
+    qT: baseCfg.qT - costShift * 0.08,  // budget trades quality
+    l0: baseCfg.l0 * (1 - costShift * 0.2),
+    lT: baseCfg.lT * (1 - costShift * 0.3),  // faster (skips expensive steps)
+    c0: baseCfg.c0 * (1 - costShift * 0.3),
+    cT: baseCfg.cT * (1 - costShift * 0.5),  // much cheaper
+  };
+
   const ops = plan.nodes.filter(n => !NON_ROUTABLE_OPS.has(n.label) && OPERATOR_ROUTERS[n.label]);
 
   return Array.from({ length: TRIALS_PER_PLAN }, (_, i) => {
@@ -220,7 +233,8 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
   useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [trials]);
 
   const anyRunning = PLAN_IDS.some(pid => status[pid] === "running");
-  const allDone = PLAN_IDS.every(pid => status[pid] === "done");
+  // allDone = no plan is running AND at least some finished (idle plans are OK — they weren't part of this run)
+  const allDone = !anyRunning && anyDone;
   const anyDone = PLAN_IDS.some(pid => status[pid] === "done");
 
   // Auto-save run — only when user explicitly triggers via "Save Run" or navigates to Results
