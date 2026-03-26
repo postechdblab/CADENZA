@@ -46,7 +46,27 @@ const ECOMM_DATASET: DatasetDef = {
     ],
 };
 
+const WILDLIFE_DATASET: DatasetDef = {
+  id: "wildlife", name: "Wildlife Camera Traps", active: true,
+  desc: "Camera-trap images with species labels and geolocation",
+  tables: [
+    { name: "ImageTable", rows: "4,000", modality: "Image + Text", columns: [
+      { name: "imageId", type: "NUM" }, { name: "Image", type: "IMAGE" }, { name: "City", type: "TEXT" },
+      { name: "StationID", type: "TEXT" }, { name: "species", type: "TEXT" }, { name: "timestamp", type: "TEXT" },
+    ]},
+  ],
+  samples: [
+    { id: "w1", emoji: "🦌", name: "White-tailed Deer", brand: "Cervidae", type: "Herbivore", colour: "Denver", price: "Stn-12", desc: "Adult female deer, nocturnal capture at forest edge..." },
+    { id: "w2", emoji: "🐻", name: "Black Bear", brand: "Ursidae", type: "Omnivore", colour: "Boulder", price: "Stn-7", desc: "Large male bear foraging near creek, daytime..." },
+    { id: "w3", emoji: "🦅", name: "Bald Eagle", brand: "Accipitridae", type: "Raptor", colour: "Lakewood", price: "Stn-3", desc: "Adult eagle perched on dead tree near lake..." },
+    { id: "w4", emoji: "🐺", name: "Gray Wolf", brand: "Canidae", type: "Carnivore", colour: "Estes Park", price: "Stn-19", desc: "Pack of three wolves crossing meadow at dusk..." },
+    { id: "w5", emoji: "🦊", name: "Red Fox", brand: "Canidae", type: "Omnivore", colour: "Fort Collins", price: "Stn-5", desc: "Fox hunting in snow-covered field, early morning..." },
+    { id: "w6", emoji: "🦉", name: "Great Horned Owl", brand: "Strigidae", type: "Raptor", colour: "Aurora", price: "Stn-14", desc: "Owl on fence post, infrared night capture..." },
+  ],
+};
+
 const DATASETS: DatasetDef[] = [
+  ECOMM_DATASET,
   {
     id: "movie", name: "Movie Reviews", active: true,
     desc: "IMDB movie reviews with sentiment and metadata",
@@ -70,27 +90,6 @@ const DATASETS: DatasetDef[] = [
       { id: "m7", emoji: "📝", name: "Great movie!", brand: "Positive", type: "Review", colour: "★ 9", price: "user42", desc: "Absolutely stunning cinematography and storytelling..." },
       { id: "m8", emoji: "📝", name: "Disappointing", brand: "Negative", type: "Review", colour: "★ 3", price: "user87", desc: "The plot was predictable and the acting felt forced..." },
       { id: "m9", emoji: "📝", name: "A masterpiece", brand: "Positive", type: "Review", colour: "★ 10", price: "user15", desc: "One of the best films ever made, every scene is perfect..." },
-    ],
-  },
-  {
-    id: "wildlife", name: "Wildlife Camera Traps", active: true,
-    desc: "Camera-trap images with species labels and geolocation",
-    tables: [
-      { name: "ImageTable", rows: "4,000", modality: "Image + Text", columns: [
-        { name: "imageId", type: "NUM" }, { name: "Image", type: "IMAGE" }, { name: "City", type: "TEXT" },
-        { name: "StationID", type: "TEXT" }, { name: "species", type: "TEXT" }, { name: "timestamp", type: "TEXT" },
-      ]},
-    ],
-    samples: [
-      { id: "w1", emoji: "🦌", name: "White-tailed Deer", brand: "Cervidae", type: "Herbivore", colour: "Denver", price: "Stn-12", desc: "Adult female deer, nocturnal capture at forest edge..." },
-      { id: "w2", emoji: "🐻", name: "Black Bear", brand: "Ursidae", type: "Omnivore", colour: "Boulder", price: "Stn-7", desc: "Large male bear foraging near creek, daytime..." },
-      { id: "w3", emoji: "🦅", name: "Bald Eagle", brand: "Accipitridae", type: "Raptor", colour: "Lakewood", price: "Stn-3", desc: "Adult eagle perched on dead tree near lake..." },
-      { id: "w4", emoji: "🐺", name: "Gray Wolf", brand: "Canidae", type: "Carnivore", colour: "Estes Park", price: "Stn-19", desc: "Pack of three wolves crossing meadow at dusk..." },
-      { id: "w5", emoji: "🦊", name: "Red Fox", brand: "Canidae", type: "Omnivore", colour: "Fort Collins", price: "Stn-5", desc: "Fox hunting in snow-covered field, early morning..." },
-      { id: "w6", emoji: "🦉", name: "Great Horned Owl", brand: "Strigidae", type: "Raptor", colour: "Aurora", price: "Stn-14", desc: "Owl on fence post, infrared night capture..." },
-      { id: "w7", emoji: "🐇", name: "Cottontail Rabbit", brand: "Leporidae", type: "Herbivore", colour: "Denver", price: "Stn-12", desc: "Rabbit near burrow entrance, motion triggered..." },
-      { id: "w8", emoji: "🦃", name: "Wild Turkey", brand: "Phasianidae", type: "Omnivore", colour: "Boulder", price: "Stn-8", desc: "Flock of six turkeys in open grassland..." },
-      { id: "w9", emoji: "🐍", name: "Prairie Rattlesnake", brand: "Viperidae", type: "Carnivore", colour: "Pueblo", price: "Stn-22", desc: "Snake basking on rocky outcrop, midday sun..." },
     ],
   },
 ];
@@ -138,28 +137,21 @@ const TABLE_SAMPLES: Record<string, Record<string, string>[]> = {
 
 // Auto-fill steps for the E-Commerce "demo trick"
 const AUTOFILL_STEPS = [
-  { field: "name", value: "E-Commerce Fashion" },
-  { field: "desc", value: "Myntra product catalog — images, descriptions, structured attributes" },
-  { field: "table0_name", value: "StyleDetails" },
-  { field: "table0_col0", value: "id", type: "NUM" as const },
-  { field: "table0_col1", value: "productDisplayName", type: "TEXT" as const },
-  { field: "table0_col2", value: "brandName", type: "TEXT" as const },
-  { field: "table0_col3", value: "articleType", type: "TEXT" as const },
-  { field: "table0_col4", value: "baseColour", type: "TEXT" as const },
-  { field: "table0_col5", value: "price", type: "NUM" as const },
-  { field: "table0_col6", value: "productDescriptors", type: "TEXT" as const },
-  { field: "table0_csv", value: "styles_details.csv" },
-  { field: "table1_add", value: "" },
-  { field: "table1_name", value: "ImageMapping" },
-  { field: "table1_col0", value: "id", type: "NUM" as const },
-  { field: "table1_col1", value: "filename", type: "TEXT" as const },
-  { field: "table1_col2", value: "images", type: "IMAGE" as const },
-  { field: "table1_csv", value: "image_mapping.csv" },
+  { field: "name", value: "Wildlife Camera Traps" },
+  { field: "desc", value: "Camera-trap images with species labels and geolocation" },
+  { field: "table0_name", value: "ImageTable" },
+  { field: "table0_col0", value: "imageId", type: "NUM" as const },
+  { field: "table0_col1", value: "Image", type: "IMAGE" as const },
+  { field: "table0_col2", value: "City", type: "TEXT" as const },
+  { field: "table0_col3", value: "StationID", type: "TEXT" as const },
+  { field: "table0_col4", value: "species", type: "TEXT" as const },
+  { field: "table0_col5", value: "timestamp", type: "TEXT" as const },
+  { field: "table0_csv", value: "camera_traps.csv" },
 ];
 
 export default function D1Data({ onNext }: { onNext?: () => void }) {
   const [datasets, setDatasets] = useState(DATASETS);
-  const [selectedDataset, setSelectedDataset] = useState("movie");
+  const [selectedDataset, setSelectedDataset] = useState("ecomm");
   const [selectedProduct, setSelectedProduct] = useState<SampleProduct | null>(null);
   const [selectedTable, setSelectedTable] = useState<TableDef | null>(null);
   const [showCreate, setShowCreate] = useState(false);
@@ -216,9 +208,9 @@ export default function D1Data({ onNext }: { onNext?: () => void }) {
   const handleCreate = () => {
     setCreating(true);
     setTimeout(() => {
-      // Inject the real E-Commerce dataset
-      setDatasets(prev => [ECOMM_DATASET, ...prev]);
-      setSelectedDataset("ecomm");
+      // Inject the Wildlife dataset
+      setDatasets(prev => [...prev, WILDLIFE_DATASET]);
+      setSelectedDataset("wildlife");
       setShowCreate(false);
       setCreating(false);
       setAutoFillIdx(-1);
