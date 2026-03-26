@@ -3,7 +3,7 @@
 import React, { useState, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
-import { PLANS, OP_CATEGORIES, OPERATOR_ROUTERS, NON_ROUTABLE_OPS, PLAN_COLORS, getActivePlanIds, getActivePlans, type OpCategory } from "@/app/lib/data";
+import { PLANS, OP_CATEGORIES, OPERATOR_ROUTERS, NON_ROUTABLE_OPS, PLAN_COLORS, getActivePlanIds, getActivePlans, enterComparisonMode, type OpCategory } from "@/app/lib/data";
 
 const fade = (delay: number) => ({
   initial: { opacity: 0, y: 16 } as const,
@@ -33,7 +33,7 @@ const MATCHED_RESULTS = [
   { descId: "5299", descText: "Reebok Unisex Red Backpack — durable construction, padded shoulder straps...", imgId: "5299", score: 0.85 },
 ];
 
-export default function D5Results() {
+export default function D5Results({ onGoTo }: { onNext?: () => void; onGoTo?: (step: number) => void }) {
   const planIds = getActivePlanIds();
   const allPlans = getActivePlans();
   const cadenzaIds = planIds.filter(id => {
@@ -212,10 +212,21 @@ export default function D5Results() {
           {/* Try different priority */}
           <motion.div {...fade(0.5)} className="text-center space-y-2">
             <div className="text-sm text-gray-500">Want to explore different trade-offs?</div>
-            <Link href="/demo"
+            <button onClick={() => {
+                enterComparisonMode({
+                  priority: "balanced",
+                  winnerId,
+                  winnerName: winner?.name || "Plan C",
+                  quality: winnerResult.quality,
+                  latency: parseFloat(winnerResult.latency),
+                  cost: parseFloat(winnerResult.cost.replace("$", "")),
+                  utility: 0,
+                });
+                onGoTo?.(4); // Go to Optimize (step index 4)
+              }}
               className="inline-block px-5 py-2 rounded-xl border border-gray-300 text-sm text-gray-600 hover:text-gray-800 hover:border-gray-400 transition-all">
               ↩ Change Priority & Re-optimize
-            </Link>
+            </button>
           </motion.div>
         </>)}
       </div>

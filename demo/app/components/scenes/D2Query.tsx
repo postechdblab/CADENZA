@@ -14,12 +14,13 @@ const COMPARATORS = ["=", "!=", "<", "<=", ">", ">=", "IN", "LIKE"];
 
 interface FilterRow { col: string; op: string; value: string; }
 
-const AUTOTYPE_INTENT = "Match each product description to its most fitting product image";
+const AUTOTYPE_INTENT = "Find products where the image shows a casual, everyday style suitable for weekend outings";
 
 const PRESETS = [
   { label: "Q1: Filter Reebok Backpacks", op: "SemFilter", tables: [0], intent: "The product is a backpack from Reebok", leftCols: ["productDisplayName", "productDescriptors"], rightCols: [] as string[], filters: [] as FilterRow[] },
   { label: "Q2: Filter by Image", op: "SemFilter", tables: [1], intent: "Sports shoes predominantly yellow and silver", leftCols: ["images"], rightCols: [] as string[], filters: [] as FilterRow[] },
   { label: "Q3: Extract Brand", op: "SemMap", tables: [0], intent: "Extract the brand name from the product description", leftCols: ["productDisplayName", "productDescriptors"], rightCols: [] as string[], filters: [] as FilterRow[] },
+  { label: "Q4: Desc↔Image Match", op: "SemJoin", tables: [0, 1], intent: "Match each product description to its most fitting product image", leftCols: ["productDisplayName", "productDescriptors"], rightCols: ["images"], filters: [] as FilterRow[] },
 ];
 
 export default function D2Query({ onNext }: { onNext?: () => void }) {
@@ -57,14 +58,11 @@ export default function D2Query({ onNext }: { onNext?: () => void }) {
   React.useEffect(() => {
     if (!autoTyping || autoStep < 0) return;
     const steps = [
-      () => setLeftTableIdx(0),
-      () => setRightTableIdx(1),
-      () => setOperator("SemJoin"),
-      () => setFilters([{ col: "productDescriptors.length", op: ">=", value: "3000" }]),
+      () => setLeftTableIdx(1),
+      () => setOperator("SemFilter"),
       ...AUTOTYPE_INTENT.match(/.{1,3}/g)!.map((_c, i) => () => setIntent(AUTOTYPE_INTENT.slice(0, (i + 1) * 3))),
-      () => setLeftCols(["productDisplayName"]),
-      () => setLeftCols(["productDisplayName", "productDescriptors"]),
-      () => setRightCols(["images"]),
+      () => setLeftCols(["images"]),
+      () => setFilters([{ col: "price", op: "<=", value: "5000" }]),
       // Config auto-fill
       () => { setShowAdvanced(true); },
       () => setWq(1.0),

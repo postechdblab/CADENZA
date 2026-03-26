@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import dynamic from "next/dynamic";
 import { motion, AnimatePresence } from "framer-motion";
-import { PLANS, OPERATOR_ROUTERS, NON_ROUTABLE_OPS, OP_CATEGORIES, PRIORITY_PRESETS, PLAN_COLORS, getActivePlanIds, getActivePlans, getPhysicalState, type OpCategory } from "@/app/lib/data";
+import { PLANS, OPERATOR_ROUTERS, NON_ROUTABLE_OPS, OP_CATEGORIES, PRIORITY_PRESETS, PLAN_COLORS, getActivePlanIds, getActivePlans, getPhysicalState, isComparisonMode, getPrevRun, exitComparisonMode, type OpCategory } from "@/app/lib/data";
 
 const FlowDag = dynamic(() => import("@/app/components/ui/FlowDag"), { ssr: false });
 const TRIALS_PER_PLAN = 20;
@@ -80,6 +80,8 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
   const allPlansMap = getActivePlans();
   const physicalState = getPhysicalState();
   const planLabel = (pid: string) => allPlansMap[pid]?.name || pid;
+  const compMode = isComparisonMode();
+  const prevRun = getPrevRun();
 
   const [wq, setWq] = useState(1.0);
   const [wl, setWl] = useState(0.4);
@@ -102,6 +104,8 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
 
   const logRef = useRef<HTMLDivElement>(null);
   const timersRef = useRef<NodeJS.Timeout[]>([]);
+  // Track previous winner for comparison on re-optimize
+  const [prevWinner, setPrevWinner] = useState<{ planId: string; trial: { quality: number; latency: number; cost: number }; u: number; priority: string } | null>(null);
 
   const switchToPlan = (pid: string) => {
     setViewPlan(pid);
@@ -147,6 +151,8 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
   const cadenzaIds = PLAN_IDS.filter(id => !competitorIds.includes(id));
 
   const optimizeGroup = useCallback((pids: string[], singleRun = false) => {
+    // Save current winner before re-optimizing
+    if (winner) setPrevWinner({ ...winner, priority: priorityId });
     pids.forEach(pid => { setStatus(prev => ({ ...prev, [pid]: "idle" })); setTrials(prev => ({ ...prev, [pid]: [] })); });
     ensureValidation(() => {
       if (singleRun) {
@@ -309,6 +315,17 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
       <div className="max-w-7xl w-full space-y-3 py-2">
         <h1 className="text-4xl font-bold tracking-tight text-gray-900 text-center">Multi-Objective Optimization</h1>
 
+        {/* Previous run summary (comparison mode) */}
+        {compMode && prevRun && (
+          <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3 flex items-center gap-4">
+            <div className="text-sm text-blue-700 font-medium">Previous run ({prevRun.priority}):</div>
+            <div className="text-sm font-mono text-blue-600">
+              {prevRun.winnerName} — Q:{prevRun.quality.toFixed(2)} L:{prevRun.latency}s C:${prevRun.cost.toFixed(2)}
+            </div>
+            <div className="text-xs text-blue-400 ml-auto">Change priority below and re-optimize</div>
+          </div>
+        )}
+
         {/* Priority + controls */}
         <div className="flex items-center gap-3 flex-wrap">
           {PRIORITY_PRESETS.map(p => (
@@ -324,7 +341,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
             {cadenzaIds.length > 0 && (
               <button onClick={() => optimizeGroup(cadenzaIds, false)} disabled={anyRunning}
                 className="px-4 py-1.5 rounded-xl text-sm font-medium bg-[#0071e3] text-white hover:bg-[#0077ed] disabled:opacity-40 transition-all">
-                {anyRunning ? "Running..." : "Optimize CADENZA"}
+                {anyRunning ? "Running..." : compMode ? "Re-optimize CADENZA" : "Optimize CADENZA"}
               </button>
             )}
             {competitorIds.length > 0 && (
@@ -683,17 +700,59 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
 
         {/* Winner */}
         {winner && !anyRunning && (
-          <motion.div className="rounded-xl border border-yellow-500/30 bg-yellow-50 p-3 flex items-center gap-3"
+          <motion.div className="rounded-xl border border-yellow-500/30 bg-yellow-50 p-3 space-y-2"
             initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
-            <span className="text-2xl">🏆</span>
-            <div className="flex-1">
-              <div className="text-base font-semibold text-gray-800">{planLabel(winner.planId)} — Utility {winner.u.toFixed(3)}</div>
-              <div className="text-sm text-gray-600">Q: {winner.trial.quality.toFixed(2)} | L: {winner.trial.latency.toFixed(1)}s | C: ${winner.trial.cost.toFixed(3)}</div>
+            <div className="flex items-center gap-3">
+              <span className="text-2xl">🏆</span>
+              <div className="flex-1">
+                <div className="text-base font-semibold text-gray-800">{planLabel(winner.planId)} wins — Utility {winner.u.toFixed(3)}</div>
+                <div className="text-sm text-gray-600">Q: {winner.trial.quality.toFixed(2)} | L: {winner.trial.latency.toFixed(1)}s | C: ${winner.trial.cost.toFixed(3)}</div>
+              </div>
+              <button onClick={onNext}
+                className="px-5 py-1.5 rounded-xl bg-[#0071e3] text-white text-sm font-medium hover:bg-[#0077ed] transition-colors">
+                Results →
+              </button>
             </div>
-            <button onClick={onNext}
-              className="px-5 py-1.5 rounded-xl bg-[#0071e3] text-white text-sm font-medium hover:bg-[#0077ed] transition-colors">
-              Results →
-            </button>
+            {/* Comparison with previous run */}
+            {(compMode && prevRun && prevRun.winnerId !== winner.planId) ? (
+              <div className="pt-2 border-t border-yellow-200 space-y-1">
+                <div className="text-xs text-orange-600 font-semibold">Winner changed! Different priority → different optimal plan.</div>
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-gray-400">
+                      <th className="text-left py-0.5">Run</th>
+                      <th className="text-left py-0.5">Priority</th>
+                      <th className="text-left py-0.5">Winner</th>
+                      <th className="text-right py-0.5">Quality</th>
+                      <th className="text-right py-0.5">Cost</th>
+                    </tr>
+                  </thead>
+                  <tbody className="font-mono">
+                    <tr className="text-gray-500">
+                      <td className="py-0.5">Previous</td>
+                      <td className="py-0.5 capitalize">{prevRun.priority}</td>
+                      <td className="py-0.5 font-semibold">{prevRun.winnerName}</td>
+                      <td className="py-0.5 text-right">{prevRun.quality.toFixed(2)}</td>
+                      <td className="py-0.5 text-right">${prevRun.cost.toFixed(3)}</td>
+                    </tr>
+                    <tr className="text-emerald-600 font-semibold">
+                      <td className="py-0.5">Current</td>
+                      <td className="py-0.5 capitalize">{priorityId}</td>
+                      <td className="py-0.5">{planLabel(winner.planId)}</td>
+                      <td className="py-0.5 text-right">{winner.trial.quality.toFixed(2)}</td>
+                      <td className="py-0.5 text-right">${winner.trial.cost.toFixed(3)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            ) : prevWinner && prevWinner.planId !== winner.planId ? (
+              <div className="flex items-center gap-2 pt-1 border-t border-yellow-200">
+                <span className="text-xs text-gray-400">vs previous ({prevWinner.priority}):</span>
+                <span className="text-xs font-semibold text-gray-500">{planLabel(prevWinner.planId)}</span>
+                <span className="text-xs font-mono text-gray-400">Q:{prevWinner.trial.quality.toFixed(2)} L:{prevWinner.trial.latency.toFixed(1)}s C:${prevWinner.trial.cost.toFixed(3)}</span>
+                <span className="text-xs text-orange-500 font-medium ml-auto">Winner changed!</span>
+              </div>
+            ) : null}
           </motion.div>
         )}
       </div>

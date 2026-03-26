@@ -58,7 +58,7 @@ export default function DemoPage() {
             initial="enter" animate="center" exit="exit"
             transition={{ type: "spring" as const, stiffness: 400, damping: 35, duration: 0.35 }}
             className="h-full">
-            <Scene onNext={handleNext} />
+            <Scene onNext={handleNext} onGoTo={goTo} />
           </motion.div>
         </AnimatePresence>
       </main>

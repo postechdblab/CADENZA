@@ -168,9 +168,9 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
           })}
         </div>}
 
-        {planIds.length > 0 && plan && <div className="flex gap-4">
+        {planIds.length > 0 && plan && <div className="flex gap-4 overflow-hidden">
           {/* Left: Plan DAG */}
-          <div className="w-80 flex-shrink-0 space-y-2">
+          <div className="w-72 flex-shrink-0 space-y-2">
             <div className="text-sm text-gray-400">Click an operator node to inspect its backends</div>
             <FlowDag
               dagNodes={plan.nodes}
@@ -183,7 +183,7 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
           </div>
 
           {/* Right: Backend detail */}
-          <div className="flex-1">
+          <div className="flex-1 min-w-0 overflow-y-auto" style={{ maxHeight: "calc(100vh - 200px)" }}>
             <AnimatePresence mode="wait">
               {!router ? (
                 <motion.div key="empty" className="flex flex-col items-center justify-center h-64 text-center"
@@ -237,9 +237,9 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
                   </div>
 
                   {/* Router (left) → SVG lines → Backends (right) */}
-                  <div className="flex items-stretch gap-2">
+                  <div className="flex flex-col lg:flex-row items-stretch gap-2">
                     {/* Left: Router */}
-                    <div className="w-72 flex-shrink-0 flex flex-col justify-center">
+                    <div className="lg:w-72 flex-shrink-0 flex flex-col justify-center">
                       {!generatedRouters[stateKey(selectedOp!)] ? (
                         <div className="rounded-lg border-2 border-dashed border-purple-200 bg-purple-50/30 p-8 flex flex-col items-center justify-center gap-3 my-4">
                           <div className="text-sm text-purple-400">No router yet</div>
@@ -299,7 +299,7 @@ export default function D3Physical({ onNext }: { onNext?: () => void }) {
 
                     {/* Middle: SVG connection lines */}
                     {generatedRouters[stateKey(selectedOp!)] && (
-                      <div className="w-16 flex-shrink-0 relative">
+                      <div className="hidden lg:block w-16 flex-shrink-0 relative">
                         <svg className="w-full h-full" preserveAspectRatio="none">
                           {router.backends.map((b, i) => {
                             const n = router.backends.length;

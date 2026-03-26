@@ -149,6 +149,25 @@ let _physicalState: PhysicalState = {
 export function setPhysicalState(state: PhysicalState) { _physicalState = state; }
 export function getPhysicalState(): PhysicalState { return _physicalState; }
 
+// ─── Shared comparison state (Results → Optimize round-trip) ─────────────────
+export interface PrevRunSummary {
+  priority: string;
+  winnerId: string;
+  winnerName: string;
+  quality: number;
+  latency: number;
+  cost: number;
+  utility: number;
+}
+
+let _comparisonMode = false;
+let _prevRun: PrevRunSummary | null = null;
+
+export function enterComparisonMode(prev: PrevRunSummary) { _comparisonMode = true; _prevRun = prev; }
+export function exitComparisonMode() { _comparisonMode = false; _prevRun = null; }
+export function isComparisonMode() { return _comparisonMode; }
+export function getPrevRun() { return _prevRun; }
+
 // ─── Physical Operator: Data-Aware Router ────────────────────────────────────
 // Each operator has a Data-Aware Router that scores input difficulty [0,1]
 // and dispatches rows to the most cost-effective backend implementation.
