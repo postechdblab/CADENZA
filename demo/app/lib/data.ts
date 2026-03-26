@@ -164,9 +164,31 @@ let _comparisonMode = false;
 let _prevRun: PrevRunSummary | null = null;
 
 export function enterComparisonMode(prev: PrevRunSummary) { _comparisonMode = true; _prevRun = prev; }
-export function exitComparisonMode() { _comparisonMode = false; _prevRun = null; }
+export function exitComparisonMode() { _comparisonMode = false; }
 export function isComparisonMode() { return _comparisonMode; }
 export function getPrevRun() { return _prevRun; }
+
+// ─── Run history (for cross-run comparison) ──────────────────────────────────
+export interface RunRecord {
+  id: number;
+  priority: string;
+  wq: number; wl: number; wc: number;
+  trials: Record<string, { trial: number; quality: number; latency: number; cost: number }[]>;
+  winners: Record<string, { quality: number; latency: number; cost: number; utility: number }>;  // planId → best trial
+  overallWinner: string; // planId
+  timestamp: number;
+}
+
+let _runHistory: RunRecord[] = [];
+let _runCounter = 0;
+
+export function saveRun(run: Omit<RunRecord, "id" | "timestamp">): RunRecord {
+  const record = { ...run, id: _runCounter++, timestamp: Date.now() };
+  _runHistory.push(record);
+  return record;
+}
+export function getRunHistory(): RunRecord[] { return _runHistory; }
+export function clearRunHistory() { _runHistory = []; _runCounter = 0; }
 
 // ─── Physical Operator: Data-Aware Router ────────────────────────────────────
 // Each operator has a Data-Aware Router that scores input difficulty [0,1]

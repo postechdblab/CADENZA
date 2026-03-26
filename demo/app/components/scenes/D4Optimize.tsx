@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import dynamic from "next/dynamic";
 import { motion, AnimatePresence } from "framer-motion";
-import { PLANS, OPERATOR_ROUTERS, NON_ROUTABLE_OPS, OP_CATEGORIES, PRIORITY_PRESETS, PLAN_COLORS, getActivePlanIds, getActivePlans, getPhysicalState, isComparisonMode, getPrevRun, exitComparisonMode, type OpCategory } from "@/app/lib/data";
+import { PLANS, OPERATOR_ROUTERS, NON_ROUTABLE_OPS, OP_CATEGORIES, PRIORITY_PRESETS, PLAN_COLORS, getActivePlanIds, getActivePlans, getPhysicalState, isComparisonMode, getPrevRun, exitComparisonMode, saveRun, getRunHistory, type RunRecord, type OpCategory } from "@/app/lib/data";
 
 const FlowDag = dynamic(() => import("@/app/components/ui/FlowDag"), { ssr: false });
 const TRIALS_PER_PLAN = 20;
@@ -82,6 +82,8 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
   const planLabel = (pid: string) => allPlansMap[pid]?.name || pid;
   const compMode = isComparisonMode();
   const prevRun = getPrevRun();
+  // Clear stale comparison mode on mount if no history
+  useEffect(() => { if (compMode && getRunHistory().length === 0) exitComparisonMode(); }, []);
 
   const [wq, setWq] = useState(1.0);
   const [wl, setWl] = useState(0.4);
@@ -99,8 +101,9 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
   const [trials, setTrials] = useState<Record<string, Trial[]>>(initTrials);
   const [viewPlan, setViewPlan] = useState<string>(PLAN_IDS[0] || "planA");
   const [inspectOp, setInspectOp] = useState<string | null>(null);
-  // User-overridden router_p logits: opLabel → number[] (softmax weights)
   const [userLogits, setUserLogits] = useState<Record<string, number[]>>({});
+  const [showCompare, setShowCompare] = useState(false);
+  const [compareRuns, setCompareRuns] = useState<[number, number] | null>(null); // two run IDs to compare
 
   const logRef = useRef<HTMLDivElement>(null);
   const timersRef = useRef<NodeJS.Timeout[]>([]);
@@ -206,6 +209,31 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
 
   useEffect(() => () => { timersRef.current.forEach(clearTimeout); }, []);
   useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [trials]);
+
+  // Auto-save run when all plans are done
+  const savedRef = useRef(false);
+  useEffect(() => {
+    if (allDone && !savedRef.current && anyDone) {
+      savedRef.current = true;
+      const winners: Record<string, { quality: number; latency: number; cost: number; utility: number }> = {};
+      let overallWinner = "";
+      let bestU = -Infinity;
+      for (const pid of PLAN_IDS) {
+        const ts = trials[pid];
+        if (ts.length === 0) continue;
+        const best = ts.reduce((a, b) => utilFn(a.quality, a.latency, a.cost, wq, wl, wc) >= utilFn(b.quality, b.latency, b.cost, wq, wl, wc) ? a : b);
+        const u = utilFn(best.quality, best.latency, best.cost, wq, wl, wc);
+        winners[pid] = { quality: best.quality, latency: best.latency, cost: best.cost, utility: u };
+        if (u > bestU) { bestU = u; overallWinner = pid; }
+      }
+      const trialData: Record<string, { trial: number; quality: number; latency: number; cost: number }[]> = {};
+      PLAN_IDS.forEach(pid => { trialData[pid] = trials[pid].map(t => ({ trial: t.trial, quality: t.quality, latency: t.latency, cost: t.cost })); });
+      saveRun({ priority: priorityId, wq, wl, wc, trials: trialData, winners, overallWinner });
+    }
+  }, [allDone]);
+
+  // Reset save flag when re-optimizing
+  useEffect(() => { if (anyRunning) savedRef.current = false; }, [anyRunning]);
 
   const anyRunning = PLAN_IDS.some(pid => status[pid] === "running");
   const allDone = PLAN_IDS.every(pid => status[pid] === "done");
@@ -755,7 +783,134 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
             ) : null}
           </motion.div>
         )}
+
+        {/* Compare Runs button */}
+        {getRunHistory().length >= 2 && !anyRunning && (
+          <div className="flex justify-center">
+            <button onClick={() => { setShowCompare(true); setCompareRuns([getRunHistory().length - 2, getRunHistory().length - 1]); }}
+              className="px-5 py-2 rounded-xl border border-purple-300 text-purple-600 text-sm font-medium hover:bg-purple-50 transition-all">
+              Compare Runs
+            </button>
+          </div>
+        )}
       </div>
+
+      {/* Compare Runs Overlay */}
+      {showCompare && (() => {
+        const history = getRunHistory();
+        const runA = compareRuns ? history.find(r => r.id === compareRuns[0]) : null;
+        const runB = compareRuns ? history.find(r => r.id === compareRuns[1]) : null;
+        const allPids = PLAN_IDS;
+        // Plan selectors for each run
+        return (
+          <div className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center" onClick={() => setShowCompare(false)}>
+            <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full mx-4 max-h-[85vh] overflow-y-auto p-6 space-y-4"
+              onClick={e => e.stopPropagation()}>
+              <div className="flex items-center justify-between">
+                <h2 className="text-xl font-bold text-gray-800">Compare Optimization Runs</h2>
+                <button onClick={() => setShowCompare(false)} className="text-gray-400 hover:text-gray-600 text-xl">&times;</button>
+              </div>
+
+              {/* Run selectors */}
+              <div className="grid grid-cols-2 gap-4">
+                {[0, 1].map(side => {
+                  const selectedId = compareRuns?.[side] ?? 0;
+                  return (
+                    <div key={side}>
+                      <div className="text-xs text-gray-400 font-medium mb-1">Run {side === 0 ? "A" : "B"}</div>
+                      <select value={selectedId} onChange={e => {
+                          const newId = Number(e.target.value);
+                          setCompareRuns(prev => prev ? (side === 0 ? [newId, prev[1]] : [prev[0], newId]) as [number, number] : [newId, newId]);
+                        }}
+                        className="w-full px-2 py-1.5 text-sm rounded-md border border-gray-200 bg-white">
+                        {history.map(r => (
+                          <option key={r.id} value={r.id}>Run #{r.id + 1} — {r.priority} (w_q={r.wq} w_c={r.wc})</option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {runA && runB && (
+                <>
+                  {/* Overall comparison */}
+                  <table className="w-full text-sm border-collapse">
+                    <thead>
+                      <tr className="border-b border-gray-200 text-gray-500">
+                        <th className="text-left py-2"></th>
+                        <th className="text-center py-2 text-purple-600">Run A: {runA.priority}</th>
+                        <th className="text-center py-2 text-orange-600">Run B: {runB.priority}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr className="border-b border-gray-100">
+                        <td className="py-2 text-gray-500">Priority Weights</td>
+                        <td className="py-2 text-center font-mono text-xs">q={runA.wq} l={runA.wl} c={runA.wc}</td>
+                        <td className="py-2 text-center font-mono text-xs">q={runB.wq} l={runB.wl} c={runB.wc}</td>
+                      </tr>
+                      <tr className="border-b border-gray-100">
+                        <td className="py-2 text-gray-500">Winner</td>
+                        <td className="py-2 text-center font-semibold text-purple-600">{planLabel(runA.overallWinner)}</td>
+                        <td className="py-2 text-center font-semibold text-orange-600">{planLabel(runB.overallWinner)}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+
+                  {/* Per-plan comparison */}
+                  <div className="text-sm font-semibold text-gray-700">Per-Plan Results</div>
+                  <div className="space-y-2">
+                    {allPids.filter(pid => runA.winners[pid] || runB.winners[pid]).map(pid => {
+                      const a = runA.winners[pid];
+                      const b = runB.winners[pid];
+                      const isWinnerA = runA.overallWinner === pid;
+                      const isWinnerB = runB.overallWinner === pid;
+                      return (
+                        <div key={pid} className={`rounded-lg border p-3 ${isWinnerA || isWinnerB ? "border-yellow-300 bg-yellow-50/30" : "border-gray-200"}`}>
+                          <div className="flex items-center gap-2 mb-2">
+                            <span className="text-sm font-semibold" style={{ color: PLAN_COLORS[pid] || "#666" }}>{planLabel(pid)}</span>
+                            {isWinnerA && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-purple-100 text-purple-600 font-bold">Winner A</span>}
+                            {isWinnerB && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-orange-100 text-orange-600 font-bold">Winner B</span>}
+                          </div>
+                          <div className="grid grid-cols-2 gap-3 text-xs font-mono">
+                            <div className="space-y-0.5">
+                              <div className="text-purple-500 font-semibold text-[10px]">Run A</div>
+                              {a ? (
+                                <>
+                                  <div>Q: {a.quality.toFixed(3)}</div>
+                                  <div>L: {a.latency.toFixed(1)}s</div>
+                                  <div>C: ${a.cost.toFixed(4)}</div>
+                                  <div className="font-bold">U: {a.utility.toFixed(3)}</div>
+                                </>
+                              ) : <div className="text-gray-400">—</div>}
+                            </div>
+                            <div className="space-y-0.5">
+                              <div className="text-orange-500 font-semibold text-[10px]">Run B</div>
+                              {b ? (
+                                <>
+                                  <div>Q: {b.quality.toFixed(3)}</div>
+                                  <div>L: {b.latency.toFixed(1)}s</div>
+                                  <div>C: ${b.cost.toFixed(4)}</div>
+                                  <div className="font-bold">U: {b.utility.toFixed(3)}</div>
+                                </>
+                              ) : <div className="text-gray-400">—</div>}
+                            </div>
+                          </div>
+                          {/* Trial count comparison */}
+                          <div className="flex gap-4 mt-1.5 text-[10px] text-gray-400">
+                            <span>Trials A: {runA.trials[pid]?.length || 0}</span>
+                            <span>Trials B: {runB.trials[pid]?.length || 0}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
