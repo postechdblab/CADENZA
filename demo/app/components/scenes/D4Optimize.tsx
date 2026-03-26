@@ -791,8 +791,16 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                 <div className="text-sm text-gray-600">Q: {winner.trial.quality.toFixed(2)} | L: {winner.trial.latency.toFixed(1)}s | C: ${winner.trial.cost.toFixed(3)}</div>
               </div>
               <div className="flex gap-2">
-                {getRunHistory().length >= 2 && (
-                  <button onClick={() => { setShowCompare(true); const h = getRunHistory(); setCompareRuns([h.length - 2, h.length - 1]); setCmpPlan(""); setCmpOp(null); }}
+                {prevWinner && (
+                  <button onClick={() => {
+                      saveCurrentRun();
+                      const h = getRunHistory();
+                      if (h.length >= 2) {
+                        setCompareRuns([h.length - 2, h.length - 1]);
+                        setCmpPlan(""); setCmpOp(null);
+                        setShowCompare(true);
+                      }
+                    }}
                     className="px-4 py-1.5 rounded-xl border border-purple-300 text-purple-600 text-sm font-medium hover:bg-purple-50 transition-colors">
                     Compare Runs
                   </button>
