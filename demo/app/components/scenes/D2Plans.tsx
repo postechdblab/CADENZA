@@ -51,6 +51,7 @@ const IMG_OPS: OpInfo[] = [
   { op: "Cap", cat: "generative", prefix: "OpImg", desc: "Generates image caption", bindings: "image: image", outputs: "caption", opType: "MAP" },
   { op: "Edit", cat: "generative", prefix: "OpImg", desc: "Edits image given instruction", bindings: "image: image", outputs: "image", opType: "MAP" },
   { op: "Embed", cat: "latent", prefix: "OpImg", desc: "Encodes image into vector", bindings: "image: image", outputs: "vector", opType: "MAP" },
+  { op: "TxtImgSim", cat: "associative", prefix: "Op", desc: "Cross-modal similarity between text and image region", bindings: "left: string, right: image", outputs: "score", opType: "MAP" },
 ];
 
 const REL_OPS: OpInfo[] = [

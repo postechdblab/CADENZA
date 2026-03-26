@@ -143,7 +143,7 @@ function toFlowEdges(edges: DagEdge[], binaryNodeIds: Set<string>): Edge[] {
 // Binary operators: determined by operator binding definition (2+ inputs)
 const BINARY_OP_LABELS = new Set([
   "OpTextNLI", "OpTextPairScore", "OpTextSim",
-  "OpImgSim", "OpImgPairScore",
+  "OpImgSim", "OpImgPairScore", "OpTxtImgSim",
   "SemJoin", // competitor single operator (binary)
 ]);
 

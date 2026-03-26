@@ -102,7 +102,7 @@ export const PLANS: Record<string, PlanDef> = {
       { id: 'sigma_logo',label: 'σ object=logo',  category: 'filter',      desc: 'Keep only detected logo regions' },
       { id: 'ner',       label: 'OpTextNER',      category: 'attributive', desc: 'Extract named entities from description' },
       { id: 'sigma_org', label: 'σ type=ORG',     category: 'filter',      desc: 'Keep only organization (brand) entities' },
-      { id: 'sim',       label: 'OpImgSim',       category: 'associative', desc: 'Cross-modal similarity: logo region ↔ brand text' },
+      { id: 'sim',       label: 'OpTxtImgSim',    category: 'associative', desc: 'Cross-modal similarity: brand text ↔ logo region' },
       { id: 'sigma',     label: 'σ score≥λ',      category: 'filter',      desc: 'Similarity threshold' },
     ],
     edges: [
@@ -402,6 +402,21 @@ export const OPERATOR_ROUTERS: Record<string, OperatorRouter> = {
       { text: 'High cosine similarity', score: 0.95, label: 'Obvious match → Cosine' },
       { text: 'Moderate similarity', score: 0.50, label: 'Threshold-dependent' },
       { text: 'Low similarity', score: 0.10, label: 'Non-match → GPT-4V verify' },
+    ],
+  },
+  OpTxtImgSim: {
+    title: 'Text-Image Similarity',
+    desc: 'Cross-modal similarity between brand text entity and detected logo image region in CLIP space.',
+    feature: 'embedding_distance · text_length · region_clarity',
+    backends: [
+      { name: 'CLIP Cosine', role: 'symbolic', model: 'CLIP ViT-L (FnBackend)', cost: '$0.001', color: '#34c759', desc: 'Encode text + crop region in CLIP space, cosine sim', code: 'score = cosine(clip_text(brand), clip_image(logo_crop))' },
+      { name: 'SigLIP', role: 'specialized', model: 'google/siglip-base', cost: '$0.003', color: '#ff9f0a', desc: 'Sigmoid-calibrated text-image matching', code: 'score = siglip(brand_text, logo_crop)' },
+      { name: 'GPT-4V', role: 'general_purpose', model: 'GPT-4V', cost: '$0.030', color: '#ff453a', desc: 'Visual reasoning: does this logo match the brand?', code: '"Does this logo region match the brand {entity}? Rate 0-1."' },
+    ],
+    samples: [
+      { text: '"Nike" ↔ swoosh logo', score: 0.95, label: 'Iconic logo → CLIP' },
+      { text: '"Puma" ↔ cat logo', score: 0.55, label: 'Stylized → SigLIP' },
+      { text: '"Arrow" ↔ small embossed tag', score: 0.10, label: 'Subtle → GPT-4V' },
     ],
   },
   OpImgCap: {
