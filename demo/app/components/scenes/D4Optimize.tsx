@@ -22,12 +22,12 @@ function generateTrials(planId: string, costWeight = 0.3): Trial[] {
   const rng = (i: number) => { const x = Math.sin(seed * 1000 + i * 137.5) * 10000; return x - Math.floor(x); };
   const configs: Record<string, { q0: number; qT: number; l0: number; lT: number; c0: number; cT: number }> = {
     // 50-tuple validation set: latency in seconds, cost in dollars
-    // Plan A (Caption+NLI): moderate Q, cheapest
-    planA: { q0: 0.58, qT: 0.75, l0: 1.2, lT: 0.5, c0: 0.008, cT: 0.003 },
+    // Plan A (Caption+NLI): moderate Q, cheapest — NLI string match dominates
+    planA: { q0: 0.58, qT: 0.75, l0: 1.2, lT: 0.5, c0: 0.006, cT: 0.002 },
     // Plan B (OCR+TextSim): good Q, medium cost
-    planB: { q0: 0.62, qT: 0.82, l0: 1.5, lT: 0.8, c0: 0.015, cT: 0.010 },
-    // Plan C (ObjDetect+CrossModal): highest Q, higher cost but best trade-off under balanced
-    planC: { q0: 0.72, qT: 0.89, l0: 2.0, lT: 1.0, c0: 0.030, cT: 0.015 },
+    planB: { q0: 0.62, qT: 0.82, l0: 1.5, lT: 0.8, c0: 0.018, cT: 0.012 },
+    // Plan C (ObjDetect+CrossModal): highest Q, most expensive — ObjDetect is structural cost
+    planC: { q0: 0.72, qT: 0.89, l0: 2.0, lT: 1.0, c0: 0.040, cT: 0.022 },
   };
   // Per-baseline configs (keyed by plan ID pattern)
   const baselineConfigs: Record<string, typeof configs.planA> = {
@@ -40,14 +40,14 @@ function generateTrials(planId: string, costWeight = 0.3): Trial[] {
   // Adjust targets based on costWeight: budget (high wc) → BO pushes toward cheaper routing
   // Plans with expensive structural ops (C: ObjDetect) can't reduce cost as much
   const costShift = Math.max(0, (costWeight - 0.3) / 0.7); // 0 for balanced, 1 for budget
-  const isExpensivePlan = planId === "planC"; // ObjDetect is structurally expensive
+  const isExpensivePlan = planId === "planC";
   const cfg = {
-    q0: baseCfg.q0 - costShift * (isExpensivePlan ? 0.03 : 0.06),
-    qT: baseCfg.qT - costShift * (isExpensivePlan ? 0.05 : 0.10),  // cheap plans trade more quality
+    q0: baseCfg.q0 - costShift * (isExpensivePlan ? 0.02 : 0.08),
+    qT: baseCfg.qT - costShift * (isExpensivePlan ? 0.04 : 0.12),  // A drops Q a lot for cost savings
     l0: baseCfg.l0 * (1 - costShift * 0.2),
     lT: baseCfg.lT * (1 - costShift * 0.3),
-    c0: baseCfg.c0 * (1 - costShift * 0.2),
-    cT: baseCfg.cT * (1 - costShift * (isExpensivePlan ? 0.25 : 0.55)),  // C can't reduce cost much
+    c0: baseCfg.c0 * (1 - costShift * 0.15),
+    cT: baseCfg.cT * (1 - costShift * (isExpensivePlan ? 0.15 : 0.60)),  // A: 60% cheaper, C: only 15% cheaper
   };
 
   const ops = plan.nodes.filter(n => !NON_ROUTABLE_OPS.has(n.label) && OPERATOR_ROUTERS[n.label]);
@@ -301,6 +301,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
 
   // Auto-save when optimization finishes
   useEffect(() => {
+    console.log("[Optimize] winner:", winner?.planId, "anyRunning:", anyRunning, "allDone:", allDone, "pendingPids:", pendingPids, "status:", JSON.stringify(status));
     if (winner && !anyRunning) saveCurrentRun();
   }, [winner, anyRunning]);
 
