@@ -101,6 +101,8 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
 
   const [status, setStatus] = useState<Record<string, PlanState>>(initStatus);
   const [trials, setTrials] = useState<Record<string, Trial[]>>(initTrials);
+  const trialsRef = useRef(trials);
+  trialsRef.current = trials;
   const [viewPlan, setViewPlan] = useState<string>(PLAN_IDS[0] || "planA");
   const [inspectOp, setInspectOp] = useState<string | null>(null);
   const [userLogits, setUserLogits] = useState<Record<string, number[]>>({});
@@ -224,13 +226,16 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
   // Not auto-save on every group finish to avoid duplicate runs
   const savedRef = useRef(false);
   const saveCurrentRun = () => {
-    if (savedRef.current || !anyDone) return;
+    if (savedRef.current) return;
+    const currentTrials = trialsRef.current;
+    const hasSomeTrials = PLAN_IDS.some(pid => (currentTrials[pid] || []).length > 0);
+    if (!hasSomeTrials) return;
     savedRef.current = true;
     const winners: Record<string, { quality: number; latency: number; cost: number; utility: number }> = {};
     let overallWinner = "";
     let bestU = -Infinity;
     for (const pid of PLAN_IDS) {
-      const ts = trials[pid];
+      const ts = currentTrials[pid] || [];
       if (ts.length === 0) continue;
       const best = ts.reduce((a, b) => utilFn(a.quality, a.latency, a.cost, wq, wl, wc) >= utilFn(b.quality, b.latency, b.cost, wq, wl, wc) ? a : b);
       const u = utilFn(best.quality, best.latency, best.cost, wq, wl, wc);
@@ -240,9 +245,9 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
     const trialData: Record<string, { trial: number; quality: number; latency: number; cost: number }[]> = {};
     const routingData: Record<string, Record<string, number[]>> = {};
     PLAN_IDS.forEach(pid => {
-      trialData[pid] = trials[pid].map(t => ({ trial: t.trial, quality: t.quality, latency: t.latency, cost: t.cost }));
-      // Save final routing distribution from last trial
-      const lastTrial = trials[pid][trials[pid].length - 1];
+      const ts = currentTrials[pid] || [];
+      trialData[pid] = ts.map(t => ({ trial: t.trial, quality: t.quality, latency: t.latency, cost: t.cost }));
+      const lastTrial = ts[ts.length - 1];
       if (lastTrial?.operators) {
         routingData[pid] = {};
         Object.entries(lastTrial.operators).forEach(([opLabel, state]) => {
@@ -250,6 +255,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
         });
       }
     });
+    console.log("[saveRun]", PLAN_IDS.map(pid => `${pid}:${(currentTrials[pid]||[]).length}trials`).join(", "));
     saveRun({ priority: priorityId, wq, wl, wc, trials: trialData, winners, routing: routingData, overallWinner });
   };
   const autoCompareShown = useRef(false); // kept for ref in optimizeGroup reset
@@ -888,9 +894,9 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                           disabledNodeIds={new Set(plan.nodes.filter(n => NON_ROUTABLE_OPS.has(n.label) || !OPERATOR_ROUTERS[n.label]).map(n => n.id))}
                         />
                         {/* Metrics comparison */}
-                        <div className="rounded-lg border border-gray-200 p-2.5 text-xs">
+                        <div className="rounded-lg border border-gray-200 p-3 text-sm">
                           <table className="w-full font-mono">
-                            <thead><tr className="text-gray-400"><th></th><th className="text-right text-purple-500">Run A</th><th className="text-right text-orange-500">Run B</th></tr></thead>
+                            <thead><tr className="text-gray-400 text-xs"><th></th><th className="text-right text-purple-500">Run A</th><th className="text-right text-orange-500">Run B</th></tr></thead>
                             <tbody>
                               <tr><td className="text-gray-500">Quality</td><td className="text-right">{aWin?.quality.toFixed(3) ?? "—"}</td><td className="text-right">{bWin?.quality.toFixed(3) ?? "—"}</td></tr>
                               <tr><td className="text-gray-500">Latency</td><td className="text-right">{aWin?.latency.toFixed(1) ?? "—"}s</td><td className="text-right">{bWin?.latency.toFixed(1) ?? "—"}s</td></tr>
@@ -904,7 +910,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                       {/* Right: selected operator routing comparison */}
                       <div className="flex-1">
                         {!cmpOp ? (
-                          <div className="flex items-center justify-center h-full text-gray-400 text-sm">Click an operator to compare routing</div>
+                          <div className="flex items-center justify-center h-full text-gray-400 text-base">Click an operator to compare routing</div>
                         ) : (() => {
                           const router = OPERATOR_ROUTERS[cmpOp];
                           if (!router) return null;
