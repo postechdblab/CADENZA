@@ -258,7 +258,8 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
         // Show changelog popup
         setRefineLog([
           "+ Added SCAN(desc), SCAN(images) as input sources",
-          "+ Added σ sim≥λ threshold filter at output",
+          "+ Added σ type=ORG filter after NER (keep only brand entities)",
+          "+ Added σ label=Entail ∧ score≥λ at output",
         ]);
       }
       setRefining(null);
@@ -279,40 +280,32 @@ export default function D2Plans({ onNext }: { onNext?: () => void }) {
     if (!buildingManually || autoPlayRan.current) return;
     autoPlayRan.current = true;
 
-    // Wrong plan: correct operators but missing SCAN inputs and σ threshold
-    const node1: DagNode = { id: "w_sum",       label: "OpTextSum",   category: "generative",  desc: "Summarize HTML description" };
-    const node2: DagNode = { id: "w_txt_embed", label: "OpTextEmbed", category: "latent",      desc: "Embed summary into vector" };
-    const node3: DagNode = { id: "w_img_embed", label: "OpImgEmbed",  category: "latent",      desc: "Embed image into vector" };
-    const node4: DagNode = { id: "w_sim",       label: "OpImgSim",    category: "associative", desc: "Cross-modal similarity in CLIP space" };
+    // Wrong plan: builds NER + Caption + NLI but missing SCAN and σ filters
+    const node1: DagNode = { id: "w_ner",     label: "OpTextNER",  category: "attributive", desc: "Extract named entities from text" };
+    const node2: DagNode = { id: "w_caption", label: "OpImgCap",   category: "generative",  desc: "Generate image caption" };
+    const node3: DagNode = { id: "w_nli",     label: "OpTextNLI",  category: "associative", desc: "Check entailment between entity and caption" };
 
     const timers = autoPlayTimers.current;
     const t = (ms: number, fn: () => void) => { timers.push(setTimeout(fn, ms)); };
 
     // 1. Add nodes one by one with catalog highlight
-    t(400, () => setHighlightedCatalogOp("OpTextSum"));
+    t(400, () => setHighlightedCatalogOp("OpTextNER"));
     t(700, () => { setCustomNodes(prev => [...prev, node1]); setHighlightedCatalogOp(null); });
 
-    t(1100, () => setHighlightedCatalogOp("OpTextEmbed"));
+    t(1100, () => setHighlightedCatalogOp("OpImgCap"));
     t(1400, () => { setCustomNodes(prev => [...prev, node2]); setHighlightedCatalogOp(null); });
 
-    t(1800, () => setHighlightedCatalogOp("OpImgEmbed"));
+    t(1800, () => setHighlightedCatalogOp("OpTextNLI"));
     t(2100, () => { setCustomNodes(prev => [...prev, node3]); setHighlightedCatalogOp(null); });
 
-    t(2500, () => setHighlightedCatalogOp("OpImgSim"));
-    t(2800, () => { setCustomNodes(prev => [...prev, node4]); setHighlightedCatalogOp(null); });
-
     // 2. Connect edges
-    t(3400, () => setPendingConnect({ source: "w_sum", target: "w_txt_embed" }));
-    t(3700, () => setAutoHighlightCol("summary"));
-    t(4000, () => { finishConnect("summary"); setAutoHighlightCol(null); });
+    t(2800, () => setPendingConnect({ source: "w_ner", target: "w_nli" }));
+    t(3100, () => setAutoHighlightCol("entity"));
+    t(3400, () => { finishConnect("entity"); setAutoHighlightCol(null); });
 
-    t(4400, () => setPendingConnect({ source: "w_txt_embed", target: "w_sim" }));
-    t(4700, () => setAutoHighlightCol("vector"));
-    t(5000, () => { finishConnect("vector"); setAutoHighlightCol(null); });
-
-    t(5400, () => setPendingConnect({ source: "w_img_embed", target: "w_sim" }));
-    t(5700, () => setAutoHighlightCol("vector"));
-    t(6000, () => { finishConnect("vector"); setAutoHighlightCol(null); });
+    t(3800, () => setPendingConnect({ source: "w_caption", target: "w_nli" }));
+    t(4100, () => setAutoHighlightCol("caption"));
+    t(4400, () => { finishConnect("caption"); setAutoHighlightCol(null); });
 
     // Auto-play stops here — user clicks Save Plan, Refine, Generate manually
 

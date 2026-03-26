@@ -20,7 +20,7 @@ const PRESETS = [
   { label: "Q1: Filter Reebok Backpacks", op: "SemFilter", tables: [0], intent: "The product is a backpack from Reebok", leftCols: ["productDisplayName", "productDescriptors"], rightCols: [] as string[], filters: [] as FilterRow[] },
   { label: "Q2: Filter by Image", op: "SemFilter", tables: [1], intent: "Sports shoes predominantly yellow and silver", leftCols: ["images"], rightCols: [] as string[], filters: [] as FilterRow[] },
   { label: "Q3: Extract Brand", op: "SemMap", tables: [0], intent: "Extract the brand name from the product description", leftCols: ["productDisplayName", "productDescriptors"], rightCols: [] as string[], filters: [] as FilterRow[] },
-  { label: "Q4: Desc↔Image Match", op: "SemJoin", tables: [0, 1], intent: "Match each product description to its most fitting product image", leftCols: ["productDisplayName", "productDescriptors"], rightCols: ["images"], filters: [] as FilterRow[] },
+  { label: "Q4: Brand Match", op: "SemJoin", tables: [0, 1], intent: "Match product descriptions with product photos of the same brand", leftCols: ["productDisplayName", "productDescriptors"], rightCols: ["images"], filters: [] as FilterRow[] },
 ];
 
 export default function D2Query({ onNext }: { onNext?: () => void }) {

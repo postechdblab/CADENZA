@@ -22,9 +22,12 @@ function generateTrials(planId: string, costWeight = 0.3): Trial[] {
   const rng = (i: number) => { const x = Math.sin(seed * 1000 + i * 137.5) * 10000; return x - Math.floor(x); };
   const configs: Record<string, { q0: number; qT: number; l0: number; lT: number; c0: number; cT: number }> = {
     // 50-tuple validation set: latency in seconds, cost in dollars
-    planA: { q0: 0.55, qT: 0.72, l0: 0.8, lT: 0.3, c0: 0.005, cT: 0.002 },
-    planB: { q0: 0.62, qT: 0.80, l0: 1.5, lT: 0.6, c0: 0.012, cT: 0.007 },
-    planC: { q0: 0.72, qT: 0.89, l0: 2.5, lT: 1.2, c0: 0.020, cT: 0.010 },
+    // Plan A (Caption+NLI): moderate Q, cheapest
+    planA: { q0: 0.58, qT: 0.75, l0: 1.2, lT: 0.5, c0: 0.008, cT: 0.003 },
+    // Plan B (OCR+TextSim): good Q, medium cost
+    planB: { q0: 0.62, qT: 0.82, l0: 1.5, lT: 0.8, c0: 0.015, cT: 0.010 },
+    // Plan C (ObjDetect+CrossModal): highest Q, higher cost but best trade-off under balanced
+    planC: { q0: 0.72, qT: 0.89, l0: 2.0, lT: 1.0, c0: 0.030, cT: 0.015 },
   };
   // Per-baseline configs (keyed by plan ID pattern)
   const baselineConfigs: Record<string, typeof configs.planA> = {

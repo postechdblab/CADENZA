@@ -74,7 +74,7 @@ We click Refine, and CADENZA fixes it automatically.
 
 Now we generate two more plans by LLM. 
 
-Plan B summarizes the text and captions the image, then compares both as clean text. Plan C extracts keyphrases, captions the image, and verifies each keyphrase via NLI — the most precise.
+Plan B reads brand text from the image via OCR and compares with the extracted brand via text similarity. Plan C detects logo objects in the image and matches them against the brand entity via cross-modal similarity — the most robust.
 
 Compare All shows all three strategies side by side — three completely different approaches from the same intent.
 
@@ -82,7 +82,7 @@ Compare All shows all three strategies side by side — three completely differe
 
 Each operator gets compiled with concrete backend implementations.
 
-We select Plan C and click OpTextNLI — it has three backends: String Match, DeBERTa NLI, and GPT-4. 
+We select Plan C and click OpImgObj — it has three backends: YOLOv8, Grounding DINO, and GPT-4V. 
 
 Users can toggle backends on or off.
 

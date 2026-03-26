@@ -13,9 +13,9 @@ const fade = (delay: number) => ({
 
 // Mock execution results per method
 const EXEC_RESULTS: Record<string, { quality: number; latency: string; cost: string }> = {
-  planA: { quality: 0.72, latency: "18s", cost: "$0.15" },
-  planB: { quality: 0.80, latency: "45s", cost: "$0.62" },
-  planC: { quality: 0.89, latency: "62s", cost: "$0.95" },
+  planA: { quality: 0.75, latency: "15s", cost: "$0.30" },
+  planB: { quality: 0.82, latency: "25s", cost: "$0.55" },
+  planC: { quality: 0.89, latency: "42s", cost: "$0.95" },
 };
 
 // Baseline results (single operator, no decomposition)
