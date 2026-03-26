@@ -214,10 +214,12 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
   const allDone = PLAN_IDS.every(pid => status[pid] === "done");
   const anyDone = PLAN_IDS.some(pid => status[pid] === "done");
 
-  // Auto-save run when no plans are running and at least some are done
+  // Auto-save run — only when user explicitly triggers via "Save Run" or navigates to Results
+  // Not auto-save on every group finish to avoid duplicate runs
   const savedRef = useRef(false);
-  useEffect(() => {
-    if (!anyRunning && anyDone && !savedRef.current) {
+  const saveCurrentRun = () => {
+    if (savedRef.current || !anyDone) return;
+    savedRef.current = true;
       savedRef.current = true;
       const winners: Record<string, { quality: number; latency: number; cost: number; utility: number }> = {};
       let overallWinner = "";
@@ -234,7 +236,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
       PLAN_IDS.forEach(pid => { trialData[pid] = trials[pid].map(t => ({ trial: t.trial, quality: t.quality, latency: t.latency, cost: t.cost })); });
       saveRun({ priority: priorityId, wq, wl, wc, trials: trialData, winners, overallWinner });
     }
-  }, [anyRunning, anyDone]);
+  };
   useEffect(() => { if (anyRunning) savedRef.current = false; }, [anyRunning]);
 
   const findWinner = () => {
@@ -734,7 +736,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                 <div className="text-base font-semibold text-gray-800">{planLabel(winner.planId)} wins — Utility {winner.u.toFixed(3)}</div>
                 <div className="text-sm text-gray-600">Q: {winner.trial.quality.toFixed(2)} | L: {winner.trial.latency.toFixed(1)}s | C: ${winner.trial.cost.toFixed(3)}</div>
               </div>
-              <button onClick={onNext}
+              <button onClick={() => { saveCurrentRun(); onNext?.(); }}
                 className="px-5 py-1.5 rounded-xl bg-[#0071e3] text-white text-sm font-medium hover:bg-[#0077ed] transition-colors">
                 Results →
               </button>
