@@ -210,6 +210,10 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
   useEffect(() => () => { timersRef.current.forEach(clearTimeout); }, []);
   useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [trials]);
 
+  const anyRunning = PLAN_IDS.some(pid => status[pid] === "running");
+  const allDone = PLAN_IDS.every(pid => status[pid] === "done");
+  const anyDone = PLAN_IDS.some(pid => status[pid] === "done");
+
   // Auto-save run when all plans are done
   const savedRef = useRef(false);
   useEffect(() => {
@@ -231,13 +235,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
       saveRun({ priority: priorityId, wq, wl, wc, trials: trialData, winners, overallWinner });
     }
   }, [allDone]);
-
-  // Reset save flag when re-optimizing
   useEffect(() => { if (anyRunning) savedRef.current = false; }, [anyRunning]);
-
-  const anyRunning = PLAN_IDS.some(pid => status[pid] === "running");
-  const allDone = PLAN_IDS.every(pid => status[pid] === "done");
-  const anyDone = PLAN_IDS.some(pid => status[pid] === "done");
 
   const findWinner = () => {
     let best = { planId: "", trial: null as Trial | null, u: -Infinity };
