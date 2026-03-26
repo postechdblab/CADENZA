@@ -252,22 +252,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
     });
     saveRun({ priority: priorityId, wq, wl, wc, trials: trialData, winners, routing: routingData, overallWinner });
   };
-  // Reset save flag only when user triggers a new optimize group (in optimizeGroup)
-  // Auto-show Compare after all optimization finishes in comparison mode
-  const autoCompareShown = useRef(false);
-  useEffect(() => {
-    if (compMode && !anyRunning && anyDone && !autoCompareShown.current) {
-      autoCompareShown.current = true;
-      saveCurrentRun();
-      const hist = getRunHistory();
-      if (hist.length >= 2) {
-        setShowCompare(true);
-        setCmpPlan("");
-        setCmpOp(null);
-        setCompareRuns([hist.length - 2, hist.length - 1]);
-      }
-    }
-  }, [anyRunning, anyDone]);
+  const autoCompareShown = useRef(false); // kept for ref in optimizeGroup reset
 
   const findWinner = () => {
     let best = { planId: "", trial: null as Trial | null, u: -Infinity };
@@ -961,9 +946,9 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                               </div>
 
                               {/* Overall routing bars */}
-                              <div className="space-y-1">
+                              <div className="space-y-1.5">
                                 <div className="flex items-center gap-2">
-                                  <span className="text-xs text-purple-500 w-8">Run A</span>
+                                  <span className="text-xs text-purple-600 font-semibold w-4 flex-shrink-0">A</span>
                                   <div className="flex-1 flex h-4 rounded-full overflow-hidden border border-gray-200">
                                     {router.backends.map((b, bi) => (
                                       <div key={bi} className="h-full flex items-center justify-center text-[9px] text-white font-bold"
@@ -974,7 +959,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                                   </div>
                                 </div>
                                 <div className="flex items-center gap-2">
-                                  <span className="text-xs text-orange-500 w-8">Run B</span>
+                                  <span className="text-xs text-orange-600 font-semibold w-4 flex-shrink-0">B</span>
                                   <div className="flex-1 flex h-4 rounded-full overflow-hidden border border-gray-200">
                                     {router.backends.map((b, bi) => (
                                       <div key={bi} className="h-full flex items-center justify-center text-[9px] text-white font-bold"
