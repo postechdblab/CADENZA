@@ -234,19 +234,36 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
       if (u > bestU) { bestU = u; overallWinner = pid; }
     }
     const trialData: Record<string, { trial: number; quality: number; latency: number; cost: number }[]> = {};
-    PLAN_IDS.forEach(pid => { trialData[pid] = trials[pid].map(t => ({ trial: t.trial, quality: t.quality, latency: t.latency, cost: t.cost })); });
-    saveRun({ priority: priorityId, wq, wl, wc, trials: trialData, winners, overallWinner });
+    const routingData: Record<string, Record<string, number[]>> = {};
+    PLAN_IDS.forEach(pid => {
+      trialData[pid] = trials[pid].map(t => ({ trial: t.trial, quality: t.quality, latency: t.latency, cost: t.cost }));
+      // Save final routing distribution from last trial
+      const lastTrial = trials[pid][trials[pid].length - 1];
+      if (lastTrial?.operators) {
+        routingData[pid] = {};
+        Object.entries(lastTrial.operators).forEach(([opLabel, state]) => {
+          routingData[pid][opLabel] = state.routerDist;
+        });
+      }
+    });
+    saveRun({ priority: priorityId, wq, wl, wc, trials: trialData, winners, routing: routingData, overallWinner });
   };
   useEffect(() => { if (anyRunning) savedRef.current = false; }, [anyRunning]);
   // Auto-show Compare after re-optimize completes in comparison mode
+  const autoCompareShown = useRef(false);
   useEffect(() => {
-    if (compMode && !anyRunning && anyDone && getRunHistory().length >= 1) {
+    if (compMode && !anyRunning && anyDone && !autoCompareShown.current) {
+      autoCompareShown.current = true;
       saveCurrentRun();
-      if (getRunHistory().length >= 2) {
+      const hist = getRunHistory();
+      if (hist.length >= 2) {
         setShowCompare(true);
-        setCompareRuns([getRunHistory().length - 2, getRunHistory().length - 1]);
+        setCmpPlan("");
+        setCmpOp(null);
+        setCompareRuns([hist.length - 2, hist.length - 1]);
       }
     }
+    if (anyRunning) autoCompareShown.current = false;
   }, [anyRunning]);
 
   const findWinner = () => {
@@ -903,43 +920,64 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                         ) : (() => {
                           const router = OPERATOR_ROUTERS[cmpOp];
                           if (!router) return null;
-                          // Find the last trial's operator state for each run
-                          const aTrials = runA.trials[activeCmpPlan] || [];
-                          const bTrials = runB.trials[activeCmpPlan] || [];
-                          // We don't have per-operator data in RunRecord, so show trial progression
+                          const aDist = runA.routing?.[activeCmpPlan]?.[cmpOp];
+                          const bDist = runB.routing?.[activeCmpPlan]?.[cmpOp];
                           return (
                             <div className="rounded-xl border border-gray-200 p-4 space-y-3">
                               <div className="text-base font-semibold text-gray-800">{router.title}</div>
                               <div className="text-sm text-gray-500">{router.desc}</div>
 
-                              {/* Backend list */}
-                              <div className="space-y-1.5">
+                              {/* Routing distribution comparison */}
+                              <div className="space-y-2">
                                 {router.backends.map((b, bi) => (
-                                  <div key={bi} className="rounded-md border p-2" style={{ borderColor: b.color + "25", backgroundColor: b.color + "05" }}>
-                                    <div className="flex items-center gap-2">
+                                  <div key={bi} className="rounded-md border p-2.5" style={{ borderColor: b.color + "25", backgroundColor: b.color + "05" }}>
+                                    <div className="flex items-center gap-2 mb-1.5">
                                       <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: b.color }} />
                                       <span className="text-sm font-semibold" style={{ color: b.color }}>{b.name}</span>
                                       <span className="text-xs text-gray-400 italic">{b.role.replace('_', '-')}</span>
+                                    </div>
+                                    {/* Side-by-side routing bars */}
+                                    <div className="grid grid-cols-2 gap-2">
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="text-[10px] text-purple-500 w-6">A:</span>
+                                        <div className="flex-1 h-3 bg-gray-100 rounded-full overflow-hidden">
+                                          <div className="h-full rounded-full" style={{ width: `${aDist?.[bi] ?? 0}%`, backgroundColor: b.color, opacity: 0.7 }} />
+                                        </div>
+                                        <span className="text-xs font-mono font-bold" style={{ color: b.color }}>{aDist?.[bi] ?? "—"}%</span>
+                                      </div>
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="text-[10px] text-orange-500 w-6">B:</span>
+                                        <div className="flex-1 h-3 bg-gray-100 rounded-full overflow-hidden">
+                                          <div className="h-full rounded-full" style={{ width: `${bDist?.[bi] ?? 0}%`, backgroundColor: b.color }} />
+                                        </div>
+                                        <span className="text-xs font-mono font-bold" style={{ color: b.color }}>{bDist?.[bi] ?? "—"}%</span>
+                                      </div>
                                     </div>
                                   </div>
                                 ))}
                               </div>
 
-                              {/* Trial progression comparison */}
-                              <div className="grid grid-cols-2 gap-3">
-                                <div>
-                                  <div className="text-xs font-semibold text-purple-600 mb-1">Run A — {aTrials.length} trials</div>
-                                  <div className="space-y-px text-[10px] font-mono text-gray-500 max-h-32 overflow-y-auto">
-                                    {aTrials.map((t, i) => (
-                                      <div key={i}>t{t.trial} Q={t.quality.toFixed(2)} C={t.cost.toFixed(4)}</div>
+                              {/* Overall routing bars */}
+                              <div className="space-y-1">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-xs text-purple-500 w-8">Run A</span>
+                                  <div className="flex-1 flex h-4 rounded-full overflow-hidden border border-gray-200">
+                                    {router.backends.map((b, bi) => (
+                                      <div key={bi} className="h-full flex items-center justify-center text-[9px] text-white font-bold"
+                                        style={{ width: `${aDist?.[bi] ?? 0}%`, backgroundColor: b.color, opacity: 0.7 }}>
+                                        {(aDist?.[bi] ?? 0) > 12 ? `${aDist?.[bi]}%` : ""}
+                                      </div>
                                     ))}
                                   </div>
                                 </div>
-                                <div>
-                                  <div className="text-xs font-semibold text-orange-600 mb-1">Run B — {bTrials.length} trials</div>
-                                  <div className="space-y-px text-[10px] font-mono text-gray-500 max-h-32 overflow-y-auto">
-                                    {bTrials.map((t, i) => (
-                                      <div key={i}>t{t.trial} Q={t.quality.toFixed(2)} C={t.cost.toFixed(4)}</div>
+                                <div className="flex items-center gap-2">
+                                  <span className="text-xs text-orange-500 w-8">Run B</span>
+                                  <div className="flex-1 flex h-4 rounded-full overflow-hidden border border-gray-200">
+                                    {router.backends.map((b, bi) => (
+                                      <div key={bi} className="h-full flex items-center justify-center text-[9px] text-white font-bold"
+                                        style={{ width: `${bDist?.[bi] ?? 0}%`, backgroundColor: b.color }}>
+                                        {(bDist?.[bi] ?? 0) > 12 ? `${bDist?.[bi]}%` : ""}
+                                      </div>
                                     ))}
                                   </div>
                                 </div>

@@ -174,8 +174,9 @@ export interface RunRecord {
   priority: string;
   wq: number; wl: number; wc: number;
   trials: Record<string, { trial: number; quality: number; latency: number; cost: number }[]>;
-  winners: Record<string, { quality: number; latency: number; cost: number; utility: number }>;  // planId → best trial
-  overallWinner: string; // planId
+  winners: Record<string, { quality: number; latency: number; cost: number; utility: number }>;
+  routing: Record<string, Record<string, number[]>>;  // planId → opLabel → distribution %
+  overallWinner: string;
   timestamp: number;
 }
 
