@@ -785,10 +785,18 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                 <div className="text-base font-semibold text-gray-800">{planLabel(winner.planId)} wins — Utility {winner.u.toFixed(3)}</div>
                 <div className="text-sm text-gray-600">Q: {winner.trial.quality.toFixed(2)} | L: {winner.trial.latency.toFixed(1)}s | C: ${winner.trial.cost.toFixed(3)}</div>
               </div>
-              <button onClick={() => { saveCurrentRun(); onNext?.(); }}
-                className="px-5 py-1.5 rounded-xl bg-[#0071e3] text-white text-sm font-medium hover:bg-[#0077ed] transition-colors">
-                Results →
-              </button>
+              <div className="flex gap-2">
+                {getRunHistory().length >= 2 && (
+                  <button onClick={() => { setShowCompare(true); const h = getRunHistory(); setCompareRuns([h.length - 2, h.length - 1]); setCmpPlan(""); setCmpOp(null); }}
+                    className="px-4 py-1.5 rounded-xl border border-purple-300 text-purple-600 text-sm font-medium hover:bg-purple-50 transition-colors">
+                    Compare Runs
+                  </button>
+                )}
+                <button onClick={() => { saveCurrentRun(); onNext?.(); }}
+                  className="px-5 py-1.5 rounded-xl bg-[#0071e3] text-white text-sm font-medium hover:bg-[#0077ed] transition-colors">
+                  Results →
+                </button>
+              </div>
             </div>
             {/* Comparison with previous run */}
             {(compMode && prevRun && prevRun.winnerId !== winner.planId) ? (
@@ -833,14 +841,9 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
           </motion.div>
         )}
 
-        {/* Compare Runs button */}
-        {getRunHistory().length >= 2 && !anyRunning && (
-          <div className="flex justify-center">
-            <button onClick={() => { setShowCompare(true); setCompareRuns([getRunHistory().length - 2, getRunHistory().length - 1]); }}
-              className="px-5 py-2 rounded-xl border border-purple-300 text-purple-600 text-sm font-medium hover:bg-purple-50 transition-all">
-              Compare Runs
-            </button>
-          </div>
+        {/* Compare Runs button removed — now inline with Results → */}
+        {false && (
+          <div />
         )}
       </div>
 
