@@ -220,22 +220,20 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
   const saveCurrentRun = () => {
     if (savedRef.current || !anyDone) return;
     savedRef.current = true;
-      savedRef.current = true;
-      const winners: Record<string, { quality: number; latency: number; cost: number; utility: number }> = {};
-      let overallWinner = "";
-      let bestU = -Infinity;
-      for (const pid of PLAN_IDS) {
-        const ts = trials[pid];
-        if (ts.length === 0) continue;
-        const best = ts.reduce((a, b) => utilFn(a.quality, a.latency, a.cost, wq, wl, wc) >= utilFn(b.quality, b.latency, b.cost, wq, wl, wc) ? a : b);
-        const u = utilFn(best.quality, best.latency, best.cost, wq, wl, wc);
-        winners[pid] = { quality: best.quality, latency: best.latency, cost: best.cost, utility: u };
-        if (u > bestU) { bestU = u; overallWinner = pid; }
-      }
-      const trialData: Record<string, { trial: number; quality: number; latency: number; cost: number }[]> = {};
-      PLAN_IDS.forEach(pid => { trialData[pid] = trials[pid].map(t => ({ trial: t.trial, quality: t.quality, latency: t.latency, cost: t.cost })); });
-      saveRun({ priority: priorityId, wq, wl, wc, trials: trialData, winners, overallWinner });
+    const winners: Record<string, { quality: number; latency: number; cost: number; utility: number }> = {};
+    let overallWinner = "";
+    let bestU = -Infinity;
+    for (const pid of PLAN_IDS) {
+      const ts = trials[pid];
+      if (ts.length === 0) continue;
+      const best = ts.reduce((a, b) => utilFn(a.quality, a.latency, a.cost, wq, wl, wc) >= utilFn(b.quality, b.latency, b.cost, wq, wl, wc) ? a : b);
+      const u = utilFn(best.quality, best.latency, best.cost, wq, wl, wc);
+      winners[pid] = { quality: best.quality, latency: best.latency, cost: best.cost, utility: u };
+      if (u > bestU) { bestU = u; overallWinner = pid; }
     }
+    const trialData: Record<string, { trial: number; quality: number; latency: number; cost: number }[]> = {};
+    PLAN_IDS.forEach(pid => { trialData[pid] = trials[pid].map(t => ({ trial: t.trial, quality: t.quality, latency: t.latency, cost: t.cost })); });
+    saveRun({ priority: priorityId, wq, wl, wc, trials: trialData, winners, overallWinner });
   };
   useEffect(() => { if (anyRunning) savedRef.current = false; }, [anyRunning]);
 
