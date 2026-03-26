@@ -17,7 +17,8 @@ interface Trial {
 function generateTrials(planId: string, costWeight = 0.3): Trial[] {
   const allPlans = getActivePlans();
   const plan = allPlans[planId] || PLANS[planId];
-  const seed = planId === "planA" ? 1 : planId === "planB" ? 2 : planId === "planC" ? 3 : 4;
+  const baseSeed = planId === "planA" ? 1 : planId === "planB" ? 2 : planId === "planC" ? 3 : 4;
+  const seed = baseSeed + Math.round(costWeight * 100); // different costWeight → different trajectory
   const rng = (i: number) => { const x = Math.sin(seed * 1000 + i * 137.5) * 10000; return x - Math.floor(x); };
   const configs: Record<string, { q0: number; qT: number; l0: number; lT: number; c0: number; cT: number }> = {
     // 50-tuple validation set: latency in seconds, cost in dollars
@@ -54,11 +55,11 @@ function generateTrials(planId: string, costWeight = 0.3): Trial[] {
       if (!router) return;
       const nB = router.backends.length;
       // costWeight affects routing: high cost weight → more cheap, low → more expensive
-      const cheapBias = costWeight * 25;  // 0.3→7.5, 1.0→25
+      const cheapBias = costWeight * 35;  // balanced(0.3)→10.5, budget(1.0)→35
       const raw = Array.from({ length: nB }, (_, bi) => {
-        if (bi === 0) return 25 + progress*30 + cheapBias + (rng(i*17+oi*7+bi)-0.5)*12;
-        if (bi === nB-1) return 25 - progress*15 - cheapBias*0.6 + (rng(i*17+oi*7+bi)-0.5)*8;
-        return 25 + (rng(i*17+oi*7+bi)-0.5)*10;
+        if (bi === 0) return 20 + progress*25 + cheapBias + (rng(i*17+oi*7+bi)-0.5)*10;
+        if (bi === nB-1) return Math.max(5, 30 - progress*10 - cheapBias*0.8 + (rng(i*17+oi*7+bi)-0.5)*8);
+        return 25 + (rng(i*17+oi*7+bi)-0.5)*8;
       });
       const sum = raw.reduce((a,b)=>a+b,0);
       const dist = raw.map(v => Math.max(3, Math.round(v/sum*100)));
@@ -262,7 +263,11 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
     }).join(" | "));
     saveRun({ priority: priorityId, wq, wl, wc, trials: trialData, winners, routing: routingData, overallWinner });
   };
-  const autoCompareShown = useRef(false); // kept for ref in optimizeGroup reset
+  const autoCompareShown = useRef(false);
+  // Auto-save when optimization finishes (winner available)
+  useEffect(() => {
+    if (winner && !anyRunning) saveCurrentRun();
+  }, [winner, anyRunning]);
 
   const findWinner = () => {
     let best = { planId: "", trial: null as Trial | null, u: -Infinity };
@@ -809,8 +814,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
           </motion.div>
         )}
 
-        {/* Compare Runs button — auto-save current run when winner is ready */}
-        {winner && !anyRunning && (() => { saveCurrentRun(); return null; })()}
+        {/* Compare Runs button */}
         {getRunHistory().length >= 2 && !anyRunning && (
           <div className="flex justify-center">
             <button onClick={() => { setShowCompare(true); setCompareRuns([getRunHistory().length - 2, getRunHistory().length - 1]); }}
@@ -829,8 +833,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
         const comparablePids = PLAN_IDS.filter(pid => runA?.winners[pid] || runB?.winners[pid]);
         return (
           <div className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center" onClick={() => setShowCompare(false)}>
-            <div className="bg-white rounded-2xl shadow-2xl w-[90vw] max-w-6xl max-h-[90vh] overflow-y-auto p-6 space-y-4 resize"
-              style={{ minWidth: 600, minHeight: 400 }}
+            <div className="bg-white rounded-2xl shadow-2xl w-[92vw] max-w-6xl h-[85vh] overflow-y-auto p-6 space-y-4"
               onClick={e => e.stopPropagation()}>
               <div className="flex items-center justify-between">
                 <h2 className="text-xl font-bold text-gray-800">Compare Optimization Runs</h2>
@@ -845,13 +848,16 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
                   const color = side === 0 ? "purple" : "orange";
                   return (
                     <div key={side} className={`rounded-lg border p-3 ${side === 0 ? "border-purple-200 bg-purple-50/30" : "border-orange-200 bg-orange-50/30"}`}>
+                      <div className={`text-xs font-semibold mb-1 ${side === 0 ? "text-purple-600" : "text-orange-600"}`}>
+                        {side === 0 ? "Run A" : "Run B"}
+                      </div>
                       <select value={selId} onChange={e => {
                           const newId = Number(e.target.value);
                           setCompareRuns(prev => prev ? (side === 0 ? [newId, prev[1]] : [prev[0], newId]) as [number, number] : [newId, newId]);
                         }}
                         className="w-full px-2 py-1.5 text-sm rounded-md border border-gray-200 bg-white mb-2">
                         {history.map(r => (
-                          <option key={r.id} value={r.id}>Run #{r.id + 1} — {r.priority}</option>
+                          <option key={r.id} value={r.id}>Run #{r.id + 1} — {r.priority} (w_q={r.wq} w_c={r.wc})</option>
                         ))}
                       </select>
                       {run && (
