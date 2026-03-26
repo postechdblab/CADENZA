@@ -120,6 +120,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
   const [viewPlan, setViewPlan] = useState<string>(PLAN_IDS[0] || "planA");
   const [inspectOp, setInspectOp] = useState<string | null>(null);
   const [userLogits, setUserLogits] = useState<Record<string, number[]>>({});
+  const [pendingPids, setPendingPids] = useState<string[]>([]); // plans that should finish before showing winner
   const [showCompare, setShowCompare] = useState(false);
   const [compareRuns, setCompareRuns] = useState<[number, number] | null>(null);
   const [cmpPlan, setCmpPlan] = useState("");
@@ -178,6 +179,7 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
     if (winner) setPrevWinner({ ...winner, priority: priorityId });
     savedRef.current = false;
     autoCompareShown.current = false;
+    setPendingPids(prev => [...new Set([...prev, ...pids])]);
     pids.forEach(pid => { setStatus(prev => ({ ...prev, [pid]: "idle" })); setTrials(prev => ({ ...prev, [pid]: [] })); });
     ensureValidation(() => {
       if (singleRun) {
@@ -234,7 +236,10 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
 
   const anyRunning = PLAN_IDS.some(pid => status[pid] === "running");
   const anyDone = PLAN_IDS.some(pid => status[pid] === "done");
-  const allDone = !anyRunning && anyDone;
+  // allDone = all PENDING plans finished (not just "no one is running")
+  const allDone = pendingPids.length > 0
+    ? pendingPids.every(pid => status[pid] === "done") && !anyRunning
+    : !anyRunning && anyDone;
 
   // Auto-save run — only when user explicitly triggers via "Save Run" or navigates to Results
   // Not auto-save on every group finish to avoid duplicate runs
