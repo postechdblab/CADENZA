@@ -39,9 +39,9 @@ export const PLANS: Record<string, PlanDef> = {
     name: 'Plan A',
     subtitle: 'Caption + NER + NLI',
     description: 'Caption the image, extract brand (ORG) entities from text via NER, then check if caption entails the brand via NLI.',
-    qualityBadge: '0.75',
-    costBadge: '$0.018',
-    latencyBadge: '1.8s',
+    qualityBadge: '0.82',
+    costBadge: '$0.37',
+    latencyBadge: '~3min',
     nodes: [
       { id: 'scan_img',  label: 'SCAN(images)',  category: 'filter',      desc: 'Read product images' },
       { id: 'scan_desc', label: 'SCAN(desc)',     category: 'filter',      desc: 'Read product descriptions' },
@@ -65,9 +65,9 @@ export const PLANS: Record<string, PlanDef> = {
     name: 'Plan B',
     subtitle: 'OCR + NER + TextSim',
     description: 'Read brand text from image via OCR, extract brand from description via NER, compare brand strings via text similarity.',
-    qualityBadge: '0.82',
-    costBadge: '$0.008',
-    latencyBadge: '0.9s',
+    qualityBadge: '0.78',
+    costBadge: '$0.58',
+    latencyBadge: '~5min',
     nodes: [
       { id: 'scan_img',  label: 'SCAN(images)',  category: 'filter',      desc: 'Read product images' },
       { id: 'scan_desc', label: 'SCAN(desc)',     category: 'filter',      desc: 'Read product descriptions' },
@@ -91,10 +91,10 @@ export const PLANS: Record<string, PlanDef> = {
     name: 'Plan C',
     subtitle: 'ObjDetect + NER + CrossModal',
     description: 'Detect logo objects in image, extract brand from text via NER, compare logo region with brand entity via cross-modal similarity.',
-    qualityBadge: '0.89',
-    costBadge: '$0.025',
+    qualityBadge: '0.83',
+    costBadge: '$0.80',
     highlight: true,
-    latencyBadge: '2.2s',
+    latencyBadge: '~7min',
     nodes: [
       { id: 'scan_img',  label: 'SCAN(images)',  category: 'filter',      desc: 'Read product images' },
       { id: 'scan_desc', label: 'SCAN(desc)',     category: 'filter',      desc: 'Read product descriptions' },
@@ -565,9 +565,9 @@ export function generateBOTrials(wq: number, wl: number, wc: number): BOTrial[] 
   const trials: BOTrial[] = [];
   const plans = ['A', 'B', 'C'];
   const bases = [
-    { q: 0.82, l: 3.2, c: 0.04 },
-    { q: 0.79, l: 5.1, c: 0.02 },
-    { q: 0.85, l: 2.8, c: 0.03 },
+    { q: 0.82, l: 1.8, c: 0.00185 },
+    { q: 0.78, l: 2.2, c: 0.0029 },
+    { q: 0.83, l: 1.4, c: 0.004 },
   ];
 
   for (let i = 0; i < 20; i++) {

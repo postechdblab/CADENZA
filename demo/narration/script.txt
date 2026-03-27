@@ -98,7 +98,7 @@ Plan C wins under Balanced priority.
 
 [D-6: Results]
 
-CADENZA executes the optimized Plan C across all 100 products (10,000 pairs). Quality 0.89 — comparable to LLM-based, but significantly cheaper and faster.
+CADENZA executes the optimized Plan C across all 100 products (10,000 pairs). Quality 0.83 — comparable to LLM-based, but at $0.80 and ~7 minutes versus $11.36 and ~98 minutes.
 
 You can click operators in the final plan to see the optimized routing distribution.
 
