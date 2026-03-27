@@ -14,13 +14,17 @@ Instead of writing UDF, you simply describe your intent — and the system reaso
 
 For example, a single SemJoin can match product descriptions with product photos by brand.
 
-[I-1: Existing Approaches]
+[I-1: Monolithic Execution]
 
-Current engines treat semantic operators as monolithic executions — one fixed strategy for all inputs.
+Existing engines treat semantic operators as a black box — one fixed backend processes every input pair.
 
-LLM-based: GPT-4.1 for every pair — quality 0.90, but $11.36 and nearly 100 minutes for 10,000 pairs. Embedding-based: CLIP similarity — fast and cheap, but a single embedding can't isolate brand signals — quality drops to 0.55.
+LLM-based: feed every pair to GPT-4.1. Quality is high at 0.90, but it costs $11.36 and takes nearly 100 minutes for just 10,000 pairs.
 
-The root cause: engines lack intent-internal awareness to decompose complex intents into specialized strategies.
+Embedding-based: encode everything with CLIP and compare by cosine similarity. Fast and cheap, but embeddings can't isolate brand-specific signals — quality drops to 0.55.
+
+Cascades: combine both — use embeddings to pre-filter, then LLM for uncertain pairs. Better, but still fundamentally limited — CLIP can't distinguish brands, so most pairs still fall through to the LLM.
+
+No matter the backend, the approach is the same: treat the entire intent as one indivisible unit. The root cause is that these engines never look inside the intent to find more efficient, specialized strategies.
 
 [I-2: Key Insight — Decompose]
 
