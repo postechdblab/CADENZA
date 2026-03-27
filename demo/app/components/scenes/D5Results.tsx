@@ -39,8 +39,9 @@ const CASCADE_FULL_RATIO = 0.40;
 const cascCost = N_PAIRS * LLM_COST_PER_PAIR * 0.5 + N_PAIRS * CASCADE_FULL_RATIO * LLM_COST_PER_PAIR;
 const cascTime = N_PAIRS / LLM_THROUGHPUT * 0.5 + N_PAIRS * CASCADE_FULL_RATIO / LLM_THROUGHPUT;
 
-// LLM-Embedding-Cascades: embed all → CLIP filter → 15% LLM fallback
-const EMB_CASC_LLM_RATIO = 0.15;
+// LLM-Embedding-Cascades: embed all → CLIP filter → but CLIP can't isolate brands well
+// Most pairs have ambiguous cosine scores → 65% still need LLM verification
+const EMB_CASC_LLM_RATIO = 0.65;
 const embCascCost = embCost + N_PAIRS * EMB_CASC_LLM_RATIO * LLM_COST_PER_PAIR;
 const embCascTime = embTime + N_PAIRS * EMB_CASC_LLM_RATIO / LLM_THROUGHPUT;
 
