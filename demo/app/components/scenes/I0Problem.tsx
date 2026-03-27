@@ -44,7 +44,7 @@ export default function I0Problem() {
               </div>
               <div>
                 <div className="text-xs text-gray-500">Latency</div>
-                <div className="text-xl font-bold font-mono text-red-500">~360s</div>
+                <div className="text-xl font-bold font-mono text-red-500">~55min</div>
               </div>
             </div>
           </div>

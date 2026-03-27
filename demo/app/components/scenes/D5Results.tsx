@@ -20,10 +20,10 @@ const EXEC_RESULTS: Record<string, { quality: number; latency: string; cost: str
 
 // Baseline results (single operator, no decomposition) — 100×100 = 10K pairs
 const BASELINE_RESULTS: Record<string, { quality: number; latency: string; cost: string; label: string }> = {
-  "LLM-based":                { quality: 0.90, latency: "~360s", cost: "$135.50", label: "LLM-based" },
+  "LLM-based":                { quality: 0.90, latency: "~55min", cost: "$135.50", label: "LLM-based" },
   "Embedding-based":          { quality: 0.55, latency: "3s",    cost: "$0.48",  label: "Embedding-based" },
-  "LLM-Cascades":             { quality: 0.88, latency: "~185s", cost: "$58.20", label: "LLM-Cascades" },
-  "LLM-Embedding-Cascades":   { quality: 0.84, latency: "~75s",  cost: "$19.40", label: "LLM-Embedding-Cascades" },
+  "LLM-Cascades":             { quality: 0.88, latency: "~24min", cost: "$58.20", label: "LLM-Cascades" },
+  "LLM-Embedding-Cascades":   { quality: 0.84, latency: "~12min", cost: "$19.40", label: "LLM-Embedding-Cascades" },
 };
 
 const MATCHED_RESULTS = [
