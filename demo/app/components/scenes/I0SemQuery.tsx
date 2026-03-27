@@ -9,9 +9,15 @@ const fade = (delay: number) => ({
   transition: { delay, type: "spring" as const, stiffness: 300, damping: 30 },
 });
 
-const DATA_SAMPLES = [
-  { type: "text", label: "StyleDetails", icon: "📝", examples: ["Reebok Verona Supreme 2...", "Puma Men Black Polo...", "Arrow Stripes Grey Shirt..."] },
-  { type: "image", label: "ImageMapping", icon: "🖼️", examples: ["10102.jpg", "10579.jpg", "14737.jpg"] },
+const TEXT_ROWS = [
+  { id: 101, brand: "Reebok", name: "Verona Supreme 2", type: "Sports Shoes" },
+  { id: 204, brand: "Puma", name: "Men Black Polo", type: "Tshirts" },
+  { id: 315, brand: "Arrow", name: "Stripes Grey Shirt", type: "Shirts" },
+];
+const IMG_ROWS = [
+  { id: "A", file: "10102.jpg" },
+  { id: "B", file: "10579.jpg" },
+  { id: "C", file: "14737.jpg" },
 ];
 
 export default function I0SemQuery() {
@@ -29,35 +35,82 @@ export default function I0SemQuery() {
           </p>
         </motion.div>
 
-        {/* Multimodal data preview */}
-        <motion.div className="grid grid-cols-2 gap-4 max-w-3xl mx-auto" {...fade(0.1)}>
-          {DATA_SAMPLES.map(ds => (
-            <div key={ds.label} className="rounded-xl border border-gray-200 bg-gray-50/50 p-4">
-              <div className="flex items-center gap-2 mb-3">
-                <span className="text-xl">{ds.icon}</span>
-                <span className="text-sm font-semibold text-gray-700 font-mono">{ds.label}</span>
-                <span className={`text-xs px-2 py-0.5 rounded-full ${ds.type === "text" ? "bg-blue-50 text-blue-600 border border-blue-200" : "bg-purple-50 text-purple-600 border border-purple-200"}`}>
-                  {ds.type === "text" ? "Text" : "Image"}
-                </span>
-              </div>
-              <div className="space-y-1.5">
-                {ds.examples.map((ex, i) => (
-                  <div key={i} className="flex items-center gap-2">
-                    {ds.type === "image" ? (
-                      <img src={`/images/${ex.replace(".jpg", "")}.jpg`} alt={ex}
-                        className="w-10 h-10 rounded-lg object-cover border border-gray-200" />
-                    ) : (
-                      <div className="w-10 h-10 rounded-lg bg-gray-100 border border-gray-200 flex items-center justify-center text-xs text-gray-400 font-mono">
-                        {i + 1}
-                      </div>
-                    )}
-                    <span className="text-sm text-gray-600 truncate">{ex}</span>
-                  </div>
-                ))}
-                <div className="text-xl text-gray-600 text-center leading-none py-1">⋮</div>
-              </div>
+        {/* Two separate databases */}
+        <motion.div className="grid grid-cols-2 gap-6 max-w-4xl mx-auto" {...fade(0.1)}>
+          {/* Database A: Product Descriptions */}
+          <div className="rounded-xl border-2 border-blue-200 bg-white overflow-hidden shadow-sm">
+            <div className="bg-blue-50 border-b border-blue-200 px-4 py-2 flex items-center gap-2">
+              <svg className="w-4 h-4 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M4 7v10c0 2 3 4 8 4s8-2 8-4V7M4 7c0 2 3 4 8 4s8-2 8-4M4 7c0-2 3-4 8-4s8 2 8 4" />
+              </svg>
+              <span className="text-sm font-semibold text-blue-700">Database A</span>
+              <span className="text-xs text-blue-500 font-mono ml-auto">StyleDetails</span>
             </div>
-          ))}
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="bg-gray-50 border-b border-gray-200 text-gray-500">
+                  <th className="px-3 py-1.5 text-left font-medium">id</th>
+                  <th className="px-3 py-1.5 text-left font-medium">brandName</th>
+                  <th className="px-3 py-1.5 text-left font-medium">productName</th>
+                  <th className="px-3 py-1.5 text-left font-medium">type</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono text-gray-700">
+                {TEXT_ROWS.map(r => (
+                  <tr key={r.id} className="border-b border-gray-100">
+                    <td className="px-3 py-1.5 text-gray-400">{r.id}</td>
+                    <td className="px-3 py-1.5 font-semibold">{r.brand}</td>
+                    <td className="px-3 py-1.5">{r.name}</td>
+                    <td className="px-3 py-1.5 text-gray-500">{r.type}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="text-base text-gray-400 text-center py-1">⋮</div>
+          </div>
+
+          {/* Database B: Product Photos */}
+          <div className="rounded-xl border-2 border-purple-200 bg-white overflow-hidden shadow-sm">
+            <div className="bg-purple-50 border-b border-purple-200 px-4 py-2 flex items-center gap-2">
+              <svg className="w-4 h-4 text-purple-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M4 7v10c0 2 3 4 8 4s8-2 8-4V7M4 7c0 2 3 4 8 4s8-2 8-4M4 7c0-2 3-4 8-4s8 2 8 4" />
+              </svg>
+              <span className="text-sm font-semibold text-purple-700">Database B</span>
+              <span className="text-xs text-purple-500 font-mono ml-auto">ImageMapping</span>
+            </div>
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="bg-gray-50 border-b border-gray-200 text-gray-500">
+                  <th className="px-3 py-1.5 text-left font-medium">id</th>
+                  <th className="px-3 py-1.5 text-left font-medium">image</th>
+                  <th className="px-3 py-1.5 text-left font-medium">filename</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono text-gray-700">
+                {IMG_ROWS.map(r => (
+                  <tr key={r.id} className="border-b border-gray-100">
+                    <td className="px-3 py-1.5 text-gray-400">{r.id}</td>
+                    <td className="px-3 py-1.5">
+                      <img src={`/images/${r.file.replace(".jpg", "")}.jpg`} alt={r.file}
+                        className="w-8 h-8 rounded object-cover border border-gray-200 inline-block" />
+                    </td>
+                    <td className="px-3 py-1.5 text-gray-500">{r.file}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="text-base text-gray-400 text-center py-1">⋮</div>
+          </div>
+        </motion.div>
+
+        {/* No shared key indicator */}
+        <motion.div className="text-center" {...fade(0.15)}>
+          <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-red-50 border border-red-200 text-sm text-red-600">
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
+            </svg>
+            No shared key between databases
+          </span>
         </motion.div>
 
         {/* User question → Semantic SQL */}
