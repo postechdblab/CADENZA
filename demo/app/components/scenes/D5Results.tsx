@@ -12,12 +12,12 @@ const fade = (delay: number) => ({
 });
 
 // ── Base measurements (GPT-4.1 + image low-res, 20 parallel, Azure) ──────────
-// Measured 2026-03-27:
-//   LLM call: avg 199 input tokens, 3 output tokens, ~$0.000422/pair, 1.7 calls/sec
+// Measured 2026-03-27 with FULL HTML productDescriptors + image (detail=low):
+//   LLM call: avg 556 input tokens, 3 output tokens, ~$0.001136/pair, 1.7 calls/sec
 //   Embedding call: avg 47 tokens, ~$0.000001/call, 20.4 calls/sec
 const N_PRODUCTS = 100;
 const N_PAIRS = N_PRODUCTS * N_PRODUCTS; // 10,000
-const LLM_COST_PER_PAIR = 0.000422;     // GPT-4.1: 199 in × $2/1M + 3 out × $8/1M
+const LLM_COST_PER_PAIR = 0.001136;     // GPT-4.1: 556 in × $2/1M + 3 out × $8/1M
 const LLM_THROUGHPUT = 1.7;             // calls/sec @ 20 parallel
 const EMB_COST_PER_CALL = 0.000001;     // text-embedding-3-small
 const EMB_THROUGHPUT = 20.4;            // calls/sec @ 20 parallel
