@@ -75,18 +75,29 @@ export default function I0SemQuery() {
                 <h1 className="text-4xl font-bold tracking-tight text-gray-900">The Traditional Way</h1>
                 <p className="text-lg text-gray-500">Hand-crafted pipelines for each task — brittle, expensive, hard to maintain.</p>
               </div>
-              <div className="max-w-2xl mx-auto rounded-xl bg-gray-900 text-gray-300 p-5 font-mono text-sm overflow-x-auto shadow-lg">
-                <div className="text-gray-500 text-xs mb-2"># Custom UDF pipeline for brand matching</div>
-                <div><span className="text-blue-400">for</span> desc <span className="text-blue-400">in</span> descriptions:</div>
-                <div className="pl-4">brands = ner_model.extract(desc, <span className="text-yellow-300">&quot;ORG&quot;</span>)</div>
-                <div className="pl-4"><span className="text-blue-400">for</span> img <span className="text-blue-400">in</span> images:</div>
-                <div className="pl-8">caption = blip_model.generate(img)</div>
-                <div className="pl-8"><span className="text-blue-400">if</span> nli_model.entails(caption, brands):</div>
-                <div className="pl-12">results.append((desc, img))</div>
-                <div className="pl-8"><span className="text-blue-400">elif</span> ocr_text := ocr_model.read(img):</div>
-                <div className="pl-12"><span className="text-blue-400">if</span> similarity(ocr_text, brands) &gt; θ:</div>
-                <div className="pl-16">results.append((desc, img))</div>
-                <div className="text-gray-600 text-xs mt-3"># 50+ lines, model-specific, breaks when requirements change...</div>
+              <div className="max-w-3xl mx-auto rounded-xl bg-gray-900 text-gray-300 p-5 font-mono text-xs overflow-x-auto shadow-lg leading-relaxed">
+                <div className="text-gray-500 mb-1"># Multimodal analysis pipeline — product catalog matching</div>
+                <div><span className="text-purple-400">import</span> torch, clip, easyocr, spacy</div>
+                <div><span className="text-purple-400">from</span> transformers <span className="text-purple-400">import</span> BlipForConditionalGeneration, AutoModelForSeq...</div>
+                <div className="text-gray-600 mt-1"># Load 4 different models (each with own dependencies)</div>
+                <div>ner = spacy.load(<span className="text-yellow-300">&quot;en_core_web_trf&quot;</span>)</div>
+                <div>captioner = BlipForConditionalGeneration.from_pretrained(<span className="text-yellow-300">&quot;Salesforce/blip2&quot;</span>)</div>
+                <div>nli = AutoModelForSequenceClassification.from_pretrained(<span className="text-yellow-300">&quot;cross-encoder/nli&quot;</span>)</div>
+                <div>ocr = easyocr.Reader([<span className="text-yellow-300">&quot;en&quot;</span>])</div>
+                <div className="mt-1"><span className="text-blue-400">def</span> <span className="text-green-400">match_products</span>(descriptions, images, threshold=<span className="text-orange-300">0.7</span>):</div>
+                <div className="pl-4">results = []</div>
+                <div className="pl-4"><span className="text-blue-400">for</span> desc <span className="text-blue-400">in</span> tqdm(descriptions):</div>
+                <div className="pl-8">entities = [(e.text, e.label_) <span className="text-blue-400">for</span> e <span className="text-blue-400">in</span> ner(desc).ents <span className="text-blue-400">if</span> e.label_ == <span className="text-yellow-300">&quot;ORG&quot;</span>]</div>
+                <div className="pl-8"><span className="text-blue-400">for</span> img <span className="text-blue-400">in</span> images:</div>
+                <div className="pl-12">caption = captioner.generate(preprocess(img))</div>
+                <div className="pl-12">score = nli.predict([(caption, e[<span className="text-orange-300">0</span>]) <span className="text-blue-400">for</span> e <span className="text-blue-400">in</span> entities])</div>
+                <div className="pl-12"><span className="text-blue-400">if</span> <span className="text-blue-400">any</span>(s &gt; threshold <span className="text-blue-400">for</span> s <span className="text-blue-400">in</span> score):</div>
+                <div className="pl-16">results.append({<span className="text-yellow-300">&quot;desc&quot;</span>: desc, <span className="text-yellow-300">&quot;img&quot;</span>: img, ...})</div>
+                <div className="pl-12"><span className="text-blue-400">else</span>:</div>
+                <div className="pl-16">ocr_text = ocr.readtext(img)</div>
+                <div className="pl-16"><span className="text-blue-400">if</span> fuzzy_match(ocr_text, entities) &gt; threshold:</div>
+                <div className="pl-20">results.append({...})</div>
+                <div className="text-gray-600 mt-2"># 80+ lines · 4 models · GPU memory management · error handling · ...</div>
               </div>
               <div className="text-center text-base text-gray-600">
                 Every new task needs a <span className="text-red-500 font-semibold">new pipeline</span>. What if there&apos;s a better way?
@@ -185,7 +196,7 @@ export default function I0SemQuery() {
                       <div className="flex-1 rounded-2xl rounded-tl-none bg-gray-100 border border-gray-200 p-4 relative">
                         <div className="absolute -left-2 top-3 w-3 h-3 bg-gray-100 border-l border-b border-gray-200 rotate-45" />
                         <p className="text-base text-gray-800 leading-relaxed">
-                          &ldquo;Match each product description with the product photo from the <span className="text-[#0071e3] font-semibold">same brand</span>.&rdquo;
+                          &ldquo;I have product descriptions and product photos stored in separate databases with <span className="text-red-500 font-semibold">no shared key</span>. Can you <span className="text-[#0071e3] font-semibold">match each product description with the product photo from the same brand</span>?&rdquo;
                         </p>
                         <div className="mt-2 text-sm text-[#0071e3] font-medium">Click to see the semantic query →</div>
                       </div>
