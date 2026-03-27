@@ -26,7 +26,7 @@ export default function I4DemoOverview() {
             Interactive Demo
           </h1>
           <p className="text-xl text-gray-500">
-            Walk through the full CADENZA pipeline.
+            Walk through the full CADENZA pipeline on an e-commerce brand-matching query.
           </p>
         </motion.div>
 

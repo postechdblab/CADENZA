@@ -3,103 +3,122 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 
-const STEPS = [
-  { label: "Is it a running shoe?", detail: "Product type", tool: "CLIP classifier", cost: "$0.001" },
-  { label: "Is body black?", detail: "Color check", tool: "Color model", cost: "$0.001" },
-  { label: "White soles?", detail: "Part attribute", tool: "Region crop", cost: "$0.001" },
-  { label: "No visible logo?", detail: "Negation", tool: "Object detector", cost: "$0.002" },
-  { label: "All conditions?", detail: "Combine", tool: "Boolean AND", cost: "free" },
+const PLANS = [
+  {
+    id: "A", name: "Plan A: Caption + NLI",
+    steps: [
+      { op: "TxtNER", desc: "Extract brand from text", tool: "Regex / BERT-NER", color: "#bf5af2" },
+      { op: "ImgCap", desc: "Caption the image", tool: "BLIP-2", color: "#ff9f0a" },
+      { op: "TxtNLI", desc: "Caption entails brand?", tool: "DeBERTa NLI", color: "#32ade6" },
+    ],
+    pros: "Cheap — NLI is mostly string match",
+    cons: "Caption may not mention brand",
+    quality: "0.75",
+  },
+  {
+    id: "B", name: "Plan B: OCR + TextSim",
+    steps: [
+      { op: "TxtNER", desc: "Extract brand from text", tool: "Regex / BERT-NER", color: "#bf5af2" },
+      { op: "ImgOCR", desc: "Read text from image", tool: "EasyOCR", color: "#ff9f0a" },
+      { op: "TxtSim", desc: "Brand text matches?", tool: "CrossEncoder", color: "#32ade6" },
+    ],
+    pros: "Direct text comparison — accurate when logo text is visible",
+    cons: "Fails on stylized/non-text logos",
+    quality: "0.82",
+  },
+  {
+    id: "C", name: "Plan C: ObjDetect + CrossModal",
+    steps: [
+      { op: "TxtNER", desc: "Extract brand from text", tool: "Regex / BERT-NER", color: "#bf5af2" },
+      { op: "ImgObj", desc: "Detect logo region", tool: "YOLOv8 / DINO", color: "#ff9f0a" },
+      { op: "TxtImgSim", desc: "Logo ↔ brand match?", tool: "CLIP / SigLIP", color: "#32ade6" },
+    ],
+    pros: "Most robust — works on any logo type",
+    cons: "Object detection is expensive",
+    quality: "0.89",
+  },
 ];
 
 export default function I1KeyIdea() {
-  const [decomposed, setDecomposed] = useState(false);
+  const [selectedPlan, setSelectedPlan] = useState(0);
+  const plan = PLANS[selectedPlan];
 
   return (
     <div className="flex flex-col items-center justify-center h-full px-6">
-      <div className="max-w-7xl w-full space-y-6">
+      <div className="max-w-6xl w-full space-y-6">
         <motion.div className="text-center space-y-3"
           initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
           transition={{ type: "spring" as const, stiffness: 300, damping: 30 }}>
           <h1 className="text-5xl font-bold tracking-tight text-gray-900">
-            What if we could decompose?
+            Key Insight: Decompose the Intent
           </h1>
-          <p className="text-xl text-gray-500 max-w-2xl mx-auto">
-            A monolithic LLM call is a black box. Break it into steps, and each step becomes independently optimizable.
+          <p className="text-xl text-gray-500 max-w-3xl mx-auto">
+            An intent can be compiled into a <span className="text-gray-800 font-semibold">logical DAG</span> that makes intermediate reasoning explicit,
+            enabling <span className="text-gray-800 font-semibold">tailored physical implementations</span> rather than one-size-fits-all model calls.
           </p>
         </motion.div>
 
-        {/* Before / After */}
-        <div className="flex flex-col items-center min-h-[260px] justify-center">
-          <AnimatePresence mode="wait">
-            {!decomposed ? (
-              <motion.div key="before" className="flex flex-col items-center gap-4"
-                initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.85 }} transition={{ duration: 0.3 }}>
-                <div className="text-sm uppercase tracking-wider text-gray-500 mb-2">Before: One LLM Call</div>
-                <div className="relative px-14 py-6 rounded-2xl border-2 border-orange-500/30 bg-orange-500/[0.06]"
-                  style={{ boxShadow: "0 0 40px rgba(249,115,22,0.1)" }}>
-                  <div className="text-center space-y-2">
-                    <div className="text-lg text-gray-600">Product Image →</div>
-                    <div className="text-2xl font-mono font-semibold text-orange-400">GPT-4V</div>
-                    <div className="text-base text-gray-500">→ &ldquo;Black, white soles, no logo?&rdquo; → Yes/No</div>
-                  </div>
-                  <div className="absolute -top-3 -right-3 px-3 py-1 rounded-full bg-red-500/20 border border-red-500/30 text-base font-mono text-red-500">
-                    $0.01/image
-                  </div>
-                </div>
-                <div className="text-sm text-gray-600">5,000 images × $0.01 = <span className="text-red-500 font-semibold">$50</span></div>
-              </motion.div>
-            ) : (
-              <motion.div key="after" className="flex flex-col items-center gap-5"
-                initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }}>
-                <div className="text-sm uppercase tracking-wider text-gray-500 mb-1">After: Step-by-Step Pipeline</div>
-                <div className="flex items-center gap-2 flex-wrap justify-center">
-                  {STEPS.map((step, i) => (
-                    <div key={i} className="flex items-center gap-2">
-                      <motion.div
-                        className="px-4 py-3 rounded-xl border border-gray-200 bg-gray-50 text-center w-40"
-                        initial={{ opacity: 0, y: 20 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: i * 0.1, type: "spring" as const, stiffness: 300, damping: 25 }}>
-                        <div className="text-base font-semibold text-gray-800 mb-0.5">{step.label}</div>
-                        <div className="text-sm text-gray-500 mb-1.5">{step.detail}</div>
-                        <div className="flex items-center justify-between">
-                          <span className="text-[#0071e3] font-mono text-sm">{step.tool}</span>
-                          <span className="text-emerald-600 font-mono text-sm font-semibold">{step.cost}</span>
-                        </div>
-                      </motion.div>
-                      {i < STEPS.length - 1 && (
-                        <motion.span className="text-gray-400 text-lg"
-                          initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: i * 0.1 + 0.05 }}>
-                          →
-                        </motion.span>
-                      )}
+        {/* Plan tabs */}
+        <motion.div className="flex justify-center gap-3"
+          initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.1 }}>
+          {PLANS.map((p, i) => (
+            <button key={p.id} onClick={() => setSelectedPlan(i)}
+              className={`px-5 py-2.5 rounded-xl text-sm font-medium transition-all ${
+                selectedPlan === i ? "bg-[#0071e3] text-white shadow-md" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+              }`}>
+              {p.name}
+            </button>
+          ))}
+        </motion.div>
+
+        {/* Selected plan detail */}
+        <AnimatePresence mode="wait">
+          <motion.div key={plan.id} className="max-w-4xl mx-auto"
+            initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}>
+
+            {/* Common text side + plan-specific image side */}
+            <div className="rounded-xl border border-gray-200 bg-gray-50/50 p-6 space-y-5">
+              {/* Pipeline visualization */}
+              <div className="flex items-center justify-center gap-3">
+                {plan.steps.map((step, i) => (
+                  <div key={i} className="flex items-center gap-3">
+                    <div className="px-5 py-3 rounded-xl border text-center w-48"
+                      style={{ borderColor: step.color + "40", backgroundColor: step.color + "08" }}>
+                      <div className="text-base font-mono font-bold" style={{ color: step.color }}>{step.op}</div>
+                      <div className="text-sm text-gray-600 mt-1">{step.desc}</div>
+                      <div className="text-xs text-gray-400 mt-1 font-mono">{step.tool}</div>
                     </div>
-                  ))}
-                </div>
-
-                <motion.div className="flex items-center gap-5 text-sm"
-                  initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.5 }}>
-                  <div className="px-4 py-2 rounded-full bg-emerald-50 border border-emerald-200 font-mono text-emerald-700">
-                    Total: $0.005/image → 5,000 = <span className="font-bold">$1.50</span>
+                    {i < plan.steps.length - 1 && <span className="text-gray-300 text-xl">→</span>}
                   </div>
-                  <div className="text-gray-600">vs $50 → <span className="text-emerald-700 font-bold">33× cheaper</span></div>
-                </motion.div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
+                ))}
+                <span className="text-gray-300 text-xl">→</span>
+                <div className="px-4 py-3 rounded-xl border border-emerald-200 bg-emerald-50 text-center">
+                  <div className="text-lg font-mono font-bold text-emerald-600">Q={plan.quality}</div>
+                </div>
+              </div>
 
-        {/* Button */}
-        <div className="flex justify-center">
-          <motion.button onClick={() => setDecomposed(!decomposed)}
-            className="px-7 py-3 rounded-xl text-lg font-medium transition-all"
-            style={{ backgroundColor: decomposed ? "rgba(0,0,0,0.06)" : "#0071e3", color: decomposed ? "rgba(0,0,0,0.7)" : "white" }}
-            whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}
-            initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.3 }}>
-            {decomposed ? "← Reset" : "Decompose →"}
-          </motion.button>
-        </div>
+              {/* Pros/Cons */}
+              <div className="grid grid-cols-2 gap-4 text-sm">
+                <div className="flex items-start gap-2">
+                  <span className="text-emerald-500 text-lg">+</span>
+                  <span className="text-gray-700">{plan.pros}</span>
+                </div>
+                <div className="flex items-start gap-2">
+                  <span className="text-red-400 text-lg">−</span>
+                  <span className="text-gray-700">{plan.cons}</span>
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        </AnimatePresence>
+
+        <motion.div className="text-center" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.3 }}>
+          <p className="text-lg text-gray-600">
+            All three share <span className="font-semibold">NER for brand extraction</span>, but employ different <span className="font-semibold">visual strategies</span>.
+            The optimal plan depends on <span className="text-[#0071e3] font-semibold">user preferences</span> over quality, latency, and cost.
+          </p>
+        </motion.div>
       </div>
     </div>
   );

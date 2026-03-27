@@ -1,42 +1,36 @@
 Hello. We'll be demonstrating CADENZA.
 
-[I-0: What are Semantic Queries?]
+[I-0: Semantic Operators]
 
-Semantic operators extend SQL with natural-language conditions over multimodal data.
+Semantic operators are a new class of operators whose behavior is specified by natural-language intents and executed via model inference over multimodal data.
 
-Instead of hand-writing WHERE clauses, you can write something like SemFilter('black running shoes with white soles and no visible logo', image) — and the system reasons over the actual pixels to find matching products.
+Consider an e-commerce platform that needs to match product descriptions with product photos by brand — with no shared identifier between the two databases. A data engineer can write a SemJoin to "match product descriptions with product photos of the same brand."
 
-This is incredibly powerful — but as we'll see, it comes at a serious cost.
+[I-1: Existing Approaches]
 
-[I-1: The Problem]
+Current engines treat semantic operators as monolithic executions — one fixed strategy for all inputs.
 
-5,000 product images. Find running shoes that are black, have white soles, and no visible logo.
+LLM-based: GPT-4V for every pair — quality 0.90, but $12.50 and over 5 minutes for 5,000 products. Embedding-based: CLIP similarity — fast and cheap, but a single embedding can't isolate brand signals — quality drops to 0.55.
 
-Existing systems use general-purpose strategies. GPT-4V for every image — accurate, but $50 and 6 minutes. Or CLIP similarity — fast, but can't capture part-level attributes like "white soles" or negation like "no logo."
+The root cause: engines lack intent-internal awareness to decompose complex intents into specialized strategies.
 
-Either way, one fixed execution. No intermediate results, no per-input adaptation.
+[I-2: Key Insight — Decompose]
 
-[I-2: Our Key Idea — Decompose]
+Our key insight: an intent can be compiled into a logical DAG that makes intermediate reasoning explicit, enabling tailored physical implementations.
 
-But this query is really five sub-decisions: Is it a shoe? A running shoe? Black body? White soles? No visible logo?
+The brand-matching query yields three alternative plans. All extract brand via NER, but differ in how they process the image: Plan A captions the image and checks entailment via NLI. Plan B reads printed text via OCR. Plan C detects logos via object detection and matches via CLIP.
 
-Decompose the intent into these steps — each one uses the cheapest tool that works. 
-
-CLIP classifier, color model, object detector, boolean logic. 
-
-$50 becomes $1.50. And each step produces a visible intermediate result — black box becomes white box.
+The optimal plan depends on the user's quality-cost-latency preference.
 
 [I-3: CADENZA]
 
-CADENZA automates this — logical plan, physical plan, execution, just like a database query optimizer.
+CADENZA automates this — like a database query optimizer for semantic operators.
 
-The logical planner decomposes the intent into a DAG of task-specific operators. 
-
-The physical planner compiles each operator with a data-aware router across symbolic, specialized, and general-purpose backends, and tunes routing thresholds via Bayesian optimization. Most inputs are easy, so most go to the cheapest backend.
+The logical planner decomposes the intent into alternative operator DAGs. The physical planner selects implementations and builds a data-aware router per operator — most inputs are easy, so most go to the cheapest backend. Bayesian optimization tunes routing thresholds under multi-objective constraints.
 
 [I-4: Demo Overview]
 
-In our demo, you'll walk through this pipeline: pick a query and plan preference, explore the generated logical plans, inspect physical compilation with data-aware routing, run Bayesian optimization, and compare results.
+In our demo, you'll walk through the full pipeline: pick a query and plan preference, explore generated logical plans, inspect physical compilation with data-aware routing, run Bayesian optimization, and compare results under different preferences.
 
 Let's try it.
 

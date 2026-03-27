@@ -11,31 +11,44 @@ const fade = (delay: number) => ({
 export default function I0SemQuery() {
   return (
     <div className="flex flex-col items-center justify-center h-full px-6">
-      <div className="max-w-4xl w-full space-y-8">
+      <div className="max-w-5xl w-full space-y-8">
         <motion.div className="text-center space-y-4" {...fade(0)}>
           <h1 className="text-5xl font-bold tracking-tight text-gray-900">
-            What are Semantic Queries?
+            Semantic Operators
           </h1>
           <p className="text-xl text-gray-500 max-w-3xl mx-auto leading-relaxed">
-            Semantic operators extend SQL with natural-language conditions over multimodal data.
+            A new class of operators whose behavior is specified by <span className="text-gray-800 font-semibold">natural-language intents</span> and
+            executed via <span className="text-gray-800 font-semibold">model inference</span> over multimodal data.
           </p>
         </motion.div>
 
-        {/* Example: traditional vs semantic */}
-        <motion.div className="max-w-3xl mx-auto space-y-4" {...fade(0.15)}>
-          {/* Semantic SQL */}
+        {/* Scenario */}
+        <motion.div className="max-w-3xl mx-auto rounded-xl border border-gray-200 bg-gray-50/50 p-5 space-y-3" {...fade(0.1)}>
+          <div className="text-sm text-gray-400 uppercase tracking-wider font-medium">Scenario</div>
+          <p className="text-base text-gray-700 leading-relaxed">
+            An e-commerce platform onboards a vendor who delivers <span className="font-semibold text-blue-600">product descriptions</span> (text with brand, category, specs)
+            and <span className="font-semibold text-purple-600">product photos</span> (images with logos but no metadata) as separate databases with <span className="font-semibold text-red-500">no shared identifier</span>.
+          </p>
+          <p className="text-base text-gray-600">
+            To build a unified catalog, a data engineer writes:
+          </p>
+        </motion.div>
+
+        {/* Semantic SQL */}
+        <motion.div className="max-w-3xl mx-auto" {...fade(0.2)}>
           <div className="rounded-lg bg-blue-50 border border-blue-200 px-6 py-4 font-mono text-base">
-            <span className="text-[#0071e3] text-sm block mb-2">Semantic SQL</span>
-            <div className="whitespace-nowrap"><span className="text-[#0071e3]">WHERE</span> <span className="text-[#bf5af2]">SemFilter</span>(<span className="text-orange-500">&apos;black running shoes, white soles, no logo&apos;</span>, <span className="text-gray-600">image</span>)</div>
+            <div><span className="text-[#0071e3]">SELECT</span> * <span className="text-[#0071e3]">FROM</span> <span className="text-emerald-600">StyleDetails</span> t1</div>
+            <div><span className="text-[#bf5af2]">SEM_JOIN</span> <span className="text-emerald-600">ImageMapping</span> t2</div>
+            <div>  <span className="text-[#0071e3]">ON</span> <span className="text-orange-500">&apos;match product descriptions with product photos of the same brand&apos;</span></div>
           </div>
         </motion.div>
 
         <motion.div className="text-center space-y-2" {...fade(0.3)}>
           <p className="text-lg text-gray-600">
-            The system reasons over the actual pixels to find matching products.
+            The system must reason over <span className="font-semibold">text</span> and <span className="font-semibold">images</span> to match products by brand.
           </p>
           <p className="text-base text-gray-500">
-            Incredibly powerful — but as we&apos;ll see, it comes at a serious cost.
+            Incredibly powerful — but how should this be executed?
           </p>
         </motion.div>
       </div>
