@@ -134,8 +134,8 @@ export default function I0SemQuery() {
                 {/* Semantic SQL */}
                 <div className="rounded-xl bg-blue-50 border border-blue-200 px-6 py-4 font-mono text-base">
                   <div className="text-xs text-[#0071e3] mb-2 font-sans font-medium">Semantic SQL</div>
-                  <div><span className="text-[#0071e3]">SELECT</span> * <span className="text-[#0071e3]">FROM</span> <span className="text-emerald-600">StyleDetails</span> t1</div>
-                  <div><span className="text-[#bf5af2]">SEM_JOIN</span> <span className="text-emerald-600">ImageMapping</span> t2</div>
+                  <div><span className="text-[#0071e3]">SELECT</span> * <span className="text-[#0071e3]">FROM</span> <span className="text-emerald-600">ProductDescriptions</span> t1</div>
+                  <div><span className="text-[#bf5af2]">SEM_JOIN</span> <span className="text-emerald-600">ProductImages</span> t2</div>
                   <div>  <span className="text-[#0071e3]">ON</span> <span className="text-orange-500">&apos;match descriptions with photos of the same brand&apos;</span></div>
                 </div>
                 <div className="text-center">
