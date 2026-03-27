@@ -54,7 +54,7 @@ export default function I0SemQuery() {
                     <span className="text-sm text-gray-600 truncate">{ex}</span>
                   </div>
                 ))}
-                <div className="text-xs text-gray-400 text-right">× 100 rows</div>
+                <div className="text-xs text-gray-400 text-right">...</div>
               </div>
             </div>
           ))}
@@ -81,7 +81,7 @@ export default function I0SemQuery() {
                 <div className="flex-1 rounded-2xl rounded-tl-none bg-gray-100 border border-gray-200 p-5 relative">
                   <div className="absolute -left-2 top-4 w-3 h-3 bg-gray-100 border-l border-b border-gray-200 rotate-45" />
                   <p className="text-lg text-gray-800 leading-relaxed">
-                    &ldquo;I have product descriptions and product photos in separate databases with <span className="text-red-500 font-semibold">no shared identifier</span>. Can you <span className="text-[#0071e3] font-semibold">match descriptions with photos of the same brand</span>?&rdquo;
+                    &ldquo;I have product descriptions and product photos stored in separate databases with <span className="text-red-500 font-semibold">no shared key</span>. Can you <span className="text-[#0071e3] font-semibold">match each product description with the product photo from the same brand</span>?&rdquo;
                   </p>
                   <div className="mt-3 text-sm text-[#0071e3] font-medium flex items-center gap-1">
                     Click to translate to semantic SQL →
