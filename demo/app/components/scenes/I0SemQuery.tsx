@@ -13,11 +13,15 @@ const TEXT_ROWS = [
   { id: 101, brand: "Reebok", name: "Verona Supreme 2", type: "Sports Shoes" },
   { id: 204, brand: "Puma", name: "Men Black Polo", type: "Tshirts" },
   { id: 315, brand: "Arrow", name: "Stripes Grey Shirt", type: "Shirts" },
+  { id: 418, brand: "Nike", name: "Air Max 90", type: "Sports Shoes" },
+  { id: 522, brand: "Adidas", name: "Ultraboost 22", type: "Sports Shoes" },
 ];
 const IMG_ROWS = [
   { id: "A", file: "10102.jpg" },
   { id: "B", file: "10579.jpg" },
   { id: "C", file: "14737.jpg" },
+  { id: "D", file: "5299.jpg" },
+  { id: "E", file: "3312.jpg" },
 ];
 
 export default function I0SemQuery() {
