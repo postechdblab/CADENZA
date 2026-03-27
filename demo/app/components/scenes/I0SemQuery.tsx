@@ -10,18 +10,16 @@ const fade = (delay: number) => ({
 });
 
 const TEXT_ROWS = [
-  { id: 101, brand: "Reebok", name: "Verona Supreme 2", type: "Sports Shoes" },
-  { id: 204, brand: "Puma", name: "Men Black Polo", type: "Tshirts" },
-  { id: 315, brand: "Arrow", name: "Stripes Grey Shirt", type: "Shirts" },
-  { id: 418, brand: "Nike", name: "Air Max 90", type: "Sports Shoes" },
-  { id: 522, brand: "Adidas", name: "Ultraboost 22", type: "Sports Shoes" },
+  { id: 101, content: '<p>The reebok Verona Supreme 2 is a running shoe with a difference. Lightweight and well ventilat...' },
+  { id: 204, content: '<p><strong>Composition</strong><br/> Black polo neck t-shirt made of 100% cotton, with short sle...' },
+  { id: 315, content: '<p><strong>Composition</strong><br/> Grey shirt with purple stripes, made of 100% superfine cotto...' },
+  { id: 418, content: '<p>Nike Air Max 90 featuring visible Max Air unit in the heel. Leather and mesh upper for luftig...' },
 ];
 const IMG_ROWS = [
   { id: "A", file: "10102.jpg" },
   { id: "B", file: "10579.jpg" },
   { id: "C", file: "14737.jpg" },
   { id: "D", file: "5299.jpg" },
-  { id: "E", file: "3312.jpg" },
 ];
 
 export default function I0SemQuery() {
@@ -52,19 +50,15 @@ export default function I0SemQuery() {
             <table className="w-full text-xs">
               <thead>
                 <tr className="bg-gray-50 border-b border-gray-200 text-gray-500">
-                  <th className="px-3 py-1.5 text-left font-medium">id</th>
-                  <th className="px-3 py-1.5 text-left font-medium">brandName</th>
-                  <th className="px-3 py-1.5 text-left font-medium">productName</th>
-                  <th className="px-3 py-1.5 text-left font-medium">type</th>
+                  <th className="px-3 py-1.5 text-left font-medium w-10">id</th>
+                  <th className="px-3 py-1.5 text-left font-medium">content</th>
                 </tr>
               </thead>
-              <tbody className="font-mono text-gray-700">
+              <tbody className="font-mono text-gray-600">
                 {TEXT_ROWS.map(r => (
                   <tr key={r.id} className="border-b border-gray-100">
                     <td className="px-3 py-1.5 text-gray-400">{r.id}</td>
-                    <td className="px-3 py-1.5 font-semibold">{r.brand}</td>
-                    <td className="px-3 py-1.5">{r.name}</td>
-                    <td className="px-3 py-1.5 text-gray-500">{r.type}</td>
+                    <td className="px-3 py-1.5 truncate max-w-0 text-gray-500">{r.content}</td>
                   </tr>
                 ))}
               </tbody>
