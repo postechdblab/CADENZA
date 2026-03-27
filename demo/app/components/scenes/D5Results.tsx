@@ -45,23 +45,30 @@ const EMB_CASC_LLM_RATIO = 0.65;
 const embCascCost = embCost + N_PAIRS * EMB_CASC_LLM_RATIO * LLM_COST_PER_PAIR;
 const embCascTime = embTime + N_PAIRS * EMB_CASC_LLM_RATIO / LLM_THROUGHPUT;
 
-// CADENZA plans: mostly local models + routing, minimal LLM fallback
-// Calculated from base measurements + routing ratios
-const CADENZA_A_LLM_RATIO = 0.03; // NLI: 85% string match, 12% DeBERTa, 3% LLM
-const CADENZA_B_LLM_RATIO = 0.05; // TextSim: 80% TF-IDF, 15% CrossEncoder, 5% LLM
-const CADENZA_C_LLM_RATIO = 0.07; // TxtImgSim: 75% CLIP, 18% SigLIP, 7% LLM
+// ── CADENZA plans: GPU local models ($0.1/hr) + LLM routing ──────────────────
+// GPU throughput (batched): BERT 3K/s, BLIP-2 8/s, YOLO 200/s, DeBERTa 1.5K/s,
+//   CrossEncoder 1K/s, CLIP 5K/s, SigLIP 800/s, Tesseract 5/s, EasyOCR 7/s
+const GPU_COST_PER_SEC = 0.1 / 3600;
 
-const cadenzaACost = N_PRODUCTS * 0.00025 + N_PAIRS * (0.12*0.001 + CADENZA_A_LLM_RATIO * LLM_COST_PER_PAIR);
-const cadenzaATime = 12 + N_PAIRS * CADENZA_A_LLM_RATIO / LLM_THROUGHPUT; // 12s local + LLM calls
-const cadenzaBCost = N_PRODUCTS * 0.00025 + N_PAIRS * (0.15*0.001 + CADENZA_B_LLM_RATIO * LLM_COST_PER_PAIR);
-const cadenzaBTime = 22 + N_PAIRS * CADENZA_B_LLM_RATIO / LLM_THROUGHPUT;
-const cadenzaCCost = N_PRODUCTS * 0.00075 + N_PAIRS * (0.18*0.002 + CADENZA_C_LLM_RATIO * LLM_COST_PER_PAIR);
-const cadenzaCTime = 34 + N_PAIRS * CADENZA_C_LLM_RATIO / LLM_THROUGHPUT;
+// Plan A: NER(90%regex+8%BERT+2%LLM) + ImgCap(80%BLIP+20%LLM) + NLI(85%str+12%DeBERTa+3%LLM)
+const aTime = 1.2 + (N_PRODUCTS*0.80/8 + N_PRODUCTS*0.20/LLM_THROUGHPUT) + (N_PAIRS*0.12/1500 + N_PAIRS*0.03/LLM_THROUGHPUT);
+const aCost = N_PRODUCTS*0.02*LLM_COST_PER_PAIR + N_PRODUCTS*0.80*(1/8)*GPU_COST_PER_SEC + N_PRODUCTS*0.20*LLM_COST_PER_PAIR
+  + N_PAIRS*0.12*(1/1500)*GPU_COST_PER_SEC + N_PAIRS*0.03*LLM_COST_PER_PAIR;
+
+// Plan B: NER + OCR(70%Tesseract+22%EasyOCR+8%LLM) + TextSim(80%TF-IDF+15%CrossEnc+5%LLM)
+const bTime = 1.2 + (N_PRODUCTS*0.70/5 + N_PRODUCTS*0.22/7 + N_PRODUCTS*0.08/LLM_THROUGHPUT) + (N_PAIRS*0.15/1000 + N_PAIRS*0.05/LLM_THROUGHPUT);
+const bCost = N_PRODUCTS*0.02*LLM_COST_PER_PAIR + N_PRODUCTS*0.22*(1/7)*GPU_COST_PER_SEC + N_PRODUCTS*0.08*LLM_COST_PER_PAIR
+  + N_PAIRS*0.15*(1/1000)*GPU_COST_PER_SEC + N_PAIRS*0.05*LLM_COST_PER_PAIR;
+
+// Plan C: NER + ObjDetect(85%YOLO+12%GDINO+3%LLM) + TxtImgSim(75%CLIP+18%SigLIP+7%LLM)
+const cTime = 1.2 + (N_PRODUCTS*0.85/200 + N_PRODUCTS*0.12/30 + N_PRODUCTS*0.03/LLM_THROUGHPUT) + (N_PAIRS*0.75/5000 + N_PAIRS*0.18/800 + N_PAIRS*0.07/LLM_THROUGHPUT);
+const cCost = N_PRODUCTS*0.02*LLM_COST_PER_PAIR + N_PRODUCTS*0.85*(1/200)*GPU_COST_PER_SEC + N_PRODUCTS*0.12*(1/30)*GPU_COST_PER_SEC + N_PRODUCTS*0.03*LLM_COST_PER_PAIR
+  + N_PAIRS*0.75*(1/5000)*GPU_COST_PER_SEC + N_PAIRS*0.18*(1/800)*GPU_COST_PER_SEC + N_PAIRS*0.07*LLM_COST_PER_PAIR;
 
 const EXEC_RESULTS: Record<string, { quality: number; latency: string; cost: string }> = {
-  planA: { quality: 0.75, latency: fmtTime(cadenzaATime), cost: fmt$(cadenzaACost) },
-  planB: { quality: 0.82, latency: fmtTime(cadenzaBTime), cost: fmt$(cadenzaBCost) },
-  planC: { quality: 0.89, latency: fmtTime(cadenzaCTime), cost: fmt$(cadenzaCCost) },
+  planA: { quality: 0.75, latency: fmtTime(aTime), cost: fmt$(aCost) },
+  planB: { quality: 0.82, latency: fmtTime(bTime), cost: fmt$(bCost) },
+  planC: { quality: 0.89, latency: fmtTime(cTime), cost: fmt$(cCost) },
 };
 
 const BASELINE_RESULTS: Record<string, { quality: number; latency: string; cost: string; label: string }> = {
