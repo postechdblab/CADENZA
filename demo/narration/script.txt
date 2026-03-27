@@ -2,9 +2,7 @@ Hello. We'll be demonstrating CADENZA.
 
 [I-0: Semantic Operators]
 
-Semantic operators are a new class of operators whose behavior is specified by natural-language intents and executed via model inference over multimodal data.
-
-Consider an e-commerce platform that needs to match product descriptions with product photos by brand — with no shared identifier between the two databases. A data engineer can write a SemJoin to "match product descriptions with product photos of the same brand."
+What if you could query databases with plain English — across text, images, and any modality? Semantic operators make this possible. A single SemJoin can match product descriptions with product photos by brand, even when the two databases share no common key. No custom code, no manual labeling — just describe what you want.
 
 [I-1: Existing Approaches]
 
