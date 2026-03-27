@@ -63,7 +63,7 @@ export default function I0SemQuery() {
                 ))}
               </tbody>
             </table>
-            <div className="text-base text-gray-400 text-center py-0.5">⋮</div>
+            <div className="text-lg text-gray-700 text-center py-0.5 font-bold">⋮</div>
           </div>
 
           {/* Database B: Product Photos */}
@@ -95,19 +95,10 @@ export default function I0SemQuery() {
                 ))}
               </tbody>
             </table>
-            <div className="text-base text-gray-400 text-center py-0.5">⋮</div>
+            <div className="text-lg text-gray-700 text-center py-0.5 font-bold">⋮</div>
           </div>
         </motion.div>
 
-        {/* No shared key indicator */}
-        <motion.div className="text-center" {...fade(0.15)}>
-          <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-red-50 border border-red-200 text-sm text-red-600">
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
-            </svg>
-            No shared key between databases
-          </span>
-        </motion.div>
 
         {/* User question → Semantic SQL */}
         <motion.div className="max-w-3xl mx-auto" {...fade(0.2)}>
