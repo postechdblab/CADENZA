@@ -2,9 +2,17 @@ Hello. We'll be demonstrating CADENZA.
 
 [I-0: Semantic Operators]
 
-Real-world data is multimodal — text, images, audio, video. Analyzing it is incredibly valuable, but traditionally requires building complex, hand-crafted UDF pipelines for each task.
+Real-world data is multimodal — text, images, audio, video. 
 
-What if you could do this directly in a database, using natural language? This is what semantic operators enable. Instead of writing custom code, you simply describe your intent — and the system reasons over the data for you. For example, a single SemJoin can match product descriptions with product photos by brand, even when the two databases share no common key.
+Analyzing it is incredibly valuable, but traditionally requires building complex, hand-crafted UDF pipelines for each task.
+
+What if you could do this directly in a database, using natural language? 
+
+This is what semantic operators enable. 
+
+Instead of writing UDF, you simply describe your intent — and the system reasons over the data for you. 
+
+For example, a single SemJoin can match product descriptions with product photos by brand.
 
 [I-1: Existing Approaches]
 

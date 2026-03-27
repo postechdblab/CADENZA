@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 
 const fade = (delay: number) => ({
@@ -34,6 +34,32 @@ const MODALITIES = [
 export default function I0SemQuery() {
   const [subStep, setSubStep] = useState(0);
   const [sqlShown, setSqlShown] = useState(false);
+  const MAX_SUB = 2;
+
+  // Capture arrow keys for sub-page navigation (before parent handler)
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+        if (subStep < MAX_SUB) {
+          e.stopImmediatePropagation();
+          e.preventDefault();
+          setSubStep(s => s + 1);
+          setSqlShown(false);
+        }
+        // at last sub-page: don't capture → parent handles scene change
+      }
+      if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+        if (subStep > 0) {
+          e.stopImmediatePropagation();
+          e.preventDefault();
+          setSubStep(s => s - 1);
+          setSqlShown(false);
+        }
+      }
+    };
+    window.addEventListener("keydown", handler, true); // capture phase
+    return () => window.removeEventListener("keydown", handler, true);
+  }, [subStep]);
 
   return (
     <div className="flex flex-col items-center justify-center h-full px-6">
@@ -223,20 +249,12 @@ export default function I0SemQuery() {
 
         </AnimatePresence>
 
-        {/* Navigation dots + button */}
-        <div className="flex items-center justify-center gap-4 pt-2">
-          <div className="flex gap-2">
-            {[0, 1, 2].map(i => (
-              <button key={i} onClick={() => { setSubStep(i); setSqlShown(false); }}
-                className={`w-2.5 h-2.5 rounded-full transition-all ${subStep === i ? "bg-[#0071e3] scale-110" : "bg-gray-300 hover:bg-gray-400"}`} />
-            ))}
-          </div>
-          {subStep < 2 ? (
-            <button onClick={() => setSubStep(s => s + 1)}
-              className="px-5 py-2 rounded-xl bg-[#0071e3] text-white text-sm font-medium hover:bg-[#0077ed] transition-colors">
-              Next →
-            </button>
-          ) : null}
+        {/* Sub-page dots — top right */}
+        <div className="fixed top-14 right-6 flex gap-1.5 z-40">
+          {[0, 1, 2].map(i => (
+            <button key={i} onClick={() => { setSubStep(i); setSqlShown(false); }}
+              className={`w-2 h-2 rounded-full transition-all ${subStep === i ? "bg-[#0071e3] scale-125" : "bg-gray-300 hover:bg-gray-400"}`} />
+          ))}
         </div>
       </div>
     </div>
