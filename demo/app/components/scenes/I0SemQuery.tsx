@@ -54,7 +54,7 @@ export default function I0SemQuery() {
                     <span className="text-sm text-gray-600 truncate">{ex}</span>
                   </div>
                 ))}
-                <div className="text-xs text-gray-400 text-center">...</div>
+                <div className="text-sm text-gray-400 text-center tracking-widest">. . .</div>
               </div>
             </div>
           ))}
