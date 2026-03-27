@@ -44,13 +44,16 @@ function generateTrials(planId: string, costWeight = 0.3): Trial[] {
   const costShift = Math.max(0, (costWeight - 0.3) / 0.7); // 0 for balanced, 1 for budget
   const isExpensivePlan = planId === "planC";
   const isCheapPlan = planId === "planA";
+  // Budget shifts:
+  // - Plan A (cheap): quality barely drops, cost drops a lot (NLI → more string match)
+  // - Plan C (expensive): quality drops significantly (skip expensive backends), cost stays high (structural cost)
   const cfg = {
-    q0: baseCfg.q0 - costShift * (isCheapPlan ? 0.04 : isExpensivePlan ? 0.10 : 0.06),
-    qT: baseCfg.qT - costShift * (isCheapPlan ? 0.05 : isExpensivePlan ? 0.12 : 0.08),
+    q0: baseCfg.q0 - costShift * (isCheapPlan ? 0.03 : isExpensivePlan ? 0.15 : 0.08),
+    qT: baseCfg.qT - costShift * (isCheapPlan ? 0.04 : isExpensivePlan ? 0.18 : 0.10),
     l0: baseCfg.l0 * (1 - costShift * 0.2),
     lT: baseCfg.lT * (1 - costShift * 0.3),
     c0: baseCfg.c0 * (1 - costShift * 0.15),
-    cT: baseCfg.cT * (1 - costShift * (isCheapPlan ? 0.50 : isExpensivePlan ? 0.15 : 0.35)),
+    cT: baseCfg.cT * (1 - costShift * (isCheapPlan ? 0.55 : isExpensivePlan ? 0.10 : 0.30)),
   };
 
   const ops = plan.nodes.filter(n => !NON_ROUTABLE_OPS.has(n.label) && OPERATOR_ROUTERS[n.label]);
