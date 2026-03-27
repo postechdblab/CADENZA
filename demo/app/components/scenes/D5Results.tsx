@@ -13,17 +13,17 @@ const fade = (delay: number) => ({
 
 // Mock execution results per method — 100 products (10K pairs)
 const EXEC_RESULTS: Record<string, { quality: number; latency: string; cost: string }> = {
-  planA: { quality: 0.75, latency: "8s",  cost: "$1.20" },
-  planB: { quality: 0.82, latency: "12s", cost: "$2.80" },
-  planC: { quality: 0.89, latency: "18s", cost: "$5.50" },
+  planA: { quality: 0.75, latency: "12s", cost: "$2" },
+  planB: { quality: 0.82, latency: "15s", cost: "$3" },
+  planC: { quality: 0.89, latency: "20s", cost: "$6" },
 };
 
 // Baseline results (single operator, no decomposition) — 100×100 = 10K pairs
 const BASELINE_RESULTS: Record<string, { quality: number; latency: string; cost: string; label: string }> = {
-  "LLM-based":                { quality: 0.90, latency: "58s",  cost: "$100",  label: "LLM-based" },
-  "Embedding-based":          { quality: 0.55, latency: "2s",   cost: "$0.50", label: "Embedding-based" },
-  "LLM-Cascades":             { quality: 0.88, latency: "35s",  cost: "$42",   label: "LLM-Cascades" },
-  "LLM-Embedding-Cascades":   { quality: 0.84, latency: "18s",  cost: "$15",   label: "LLM-Embedding-Cascades" },
+  "LLM-based":                { quality: 0.90, latency: "~400s", cost: "$100",  label: "LLM-based" },
+  "Embedding-based":          { quality: 0.55, latency: "3s",    cost: "$0.50", label: "Embedding-based" },
+  "LLM-Cascades":             { quality: 0.88, latency: "~200s", cost: "$45",   label: "LLM-Cascades" },
+  "LLM-Embedding-Cascades":   { quality: 0.84, latency: "~90s",  cost: "$22",   label: "LLM-Embedding-Cascades" },
 };
 
 const MATCHED_RESULTS = [
