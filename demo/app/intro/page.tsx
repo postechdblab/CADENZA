@@ -19,7 +19,11 @@ const slideVariants = {
 };
 
 // Sub-step config per scene (0 = no sub-pages)
-const SUB_STEPS: Record<number, number> = { 0: 3 }; // Scene 0 (SemQuery) has 3 sub-pages
+// Sub-step config per scene
+const SUB_STEPS: Record<number, number> = {
+  0: 3, // SemQuery: multimodal → pipelines → semantic ops
+  1: 4, // Monolithic: empty → LLM → Embedding → Cascades
+};
 
 export default function IntroPage() {
   const [step, setStep] = useState(0);
