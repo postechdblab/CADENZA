@@ -54,7 +54,7 @@ export default function I0SemQuery() {
                     <span className="text-sm text-gray-600 truncate">{ex}</span>
                   </div>
                 ))}
-                <div className="text-xl text-gray-300 text-center leading-none py-1">⋮</div>
+                <div className="text-xl text-gray-600 text-center leading-none py-1">⋮</div>
               </div>
             </div>
           ))}
