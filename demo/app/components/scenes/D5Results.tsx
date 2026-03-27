@@ -45,11 +45,23 @@ const EMB_CASC_LLM_RATIO = 0.65;
 const embCascCost = embCost + N_PAIRS * EMB_CASC_LLM_RATIO * LLM_COST_PER_PAIR;
 const embCascTime = embTime + N_PAIRS * EMB_CASC_LLM_RATIO / LLM_THROUGHPUT;
 
+// CADENZA plans: mostly local models + routing, minimal LLM fallback
+// Calculated from base measurements + routing ratios
+const CADENZA_A_LLM_RATIO = 0.03; // NLI: 85% string match, 12% DeBERTa, 3% LLM
+const CADENZA_B_LLM_RATIO = 0.05; // TextSim: 80% TF-IDF, 15% CrossEncoder, 5% LLM
+const CADENZA_C_LLM_RATIO = 0.07; // TxtImgSim: 75% CLIP, 18% SigLIP, 7% LLM
+
+const cadenzaACost = N_PRODUCTS * 0.00025 + N_PAIRS * (0.12*0.001 + CADENZA_A_LLM_RATIO * LLM_COST_PER_PAIR);
+const cadenzaATime = 12 + N_PAIRS * CADENZA_A_LLM_RATIO / LLM_THROUGHPUT; // 12s local + LLM calls
+const cadenzaBCost = N_PRODUCTS * 0.00025 + N_PAIRS * (0.15*0.001 + CADENZA_B_LLM_RATIO * LLM_COST_PER_PAIR);
+const cadenzaBTime = 22 + N_PAIRS * CADENZA_B_LLM_RATIO / LLM_THROUGHPUT;
+const cadenzaCCost = N_PRODUCTS * 0.00075 + N_PAIRS * (0.18*0.002 + CADENZA_C_LLM_RATIO * LLM_COST_PER_PAIR);
+const cadenzaCTime = 34 + N_PAIRS * CADENZA_C_LLM_RATIO / LLM_THROUGHPUT;
+
 const EXEC_RESULTS: Record<string, { quality: number; latency: string; cost: string }> = {
-  // CADENZA plans: mostly local models + routing, minimal LLM
-  planA: { quality: 0.75, latency: "18s",  cost: "$0.35" },  // NER(regex)+Cap(BLIP local)+NLI(mostly string match)
-  planB: { quality: 0.82, latency: "22s",  cost: "$0.28" },  // NER(regex)+OCR(Tesseract)+TextSim(local)
-  planC: { quality: 0.89, latency: "30s",  cost: "$0.85" },  // NER(regex)+ObjDet(YOLO)+CrossModal(CLIP+~5% LLM)
+  planA: { quality: 0.75, latency: fmtTime(cadenzaATime), cost: fmt$(cadenzaACost) },
+  planB: { quality: 0.82, latency: fmtTime(cadenzaBTime), cost: fmt$(cadenzaBCost) },
+  planC: { quality: 0.89, latency: fmtTime(cadenzaCTime), cost: fmt$(cadenzaCCost) },
 };
 
 const BASELINE_RESULTS: Record<string, { quality: number; latency: string; cost: string; label: string }> = {
