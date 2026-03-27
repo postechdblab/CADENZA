@@ -16,15 +16,15 @@ For example, a single SemJoin can match product descriptions with product photos
 
 [I-1: Monolithic Execution]
 
-Existing engines treat semantic operators as a black box — one fixed backend processes every input pair.
+Existing engines treat semantic operators as monolithic executions — processing every input tuple through a fixed, general-purpose backend.
 
-LLM-based: feed every pair to GPT-4.1. Quality is high at 0.90, but it costs $11.36 and takes nearly 100 minutes for just 10,000 pairs.
+LLM-based: GPT-4.1 per pair. Quality 0.90, but $11 and 98 minutes for 10,000 pairs.
 
-Embedding-based: encode everything with CLIP and compare by cosine similarity. Fast and cheap, but embeddings can't isolate brand-specific signals — quality drops to 0.55.
+Embedding-based: CLIP similarity. Fast and cheap, but too coarse to isolate brand signals — quality 0.55.
 
-Cascades: combine both — use embeddings to pre-filter, then LLM for uncertain pairs. Better, but still fundamentally limited — CLIP can't distinguish brands, so most pairs still fall through to the LLM.
+Cascades: embed first, LLM for uncertain pairs. But CLIP can't distinguish brands, so most still go to the LLM.
 
-No matter the backend, the approach is the same: treat the entire intent as one indivisible unit. The root cause is that these engines never look inside the intent to find more efficient, specialized strategies.
+The root cause: these engines never decompose the intent into specialized sub-tasks.
 
 [I-2: Key Insight — Decompose]
 
