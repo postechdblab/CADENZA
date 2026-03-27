@@ -25,11 +25,11 @@ const ECOMM_DATASET: DatasetDef = {
     id: "ecomm", name: "E-Commerce Fashion", active: true,
     desc: "Myntra product catalog — images, descriptions, structured attributes",
     tables: [
-      { name: "StyleDetails", rows: "5,000", modality: "Text", columns: [
+      { name: "StyleDetails", rows: "500", modality: "Text", columns: [
         { name: "id", type: "NUM" }, { name: "productDisplayName", type: "TEXT" }, { name: "brandName", type: "TEXT" },
         { name: "articleType", type: "TEXT" }, { name: "baseColour", type: "TEXT" }, { name: "price", type: "NUM" }, { name: "productDescriptors", type: "TEXT" },
       ]},
-      { name: "ImageMapping", rows: "5,000", modality: "Image", columns: [
+      { name: "ImageMapping", rows: "500", modality: "Image", columns: [
         { name: "id", type: "NUM" }, { name: "filename", type: "TEXT" }, { name: "images", type: "IMAGE" },
       ]},
     ],
@@ -190,7 +190,7 @@ export default function D1Data({ onNext }: { onNext?: () => void }) {
       }
       else if (step.field.includes("_csv")) {
         const ti = parseInt(step.field.split("_")[0].replace("table", ""));
-        setNewTables(prev => { const u = [...prev]; u[ti].csvFile = step.value; u[ti].rowCount = ti === 0 ? 5000 : 5000; return u; });
+        setNewTables(prev => { const u = [...prev]; u[ti].csvFile = step.value; u[ti].rowCount = ti === 0 ? 500 : 500; return u; });
       }
       setAutoFillIdx(prev => prev + 1);
     }, 120);
@@ -504,7 +504,7 @@ export default function D1Data({ onNext }: { onNext?: () => void }) {
                               if (file) {
                                 const updated = [...newTables];
                                 updated[ti].csvFile = file.name;
-                                updated[ti].rowCount = Math.floor(Math.random() * 5000) + 500;
+                                updated[ti].rowCount = Math.floor(Math.random() * 500) + 500;
                                 setNewTables(updated);
                               }
                             }} />

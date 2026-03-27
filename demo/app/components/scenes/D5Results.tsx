@@ -13,17 +13,17 @@ const fade = (delay: number) => ({
 
 // Mock execution results per method
 const EXEC_RESULTS: Record<string, { quality: number; latency: string; cost: string }> = {
-  planA: { quality: 0.75, latency: "15s", cost: "$0.30" },
-  planB: { quality: 0.82, latency: "25s", cost: "$0.55" },
-  planC: { quality: 0.89, latency: "42s", cost: "$0.95" },
+  planA: { quality: 0.75, latency: "2s", cost: "$0.03" },
+  planB: { quality: 0.82, latency: "3s", cost: "$0.06" },
+  planC: { quality: 0.89, latency: "5s", cost: "$0.10" },
 };
 
-// Baseline results (single operator, no decomposition)
+// Baseline results (single operator, no decomposition) — 500 products
 const BASELINE_RESULTS: Record<string, { quality: number; latency: string; cost: string; label: string }> = {
-  "LLM-based":                { quality: 0.90, latency: "320s", cost: "$12.50", label: "LLM-based" },
-  "Embedding-based":          { quality: 0.55, latency: "8s",   cost: "$0.08",  label: "Embedding-based" },
-  "LLM-Cascades":             { quality: 0.88, latency: "185s", cost: "$5.20",  label: "LLM-Cascades" },
-  "LLM-Embedding-Cascades":   { quality: 0.84, latency: "95s",  cost: "$2.80",  label: "LLM-Embedding-Cascades" },
+  "LLM-based":                { quality: 0.90, latency: "32s", cost: "$1.25", label: "LLM-based" },
+  "Embedding-based":          { quality: 0.55, latency: "1s",  cost: "$0.01", label: "Embedding-based" },
+  "LLM-Cascades":             { quality: 0.88, latency: "19s", cost: "$0.52", label: "LLM-Cascades" },
+  "LLM-Embedding-Cascades":   { quality: 0.84, latency: "10s", cost: "$0.28", label: "LLM-Embedding-Cascades" },
 };
 
 const MATCHED_RESULTS = [
@@ -92,7 +92,7 @@ export default function D5Results({ onGoTo }: { onNext?: () => void; onGoTo?: (s
           <motion.div className="rounded-xl border border-gray-200 bg-gray-50 p-4 space-y-2"
             initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
             <div className="flex items-center justify-between text-sm text-gray-600">
-              <span>Executing {winner?.name || "Plan C"} on 5,000 products...</span>
+              <span>Executing {winner?.name || "Plan C"} on 500 products...</span>
               <span className="font-mono">{progress}%</span>
             </div>
             <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
@@ -114,8 +114,8 @@ export default function D5Results({ onGoTo }: { onNext?: () => void; onGoTo?: (s
             <div className="grid grid-cols-3 gap-4">
               {[
                 { label: "Quality (F1)", value: String(winnerResult.quality), color: "#34c759" },
-                { label: "Latency (5K)", value: winnerResult.latency, color: "#0071e3" },
-                { label: "Cost (5K)", value: winnerResult.cost, color: "#bf5af2" },
+                { label: "Latency (500)", value: winnerResult.latency, color: "#0071e3" },
+                { label: "Cost (500)", value: winnerResult.cost, color: "#bf5af2" },
               ].map(m => (
                 <div key={m.label} className="text-center">
                   <div className="text-3xl font-bold font-mono" style={{ color: m.color }}>{m.value}</div>
@@ -163,7 +163,7 @@ export default function D5Results({ onGoTo }: { onNext?: () => void; onGoTo?: (s
           {/* Comparison table — grows as baselines complete */}
           {(baselinesDone.length > 0 || baselinesRunning) && (
             <motion.div {...fade(0)} className="rounded-xl border border-gray-200 bg-gray-50/50 p-4">
-              <div className="text-sm font-semibold text-gray-700 mb-3">Comparison — 5,000 Products</div>
+              <div className="text-sm font-semibold text-gray-700 mb-3">Comparison — 500 Products</div>
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-gray-200">
