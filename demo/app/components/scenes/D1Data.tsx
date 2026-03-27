@@ -25,11 +25,11 @@ const ECOMM_DATASET: DatasetDef = {
     id: "ecomm", name: "E-Commerce Fashion", active: true,
     desc: "Myntra product catalog — images, descriptions, structured attributes",
     tables: [
-      { name: "StyleDetails", rows: "500", modality: "Text", columns: [
+      { name: "StyleDetails", rows: "100", modality: "Text", columns: [
         { name: "id", type: "NUM" }, { name: "productDisplayName", type: "TEXT" }, { name: "brandName", type: "TEXT" },
         { name: "articleType", type: "TEXT" }, { name: "baseColour", type: "TEXT" }, { name: "price", type: "NUM" }, { name: "productDescriptors", type: "TEXT" },
       ]},
-      { name: "ImageMapping", rows: "500", modality: "Image", columns: [
+      { name: "ImageMapping", rows: "100", modality: "Image", columns: [
         { name: "id", type: "NUM" }, { name: "filename", type: "TEXT" }, { name: "images", type: "IMAGE" },
       ]},
     ],

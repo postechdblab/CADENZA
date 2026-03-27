@@ -66,7 +66,7 @@ export default function D1DataQuery({ onNext }: { onNext?: () => void }) {
 
         {/* Data Explorer */}
         <motion.div {...fade(0.05)} className="rounded-xl border border-gray-200 bg-gray-50/80 p-4">
-          <div className="text-xs uppercase tracking-wider text-gray-500 mb-3">E-Commerce Fashion Dataset — 500 products</div>
+          <div className="text-xs uppercase tracking-wider text-gray-500 mb-3">E-Commerce Fashion Dataset — 100 products</div>
           <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-9 gap-2">
             {SAMPLE_PRODUCTS.map((p, i) => (
               <motion.div key={p.id}
