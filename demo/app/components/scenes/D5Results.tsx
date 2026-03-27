@@ -11,64 +11,117 @@ const fade = (delay: number) => ({
   transition: { delay, type: "spring" as const, stiffness: 300, damping: 30 },
 });
 
-// ── Base measurements (GPT-4.1 + image low-res, 20 parallel, Azure) ──────────
-// Measured 2026-03-27 with FULL HTML productDescriptors + image (detail=low):
-//   LLM call: avg 556 input tokens, 3 output tokens, ~$0.001136/pair, 1.7 calls/sec
-//   Embedding call: avg 47 tokens, ~$0.000001/call, 20.4 calls/sec
+// ══════════════════════════════════════════════════════════════════════════════
+// COST MODEL — all values computed from base measurements + routing ratios
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ── Base measurements (Azure, 2026-03-27) ────────────────────────────────────
 const N_PRODUCTS = 100;
 const N_PAIRS = N_PRODUCTS * N_PRODUCTS; // 10,000
-const LLM_COST_PER_PAIR = 0.001136;     // GPT-4.1: 556 in × $2/1M + 3 out × $8/1M
-const LLM_THROUGHPUT = 1.7;             // calls/sec @ 20 parallel
+
+const LLM_COST_PER_PAIR = 0.001136;     // GPT-4.1: 556 in × $2/1M + 3 out × $8/1M (full HTML + image low)
+const LLM_THROUGHPUT = 1.7;             // calls/sec @ 20 parallel (measured)
+const LLM_QUALITY = 0.95;              // per-call quality when LLM handles it
+
 const EMB_COST_PER_CALL = 0.000001;     // text-embedding-3-small
 const EMB_THROUGHPUT = 20.4;            // calls/sec @ 20 parallel
 
-// ── Baseline calculations ────────────────────────────────────────────────────
-function fmt$(v: number) { return v < 0.01 ? `$${v.toFixed(4)}` : v < 1 ? `$${v.toFixed(2)}` : `$${v.toFixed(2)}`; }
-function fmtTime(s: number) { return s >= 120 ? `~${Math.round(s/60)}min` : `${Math.round(s)}s`; }
+const GPU_COST_PER_SEC = 0.1 / 3600;   // $0.1/hour GPU assumption
 
-// LLM-based: 100% GPT-4.1 on all pairs
+// ── Per-backend specs: { throughput (calls/sec), cost/call ($), quality } ─────
+const BACKENDS: Record<string, { tp: number; cost: number; q: number }> = {
+  regex:      { tp: 100000, cost: 0,                              q: 0.80 },
+  bert_ner:   { tp: 3000,   cost: (1/3000) * GPU_COST_PER_SEC,   q: 0.92 },
+  blip2:      { tp: 8,      cost: (1/8) * GPU_COST_PER_SEC,      q: 0.85 },
+  tesseract:  { tp: 5,      cost: 0,                              q: 0.70 },
+  easyocr:    { tp: 7,      cost: (1/7) * GPU_COST_PER_SEC,      q: 0.88 },
+  yolo:       { tp: 200,    cost: (1/200) * GPU_COST_PER_SEC,     q: 0.82 },
+  gdino:      { tp: 30,     cost: (1/30) * GPU_COST_PER_SEC,      q: 0.93 },
+  deberta:    { tp: 1500,   cost: (1/1500) * GPU_COST_PER_SEC,    q: 0.90 },
+  str_match:  { tp: 500000, cost: 0,                              q: 0.75 },
+  tfidf:      { tp: 50000,  cost: 0,                              q: 0.72 },
+  crossenc:   { tp: 1000,   cost: (1/1000) * GPU_COST_PER_SEC,    q: 0.88 },
+  clip_cos:   { tp: 5000,   cost: (1/5000) * GPU_COST_PER_SEC,    q: 0.80 },
+  siglip:     { tp: 800,    cost: (1/800) * GPU_COST_PER_SEC,     q: 0.90 },
+  llm:        { tp: LLM_THROUGHPUT, cost: LLM_COST_PER_PAIR,      q: LLM_QUALITY },
+};
+
+// ── Operator routing specs ───────────────────────────────────────────────────
+// Each operator: { count: number of calls, routing: [{ backend, ratio }] }
+type OpSpec = { count: number; routing: { backend: string; ratio: number }[] };
+
+function calcOp(spec: OpSpec) {
+  let cost = 0, time = 0, qualWeighted = 0;
+  for (const r of spec.routing) {
+    const b = BACKENDS[r.backend];
+    const calls = spec.count * r.ratio;
+    cost += calls * b.cost;
+    time += calls / b.tp;
+    qualWeighted += r.ratio * b.q;
+  }
+  return { cost, time, quality: qualWeighted };
+}
+
+function calcPlan(ops: OpSpec[]) {
+  let totalCost = 0, totalTime = 0;
+  const qualities: number[] = [];
+  for (const op of ops) {
+    const r = calcOp(op);
+    totalCost += r.cost;
+    totalTime += r.time;
+    qualities.push(r.quality);
+  }
+  // Plan quality = geometric mean of per-operator qualities
+  const avgQ = Math.pow(qualities.reduce((a, b) => a * b, 1), 1 / qualities.length);
+  return { cost: totalCost, time: totalTime, quality: avgQ };
+}
+
+function fmt$(v: number) { return v < 0.01 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`; }
+function fmtTime(s: number) { return s >= 120 ? `~${Math.round(s / 60)}min` : `${Math.round(s)}s`; }
+
+// ── Plan A: Caption + NER + NLI ──────────────────────────────────────────────
+const planAOps: OpSpec[] = [
+  { count: N_PRODUCTS, routing: [{ backend: "regex", ratio: 0.90 }, { backend: "bert_ner", ratio: 0.08 }, { backend: "llm", ratio: 0.02 }] },
+  { count: N_PRODUCTS, routing: [{ backend: "blip2", ratio: 0.80 }, { backend: "llm", ratio: 0.20 }] },
+  { count: N_PAIRS,    routing: [{ backend: "str_match", ratio: 0.85 }, { backend: "deberta", ratio: 0.12 }, { backend: "llm", ratio: 0.03 }] },
+];
+const planA = calcPlan(planAOps);
+
+// ── Plan B: OCR + NER + TextSim ──────────────────────────────────────────────
+const planBOps: OpSpec[] = [
+  { count: N_PRODUCTS, routing: [{ backend: "regex", ratio: 0.90 }, { backend: "bert_ner", ratio: 0.08 }, { backend: "llm", ratio: 0.02 }] },
+  { count: N_PRODUCTS, routing: [{ backend: "tesseract", ratio: 0.70 }, { backend: "easyocr", ratio: 0.22 }, { backend: "llm", ratio: 0.08 }] },
+  { count: N_PAIRS,    routing: [{ backend: "tfidf", ratio: 0.80 }, { backend: "crossenc", ratio: 0.15 }, { backend: "llm", ratio: 0.05 }] },
+];
+const planB = calcPlan(planBOps);
+
+// ── Plan C: ObjDetect + NER + TxtImgSim ──────────────────────────────────────
+const planCOps: OpSpec[] = [
+  { count: N_PRODUCTS, routing: [{ backend: "regex", ratio: 0.90 }, { backend: "bert_ner", ratio: 0.08 }, { backend: "llm", ratio: 0.02 }] },
+  { count: N_PRODUCTS, routing: [{ backend: "yolo", ratio: 0.85 }, { backend: "gdino", ratio: 0.12 }, { backend: "llm", ratio: 0.03 }] },
+  { count: N_PAIRS,    routing: [{ backend: "clip_cos", ratio: 0.75 }, { backend: "siglip", ratio: 0.18 }, { backend: "llm", ratio: 0.07 }] },
+];
+const planC = calcPlan(planCOps);
+
+// ── Baseline calculations ────────────────────────────────────────────────────
 const llmCost = N_PAIRS * LLM_COST_PER_PAIR;
 const llmTime = N_PAIRS / LLM_THROUGHPUT;
 
-// Embedding-based: embed N_PRODUCTS texts + N_PRODUCTS images, cosine free
 const embCost = N_PRODUCTS * 2 * EMB_COST_PER_CALL;
-const embTime = N_PRODUCTS * 2 / EMB_THROUGHPUT + 0.5; // + cosine
+const embTime = N_PRODUCTS * 2 / EMB_THROUGHPUT + 0.5;
 
-// LLM-Cascades: quick LLM (text-only, 50% cost) on all → 40% full LLM
-const CASCADE_FULL_RATIO = 0.40;
-const cascCost = N_PAIRS * LLM_COST_PER_PAIR * 0.5 + N_PAIRS * CASCADE_FULL_RATIO * LLM_COST_PER_PAIR;
-const cascTime = N_PAIRS / LLM_THROUGHPUT * 0.5 + N_PAIRS * CASCADE_FULL_RATIO / LLM_THROUGHPUT;
+// LLM-Cascades: quick text-only LLM (~48% cost, faster) on all → 40% full LLM
+const cascCost = N_PAIRS * LLM_COST_PER_PAIR * 0.48 + N_PAIRS * 0.40 * LLM_COST_PER_PAIR;
+const cascTime = N_PAIRS / (LLM_THROUGHPUT * 1.8) + N_PAIRS * 0.40 / LLM_THROUGHPUT; // text-only is 1.8× faster
 
-// LLM-Embedding-Cascades: embed all → CLIP filter → but CLIP can't isolate brands well
-// Most pairs have ambiguous cosine scores → 65% still need LLM verification
-const EMB_CASC_LLM_RATIO = 0.65;
-const embCascCost = embCost + N_PAIRS * EMB_CASC_LLM_RATIO * LLM_COST_PER_PAIR;
-const embCascTime = embTime + N_PAIRS * EMB_CASC_LLM_RATIO / LLM_THROUGHPUT;
-
-// ── CADENZA plans: GPU local models ($0.1/hr) + LLM routing ──────────────────
-// GPU throughput (batched): BERT 3K/s, BLIP-2 8/s, YOLO 200/s, DeBERTa 1.5K/s,
-//   CrossEncoder 1K/s, CLIP 5K/s, SigLIP 800/s, Tesseract 5/s, EasyOCR 7/s
-const GPU_COST_PER_SEC = 0.1 / 3600;
-
-// Plan A: NER(90%regex+8%BERT+2%LLM) + ImgCap(80%BLIP+20%LLM) + NLI(85%str+12%DeBERTa+3%LLM)
-const aTime = 1.2 + (N_PRODUCTS*0.80/8 + N_PRODUCTS*0.20/LLM_THROUGHPUT) + (N_PAIRS*0.12/1500 + N_PAIRS*0.03/LLM_THROUGHPUT);
-const aCost = N_PRODUCTS*0.02*LLM_COST_PER_PAIR + N_PRODUCTS*0.80*(1/8)*GPU_COST_PER_SEC + N_PRODUCTS*0.20*LLM_COST_PER_PAIR
-  + N_PAIRS*0.12*(1/1500)*GPU_COST_PER_SEC + N_PAIRS*0.03*LLM_COST_PER_PAIR;
-
-// Plan B: NER + OCR(70%Tesseract+22%EasyOCR+8%LLM) + TextSim(80%TF-IDF+15%CrossEnc+5%LLM)
-const bTime = 1.2 + (N_PRODUCTS*0.70/5 + N_PRODUCTS*0.22/7 + N_PRODUCTS*0.08/LLM_THROUGHPUT) + (N_PAIRS*0.15/1000 + N_PAIRS*0.05/LLM_THROUGHPUT);
-const bCost = N_PRODUCTS*0.02*LLM_COST_PER_PAIR + N_PRODUCTS*0.22*(1/7)*GPU_COST_PER_SEC + N_PRODUCTS*0.08*LLM_COST_PER_PAIR
-  + N_PAIRS*0.15*(1/1000)*GPU_COST_PER_SEC + N_PAIRS*0.05*LLM_COST_PER_PAIR;
-
-// Plan C: NER + ObjDetect(85%YOLO+12%GDINO+3%LLM) + TxtImgSim(75%CLIP+18%SigLIP+7%LLM)
-const cTime = 1.2 + (N_PRODUCTS*0.85/200 + N_PRODUCTS*0.12/30 + N_PRODUCTS*0.03/LLM_THROUGHPUT) + (N_PAIRS*0.75/5000 + N_PAIRS*0.18/800 + N_PAIRS*0.07/LLM_THROUGHPUT);
-const cCost = N_PRODUCTS*0.02*LLM_COST_PER_PAIR + N_PRODUCTS*0.85*(1/200)*GPU_COST_PER_SEC + N_PRODUCTS*0.12*(1/30)*GPU_COST_PER_SEC + N_PRODUCTS*0.03*LLM_COST_PER_PAIR
-  + N_PAIRS*0.75*(1/5000)*GPU_COST_PER_SEC + N_PAIRS*0.18*(1/800)*GPU_COST_PER_SEC + N_PAIRS*0.07*LLM_COST_PER_PAIR;
+// LLM-Embedding-Cascades: embed all → CLIP can't isolate brands → 65% LLM
+const embCascCost = embCost + N_PAIRS * 0.65 * LLM_COST_PER_PAIR;
+const embCascTime = embTime + N_PAIRS * 0.65 / LLM_THROUGHPUT;
 
 const EXEC_RESULTS: Record<string, { quality: number; latency: string; cost: string }> = {
-  planA: { quality: 0.75, latency: fmtTime(aTime), cost: fmt$(aCost) },
-  planB: { quality: 0.82, latency: fmtTime(bTime), cost: fmt$(bCost) },
-  planC: { quality: 0.89, latency: fmtTime(cTime), cost: fmt$(cCost) },
+  planA: { quality: +planA.quality.toFixed(2), latency: fmtTime(planA.time), cost: fmt$(planA.cost) },
+  planB: { quality: +planB.quality.toFixed(2), latency: fmtTime(planB.time), cost: fmt$(planB.cost) },
+  planC: { quality: +planC.quality.toFixed(2), latency: fmtTime(planC.time), cost: fmt$(planC.cost) },
 };
 
 const BASELINE_RESULTS: Record<string, { quality: number; latency: string; cost: string; label: string }> = {
