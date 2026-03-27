@@ -26,7 +26,7 @@ export default function I0SemQuery() {
   const [transformed, setTransformed] = useState(false);
 
   return (
-    <div className="flex flex-col items-center justify-start h-full px-6 pt-6">
+    <div className="flex flex-col items-center justify-center h-full px-6">
       <div className="max-w-5xl w-full space-y-3">
         <motion.div className="text-center space-y-3" {...fade(0)}>
           <h1 className="text-4xl font-bold tracking-tight text-gray-900">
