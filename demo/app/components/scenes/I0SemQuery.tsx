@@ -88,7 +88,7 @@ export default function I0SemQuery() {
                     <td className="px-3 py-1.5 text-gray-400">{r.id}</td>
                     <td className="px-3 py-1.5">
                       <img src={`/images/${r.file.replace(".jpg", "")}.jpg`} alt={r.file}
-                        className="w-8 h-8 rounded object-cover border border-gray-200 inline-block" />
+                        className="w-7 h-7 rounded object-cover border border-gray-200 inline-block" />
                     </td>
                     <td className="px-3 py-1.5 text-gray-500">{r.file}</td>
                   </tr>
