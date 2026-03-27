@@ -43,8 +43,7 @@ export default function I0SemQuery() {
               <svg className="w-4 h-4 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M4 7v10c0 2 3 4 8 4s8-2 8-4V7M4 7c0 2 3 4 8 4s8-2 8-4M4 7c0-2 3-4 8-4s8 2 8 4" />
               </svg>
-              <span className="text-sm font-semibold text-blue-700">Database A</span>
-              <span className="text-xs text-blue-500 font-mono ml-auto">StyleDetails</span>
+              <span className="text-sm font-semibold text-blue-700">Product Descriptions</span>
             </div>
             <table className="w-full text-xs">
               <thead>
@@ -75,8 +74,7 @@ export default function I0SemQuery() {
               <svg className="w-4 h-4 text-purple-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M4 7v10c0 2 3 4 8 4s8-2 8-4V7M4 7c0 2 3 4 8 4s8-2 8-4M4 7c0-2 3-4 8-4s8 2 8 4" />
               </svg>
-              <span className="text-sm font-semibold text-purple-700">Database B</span>
-              <span className="text-xs text-purple-500 font-mono ml-auto">ImageMapping</span>
+              <span className="text-sm font-semibold text-purple-700">Product Images</span>
             </div>
             <table className="w-full text-xs">
               <thead>
