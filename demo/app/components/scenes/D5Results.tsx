@@ -11,19 +11,51 @@ const fade = (delay: number) => ({
   transition: { delay, type: "spring" as const, stiffness: 300, damping: 30 },
 });
 
-// Mock execution results per method — 100 products (10K pairs)
+// ── Base measurements (GPT-4.1 + image low-res, 20 parallel, Azure) ──────────
+// Measured 2026-03-27:
+//   LLM call: avg 199 input tokens, 3 output tokens, ~$0.000422/pair, 1.7 calls/sec
+//   Embedding call: avg 47 tokens, ~$0.000001/call, 20.4 calls/sec
+const N_PRODUCTS = 100;
+const N_PAIRS = N_PRODUCTS * N_PRODUCTS; // 10,000
+const LLM_COST_PER_PAIR = 0.000422;     // GPT-4.1: 199 in × $2/1M + 3 out × $8/1M
+const LLM_THROUGHPUT = 1.7;             // calls/sec @ 20 parallel
+const EMB_COST_PER_CALL = 0.000001;     // text-embedding-3-small
+const EMB_THROUGHPUT = 20.4;            // calls/sec @ 20 parallel
+
+// ── Baseline calculations ────────────────────────────────────────────────────
+function fmt$(v: number) { return v < 0.01 ? `$${v.toFixed(4)}` : v < 1 ? `$${v.toFixed(2)}` : `$${v.toFixed(2)}`; }
+function fmtTime(s: number) { return s >= 120 ? `~${Math.round(s/60)}min` : `${Math.round(s)}s`; }
+
+// LLM-based: 100% GPT-4.1 on all pairs
+const llmCost = N_PAIRS * LLM_COST_PER_PAIR;
+const llmTime = N_PAIRS / LLM_THROUGHPUT;
+
+// Embedding-based: embed N_PRODUCTS texts + N_PRODUCTS images, cosine free
+const embCost = N_PRODUCTS * 2 * EMB_COST_PER_CALL;
+const embTime = N_PRODUCTS * 2 / EMB_THROUGHPUT + 0.5; // + cosine
+
+// LLM-Cascades: quick LLM (text-only, 50% cost) on all → 40% full LLM
+const CASCADE_FULL_RATIO = 0.40;
+const cascCost = N_PAIRS * LLM_COST_PER_PAIR * 0.5 + N_PAIRS * CASCADE_FULL_RATIO * LLM_COST_PER_PAIR;
+const cascTime = N_PAIRS / LLM_THROUGHPUT * 0.5 + N_PAIRS * CASCADE_FULL_RATIO / LLM_THROUGHPUT;
+
+// LLM-Embedding-Cascades: embed all → CLIP filter → 15% LLM fallback
+const EMB_CASC_LLM_RATIO = 0.15;
+const embCascCost = embCost + N_PAIRS * EMB_CASC_LLM_RATIO * LLM_COST_PER_PAIR;
+const embCascTime = embTime + N_PAIRS * EMB_CASC_LLM_RATIO / LLM_THROUGHPUT;
+
 const EXEC_RESULTS: Record<string, { quality: number; latency: string; cost: string }> = {
-  planA: { quality: 0.75, latency: "11s", cost: "$1.85" },
-  planB: { quality: 0.82, latency: "14s", cost: "$3.20" },
-  planC: { quality: 0.89, latency: "19s", cost: "$5.70" },
+  // CADENZA plans: mostly local models + routing, minimal LLM
+  planA: { quality: 0.75, latency: "18s",  cost: "$0.35" },  // NER(regex)+Cap(BLIP local)+NLI(mostly string match)
+  planB: { quality: 0.82, latency: "22s",  cost: "$0.28" },  // NER(regex)+OCR(Tesseract)+TextSim(local)
+  planC: { quality: 0.89, latency: "30s",  cost: "$0.85" },  // NER(regex)+ObjDet(YOLO)+CrossModal(CLIP+~5% LLM)
 };
 
-// Baseline results (single operator, no decomposition) — 100×100 = 10K pairs
 const BASELINE_RESULTS: Record<string, { quality: number; latency: string; cost: string; label: string }> = {
-  "LLM-based":                { quality: 0.90, latency: "~55min", cost: "$135.50", label: "LLM-based" },
-  "Embedding-based":          { quality: 0.55, latency: "3s",    cost: "$0.48",  label: "Embedding-based" },
-  "LLM-Cascades":             { quality: 0.88, latency: "~24min", cost: "$58.20", label: "LLM-Cascades" },
-  "LLM-Embedding-Cascades":   { quality: 0.84, latency: "~12min", cost: "$19.40", label: "LLM-Embedding-Cascades" },
+  "LLM-based":                { quality: 0.90, latency: fmtTime(llmTime),     cost: fmt$(llmCost),     label: "LLM-based" },
+  "Embedding-based":          { quality: 0.55, latency: fmtTime(embTime),     cost: fmt$(embCost),     label: "Embedding-based" },
+  "LLM-Cascades":             { quality: 0.88, latency: fmtTime(cascTime),    cost: fmt$(cascCost),    label: "LLM-Cascades" },
+  "LLM-Embedding-Cascades":   { quality: 0.84, latency: fmtTime(embCascTime), cost: fmt$(embCascCost), label: "LLM-Embedding-Cascades" },
 };
 
 const MATCHED_RESULTS = [

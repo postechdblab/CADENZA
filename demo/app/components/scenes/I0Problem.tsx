@@ -40,11 +40,11 @@ export default function I0Problem() {
               </div>
               <div>
                 <div className="text-xs text-gray-500">Cost (10K pairs)</div>
-                <div className="text-xl font-bold font-mono text-red-500">$135</div>
+                <div className="text-xl font-bold font-mono text-red-500">$4.22</div>
               </div>
               <div>
                 <div className="text-xs text-gray-500">Latency</div>
-                <div className="text-xl font-bold font-mono text-red-500">~55min</div>
+                <div className="text-xl font-bold font-mono text-red-500">~98min</div>
               </div>
             </div>
           </div>
@@ -65,11 +65,11 @@ export default function I0Problem() {
               </div>
               <div>
                 <div className="text-xs text-gray-500">Cost (10K pairs)</div>
-                <div className="text-xl font-bold font-mono text-emerald-500">$0.48</div>
+                <div className="text-xl font-bold font-mono text-emerald-500">$0.01</div>
               </div>
               <div>
                 <div className="text-xs text-gray-500">Latency</div>
-                <div className="text-xl font-bold font-mono text-emerald-500">3s</div>
+                <div className="text-xl font-bold font-mono text-emerald-500">10s</div>
               </div>
             </div>
           </div>
