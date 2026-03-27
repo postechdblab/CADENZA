@@ -178,7 +178,7 @@ export default function I0SemQuery() {
               </div>
 
               {/* User question → SQL */}
-              <div className="max-w-3xl mx-auto">
+              <div className="max-w-2xl mx-auto">
                 <AnimatePresence mode="wait">
                   {!sqlShown ? (
                     <motion.div key="q" className="flex items-start gap-4 cursor-pointer"
