@@ -58,7 +58,7 @@ export default function I0SemQuery() {
                 {TEXT_ROWS.map(r => (
                   <tr key={r.id} className="border-b border-gray-100">
                     <td className="px-3 py-1.5 text-gray-400">{r.id}</td>
-                    <td className="px-3 py-1.5 truncate max-w-0 text-gray-500">{r.content}</td>
+                    <td className="px-3 py-1.5 text-gray-500"><div className="line-clamp-2 text-[11px] leading-tight">{r.content}</div></td>
                   </tr>
                 ))}
               </tbody>
