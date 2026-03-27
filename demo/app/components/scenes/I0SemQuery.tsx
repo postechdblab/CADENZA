@@ -29,7 +29,7 @@ export default function I0SemQuery() {
 
   return (
     <div className="flex flex-col items-center justify-center h-full px-6">
-      <div className="max-w-5xl w-full space-y-6">
+      <div className="max-w-5xl w-full space-y-4">
         <motion.div className="text-center space-y-3" {...fade(0)}>
           <h1 className="text-4xl font-bold tracking-tight text-gray-900">
             Semantic Operators
@@ -69,7 +69,7 @@ export default function I0SemQuery() {
                 ))}
               </tbody>
             </table>
-            <div className="text-base text-gray-400 text-center py-1">⋮</div>
+            <div className="text-base text-gray-400 text-center py-0.5">⋮</div>
           </div>
 
           {/* Database B: Product Photos */}
@@ -101,7 +101,7 @@ export default function I0SemQuery() {
                 ))}
               </tbody>
             </table>
-            <div className="text-base text-gray-400 text-center py-1">⋮</div>
+            <div className="text-base text-gray-400 text-center py-0.5">⋮</div>
           </div>
         </motion.div>
 
