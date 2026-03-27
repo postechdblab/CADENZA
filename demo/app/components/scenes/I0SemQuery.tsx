@@ -26,8 +26,8 @@ export default function I0SemQuery() {
   const [transformed, setTransformed] = useState(false);
 
   return (
-    <div className="flex flex-col items-center justify-center h-full px-6">
-      <div className="max-w-5xl w-full space-y-4">
+    <div className="flex flex-col items-center justify-start h-full px-6 pt-6">
+      <div className="max-w-5xl w-full space-y-3">
         <motion.div className="text-center space-y-3" {...fade(0)}>
           <h1 className="text-4xl font-bold tracking-tight text-gray-900">
             Semantic Operators
@@ -38,7 +38,7 @@ export default function I0SemQuery() {
         </motion.div>
 
         {/* Two separate databases */}
-        <motion.div className="grid grid-cols-2 gap-6 max-w-4xl mx-auto" {...fade(0.1)}>
+        <motion.div className="grid grid-cols-2 gap-4 max-w-4xl mx-auto items-start" {...fade(0.1)}>
           {/* Database A: Product Descriptions */}
           <div className="rounded-xl border-2 border-blue-200 bg-white overflow-hidden shadow-sm">
             <div className="bg-blue-50 border-b border-blue-200 px-4 py-2 flex items-center gap-2">
