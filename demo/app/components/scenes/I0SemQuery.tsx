@@ -92,11 +92,11 @@ export default function I0SemQuery() {
                 <div className="pl-12">caption = captioner.generate(preprocess(img))</div>
                 <div className="pl-12">score = nli.predict([(caption, e[<span className="text-orange-300">0</span>]) <span className="text-blue-400">for</span> e <span className="text-blue-400">in</span> entities])</div>
                 <div className="pl-12"><span className="text-blue-400">if</span> <span className="text-blue-400">any</span>(s &gt; threshold <span className="text-blue-400">for</span> s <span className="text-blue-400">in</span> score):</div>
-                <div className="pl-16">results.append({<span className="text-yellow-300">&quot;desc&quot;</span>: desc, <span className="text-yellow-300">&quot;img&quot;</span>: img, ...})</div>
+                <div className="pl-16">results.append({`{`}<span className="text-yellow-300">&quot;desc&quot;</span>: desc, <span className="text-yellow-300">&quot;img&quot;</span>: img{`}`})</div>
                 <div className="pl-12"><span className="text-blue-400">else</span>:</div>
                 <div className="pl-16">ocr_text = ocr.readtext(img)</div>
                 <div className="pl-16"><span className="text-blue-400">if</span> fuzzy_match(ocr_text, entities) &gt; threshold:</div>
-                <div className="pl-20">results.append({...})</div>
+                <div className="pl-20">results.append({`{...}`})</div>
                 <div className="text-gray-600 mt-2"># 80+ lines · 4 models · GPU memory management · error handling · ...</div>
               </div>
               <div className="text-center text-base text-gray-600">
