@@ -18,14 +18,19 @@ const slideVariants = {
   exit: (direction: number) => ({ x: direction > 0 ? -80 : 80, opacity: 0 }),
 };
 
+// Sub-step config per scene (0 = no sub-pages)
+const SUB_STEPS: Record<number, number> = { 0: 3 }; // Scene 0 (SemQuery) has 3 sub-pages
+
 export default function IntroPage() {
   const [step, setStep] = useState(0);
   const [direction, setDirection] = useState(0);
+  const [subStep, setSubStep] = useState(0);
 
   const goTo = useCallback((n: number) => {
     if (n < 0 || n >= TOTAL) return;
     setDirection(n > step ? 1 : -1);
     setStep(n);
+    setSubStep(0); // reset sub-step on scene change
   }, [step]);
 
   useEffect(() => {
@@ -41,14 +46,15 @@ export default function IntroPage() {
 
   return (
     <div className="h-[100dvh] flex flex-col overflow-hidden">
-      <SceneNav scene={step} onSceneChange={goTo} mode="intro" total={TOTAL} />
+      <SceneNav scene={step} onSceneChange={goTo} mode="intro" total={TOTAL}
+        subSteps={SUB_STEPS[step]} currentSubStep={subStep} onSubStepChange={setSubStep} />
       <main className="flex-1 pt-12 overflow-auto">
         <AnimatePresence mode="wait" custom={direction}>
           <motion.div key={step} custom={direction} variants={slideVariants}
             initial="enter" animate="center" exit="exit"
             transition={{ type: "spring" as const, stiffness: 400, damping: 35, duration: 0.35 }}
             className="h-full">
-            <ActiveScene />
+            <ActiveScene subStep={subStep} onSubStepChange={setSubStep} />
           </motion.div>
         </AnimatePresence>
       </main>

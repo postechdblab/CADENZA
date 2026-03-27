@@ -31,8 +31,9 @@ const MODALITIES = [
   { icon: "📊", label: "Tables", examples: ["Sales", "Logs", "Sensors"] },
 ];
 
-export default function I0SemQuery() {
-  const [subStep, setSubStep] = useState(0);
+export default function I0SemQuery({ subStep: subStepProp, onSubStepChange }: { subStep?: number; onSubStepChange?: (n: number) => void }) {
+  const subStep = subStepProp ?? 0;
+  const setSubStep = onSubStepChange ?? (() => {});
   const [sqlShown, setSqlShown] = useState(false);
   const MAX_SUB = 2;
 
@@ -43,23 +44,22 @@ export default function I0SemQuery() {
         if (subStep < MAX_SUB) {
           e.stopImmediatePropagation();
           e.preventDefault();
-          setSubStep(s => s + 1);
+          setSubStep(subStep + 1);
           setSqlShown(false);
         }
-        // at last sub-page: don't capture → parent handles scene change
       }
       if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
         if (subStep > 0) {
           e.stopImmediatePropagation();
           e.preventDefault();
-          setSubStep(s => s - 1);
+          setSubStep(subStep - 1);
           setSqlShown(false);
         }
       }
     };
-    window.addEventListener("keydown", handler, true); // capture phase
+    window.addEventListener("keydown", handler, true);
     return () => window.removeEventListener("keydown", handler, true);
-  }, [subStep]);
+  }, [subStep, setSubStep]);
 
   return (
     <div className="flex flex-col items-center justify-center h-full px-6">
@@ -249,13 +249,6 @@ export default function I0SemQuery() {
 
         </AnimatePresence>
 
-        {/* Sub-page dots — top right */}
-        <div className="fixed top-14 right-6 flex gap-1.5 z-40">
-          {[0, 1, 2].map(i => (
-            <button key={i} onClick={() => { setSubStep(i); setSqlShown(false); }}
-              className={`w-2 h-2 rounded-full transition-all ${subStep === i ? "bg-[#0071e3] scale-125" : "bg-gray-300 hover:bg-gray-400"}`} />
-          ))}
-        </div>
       </div>
     </div>
   );

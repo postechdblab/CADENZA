@@ -9,12 +9,15 @@ interface SceneNavProps {
   mode: "intro" | "demo";
   total: number;
   maxUnlocked?: number;
+  subSteps?: number;
+  currentSubStep?: number;
+  onSubStepChange?: (n: number) => void;
 }
 
 const INTRO_TABS = ["Semantic Query", "Problem", "Decompose", "CADENZA", "Demo"];
 const DEMO_TABS = ["Data", "Query", "Logical", "Physical", "Optimize", "Results"];
 
-export default function SceneNav({ scene, onSceneChange, mode, total, maxUnlocked }: SceneNavProps) {
+export default function SceneNav({ scene, onSceneChange, mode, total, maxUnlocked, subSteps, currentSubStep, onSubStepChange }: SceneNavProps) {
   const tabs = mode === "intro" ? INTRO_TABS : DEMO_TABS;
   const unlocked = maxUnlocked ?? total - 1;
 
@@ -61,12 +64,20 @@ export default function SceneNav({ scene, onSceneChange, mode, total, maxUnlocke
         })}
       </div>
 
-      {/* Right */}
+      {/* Right: arrows + sub-page dots */}
       <div className="flex items-center gap-2 flex-shrink-0">
         <button disabled={scene === 0} onClick={() => onSceneChange(scene - 1)}
           className="px-3 py-1 text-xs rounded-md border border-gray-200 text-gray-600 hover:text-gray-900 hover:border-gray-400 disabled:opacity-30 disabled:cursor-not-allowed transition-all">
           ←
         </button>
+        {subSteps && subSteps > 1 && (
+          <div className="flex gap-1 px-1">
+            {Array.from({ length: subSteps }).map((_, i) => (
+              <button key={i} onClick={() => onSubStepChange?.(i)}
+                className={`w-1.5 h-1.5 rounded-full transition-all ${(currentSubStep ?? 0) === i ? "bg-[#0071e3] scale-125" : "bg-gray-300"}`} />
+            ))}
+          </div>
+        )}
         {mode === "intro" && scene === total - 1 ? (
           <Link href="/demo"
             className="px-4 py-1 text-xs rounded-md bg-[#0071e3] text-white font-medium hover:bg-[#0077ed] transition-all">
