@@ -14,7 +14,7 @@ interface SceneNavProps {
   onSubStepChange?: (n: number) => void;
 }
 
-const INTRO_TABS = ["Semantic Query", "Problem", "Decompose", "CADENZA", "Demo"];
+const INTRO_TABS = ["Semantic Query", "Monolithic", "Decompose", "CADENZA", "Demo"];
 const DEMO_TABS = ["Data", "Query", "Logical", "Physical", "Optimize", "Results"];
 
 export default function SceneNav({ scene, onSceneChange, mode, total, maxUnlocked, subSteps, currentSubStep, onSubStepChange }: SceneNavProps) {
