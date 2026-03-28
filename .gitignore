@@ -20,6 +20,11 @@ build/
 *.safetensors
 *.onnx
 
+# Node / Next.js
+node_modules/
+package-lock.json
+.next/
+
 # OS
 .DS_Store
 Thumbs.db
