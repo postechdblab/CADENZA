@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState, useRef } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import React, { useState } from "react";
+import { motion } from "framer-motion";
 import Link from "next/link";
 import { PLANS, OP_CATEGORIES, OPERATOR_ROUTERS, NON_ROUTABLE_OPS, PLAN_COLORS, getActivePlanIds, getActivePlans, enterComparisonMode, type OpCategory } from "@/app/lib/data";
 
@@ -154,13 +154,9 @@ export default function D5Results({ onGoTo }: { onNext?: () => void; onGoTo?: (s
 
   const [executed, setExecuted] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [baselinesRunning, setBaselinesRunning] = useState(false);
-  const [baselinesDone, setBaselinesDone] = useState<string[]>([]);
   const [selectedOp, setSelectedOp] = useState<string | null>(null);
-  const timersRef = useRef<NodeJS.Timeout[]>([]);
 
-  const startExecution = () => {
-    setExecuted(false);
+  React.useEffect(() => {
     setProgress(0);
     const interval = setInterval(() => {
       setProgress(prev => {
@@ -168,22 +164,8 @@ export default function D5Results({ onGoTo }: { onNext?: () => void; onGoTo?: (s
         return prev + 2;
       });
     }, 60);
-  };
-
-  const runBaselines = () => {
-    setBaselinesRunning(true);
-    setBaselinesDone([]);
-    const keys = Object.keys(BASELINE_RESULTS);
-    keys.forEach((key, i) => {
-      const t = setTimeout(() => {
-        setBaselinesDone(prev => [...prev, key]);
-        if (i === keys.length - 1) setBaselinesRunning(false);
-      }, (i + 1) * 800);
-      timersRef.current.push(t);
-    });
-  };
-
-  React.useEffect(() => { startExecution(); return () => timersRef.current.forEach(clearTimeout); }, []);
+    return () => clearInterval(interval);
+  }, []);
 
   return (
     <div className="flex flex-col items-center h-full px-6 overflow-y-auto">
@@ -197,7 +179,7 @@ export default function D5Results({ onGoTo }: { onNext?: () => void; onGoTo?: (s
           <motion.div className="rounded-xl border border-gray-200 bg-gray-50 p-4 space-y-2"
             initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
             <div className="flex items-center justify-between text-sm text-gray-600">
-              <span>Executing {winner?.name || "Plan C"} on 100 products...</span>
+              <span>Executing {winner?.name || "Plan C"} on 100 × 100 products (10,000 pairs)...</span>
               <span className="font-mono">{progress}%</span>
             </div>
             <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
@@ -255,64 +237,7 @@ export default function D5Results({ onGoTo }: { onNext?: () => void; onGoTo?: (s
             </div>
           </motion.div>
 
-          {/* Run Baselines button */}
-          {baselinesDone.length === 0 && !baselinesRunning && competitorIds.length > 0 && (
-            <motion.div {...fade(0.4)} className="flex justify-center">
-              <button onClick={runBaselines}
-                className="px-6 py-2.5 rounded-xl border border-gray-400 text-gray-700 text-sm font-medium hover:bg-gray-50 transition-all">
-                Run Baselines for Comparison
-              </button>
-            </motion.div>
-          )}
 
-          {/* Comparison table — grows as baselines complete */}
-          {(baselinesDone.length > 0 || baselinesRunning) && (
-            <motion.div {...fade(0)} className="rounded-xl border border-gray-200 bg-gray-50/50 p-4">
-              <div className="text-sm font-semibold text-gray-700 mb-3">Comparison — 100 Products</div>
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-gray-200">
-                    <th className="text-left py-2 text-gray-500 font-medium">Method</th>
-                    <th className="text-right py-2 text-gray-500 font-medium">Quality</th>
-                    <th className="text-right py-2 text-gray-500 font-medium">Latency</th>
-                    <th className="text-right py-2 text-gray-500 font-medium">Cost</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {/* CADENZA winner row */}
-                  <tr className="border-b border-emerald-100 bg-emerald-50/30">
-                    <td className="py-2 font-semibold text-emerald-700">{winner?.name} (CADENZA) 🏆</td>
-                    <td className="py-2 text-right font-mono font-bold text-emerald-600">{winnerResult.quality}</td>
-                    <td className="py-2 text-right font-mono text-gray-600">{winnerResult.latency}</td>
-                    <td className="py-2 text-right font-mono text-gray-600">{winnerResult.cost}</td>
-                  </tr>
-                  {/* Baseline rows — appear one by one */}
-                  <AnimatePresence>
-                    {baselinesDone.map(key => {
-                      const r = BASELINE_RESULTS[key];
-                      return (
-                        <motion.tr key={key} className="border-b border-gray-100"
-                          initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }}>
-                          <td className="py-2 text-gray-700">{r.label}</td>
-                          <td className={`py-2 text-right font-mono ${r.quality > winnerResult.quality ? "text-orange-500 font-bold" : "text-gray-500"}`}>{r.quality}</td>
-                          <td className="py-2 text-right font-mono text-gray-500">{r.latency}</td>
-                          <td className="py-2 text-right font-mono text-gray-500">{r.cost}</td>
-                        </motion.tr>
-                      );
-                    })}
-                  </AnimatePresence>
-                  {baselinesRunning && (
-                    <tr>
-                      <td colSpan={4} className="py-2 text-center text-gray-400 text-xs">
-                        <span className="inline-block w-3 h-3 rounded-full border-2 border-gray-300 border-t-gray-500 animate-spin mr-2 align-middle" />
-                        Running baselines...
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </motion.div>
-          )}
 
           {/* Try different priority */}
           <motion.div {...fade(0.5)} className="text-center space-y-2">

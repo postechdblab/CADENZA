@@ -30,88 +30,98 @@ The root cause: these engines never decompose the intent into specialized sub-ta
 
 Our key insight: an intent can be compiled into a logical DAG that makes intermediate reasoning explicit, enabling tailored physical implementations.
 
-The brand-matching query yields three alternative plans. All extract brand via NER, but differ in how they process the image: Plan A captions the image and checks entailment via NLI. Plan B reads printed text via OCR. Plan C detects logos via object detection and matches via CLIP.
+The brand-matching query yields three alternative plans. 
+
+All extract brand via NER, but differ in how they process the image: 
+
+Plan A captions the image and checks entailment via NLI. 
+
+Plan B reads printed text via OCR. 
+
+Plan C detects logos via object detection and matches via CLIP.
 
 The optimal plan depends on the user's quality-cost-latency preference.
 
 [I-3: CADENZA]
 
-CADENZA automates this — like a database query optimizer for semantic operators.
+CADENZA is a query optimizer for semantic operators — it automatically compiles intents into efficient, multi-backend execution plans.
 
-The logical planner decomposes the intent into alternative operator DAGs. The physical planner selects implementations and builds a data-aware router per operator — most inputs are easy, so most go to the cheapest backend. Bayesian optimization tunes routing thresholds under multi-objective constraints.
+The logical planner decomposes the intent into alternative operator DAGs. 
+
+The physical planner selects implementations and builds a data-aware router per operator — most inputs are easy, so most go to the cheapest backend. 
+
+Bayesian optimization tunes routing thresholds under multi-objective constraints.
 
 [I-4: Demo Overview]
 
-In our demo, you'll walk through the full pipeline: pick a query and plan preference, explore generated logical plans, inspect physical compilation with data-aware routing, run Bayesian optimization, and compare results under different preferences.
+The demo has two scenarios on the E-Commerce brand-matching query.
+
+In Scenario 1, we build a SemJoin query, generate three logical plans, inspect physical compilation with routed ensembles, and run Bayesian optimization — all under Balanced preference.
+
+In Scenario 2, we switch to Budget priority and re-optimize. A different plan wins — showing that preferences steer not just routing, but the choice of logical plan itself.
 
 Let's try it.
 
-[D-1: Data]
+[S1-a: Data & Query]
 
-Users can select an existing dataset or add their own. 
+We select the E-Commerce dataset — a product catalog with 100 text descriptions and 100 product images.
 
-We'll add a new one — E-Commerce Fashion, a product catalog with text descriptions, images, and structured attributes.
+We pick preset Q4, a SemJoin: "match each product description to its most fitting product image by brand." Preference is set to Balanced.
 
-We define the tables and columns, point to the CSV files, and create the dataset. 
+[S1-b: Logical Plans]
 
-Now you can click any table to preview its schema, or click a product card to inspect the full record with the actual image.
+We click Generate three times to produce three decomposition strategies via LLM.
 
-[D-2: Query]
+Plan A captions the image and checks entailment via NLI. 
 
-Users can build a query by selecting tables, adding pre-filters, choosing a semantic operator, and typing the intent in natural language. 
+Plan B reads printed text via OCR and compares via text similarity. 
 
-Presets are available for common queries, or you can write a custom one from scratch.
+Plan C detects logos via object detection and matches via cross-modal similarity.
 
-We'll write a custom query — a SemJoin between StyleDetails and ImageMapping: "match each product description to its most fitting product image."
+We also add two baselines for comparison.
 
-Below, users configure CADENZA's optimization — plan preference, utility weights, and planner settings like the number of seed plans and BO trials. 
+Compare All shows all five strategies side by side.
 
-We'll set this to a balanced configuration and compile.
-
-[D-3: Logical Plans]
-
-Users can build plans manually or generate them with an LLM.
-
-Let's try building one by hand. We click Build Manually — pick operators from the catalog, set input bindings, and connect them into a DAG.
-
-This plan has issues — wrong similarity operator, missing inputs. 
-
-We click Refine, and CADENZA fixes it automatically.
-
-Now we generate two more plans by LLM. 
-
-Plan B reads brand text from the image via OCR and compares with the extracted brand via text similarity. Plan C detects logo objects in the image and matches them against the brand entity via cross-modal similarity — the most robust.
-
-Compare All shows all three strategies side by side — three completely different approaches from the same intent.
-
-[D-4: Physical Compilation]
+[S1-c: Physical Compilation]
 
 Each operator gets compiled with concrete backend implementations.
 
-We select Plan C and click OpImgObj — it has three backends: YOLOv8, Grounding DINO, and GPT-4V. 
+We select Plan A and click the NLI operator — it has three backends: a symbolic string matcher, DeBERTa-NLI, and GPT-4. Users can toggle backends on or off.
 
-Users can toggle backends on or off.
+We click Generate Router. CADENZA synthesizes a data-aware router that scores each input on features like text complexity and word overlap, then dispatches to the cheapest backend that can handle it.
 
-Now we click Generate Router. 
+For the baselines, we select LLM-based and LLM-Embedding-Cascades implementations.
 
-CADENZA synthesizes a data-aware router that scores each input on features like text complexity and word overlap, then dispatches to the cheapest backend that can handle it.
+[S1-d: Optimization]
 
-Users can toggle individual features to customize the router.
+We click Optimize All. CADENZA runs Bayesian optimization on the CADENZA plans and the baselines simultaneously.
 
-[D-5: Optimization]
+Each operator's routing distribution updates in real time. We click a node to inspect its backends and routing weights.
 
-We click Optimize All. CADENZA prepares a 50-tuple validation set, then runs 20 Bayesian optimization trials per plan — tuning all router_p parameters simultaneously.
-
-Each operator's routing distribution updates in real time. Click any node to inspect its backends and adjust the softmax logits manually.
-
-After optimization, we tweak the router weights for one operator and click Add Trial to test our configuration. The new trial appears in the log and on the Pareto chart.
+The baselines finish alongside — their higher cost and lower routing flexibility make the benefit of intent-specific decomposition immediately visible on the Pareto chart.
 
 Plan C wins under Balanced priority.
 
-[D-6: Results]
+[S1-e: Results]
 
-CADENZA executes the optimized Plan C across all 100 products (10,000 pairs). Quality 0.83 — comparable to LLM-based, but at $0.80 and ~7 minutes versus $11.36 and ~98 minutes.
+CADENZA executes the optimized Plan C across all 100 × 100 products (10,000 pairs). Quality 0.83 — comparable to LLM-based, but at $0.80 and ~7 minutes versus $11.36 and ~98 minutes.
 
-You can click operators in the final plan to see the optimized routing distribution.
+[S2-a: Re-optimize]
+
+We click "Change Priority & Re-optimize", switching from Balanced to Budget.
+
+CADENZA re-runs optimization. The routing shifts away from expensive backends — Plan A now wins, relying on cheap captioning rather than object detection.
+
+[S2-b: Compare Runs]
+
+The comparison modal places the two runs side by side: Balanced (Plan C) vs. Budget (Plan A).
+
+Per-operator routing distributions reveal how the Budget objective shifts dispatch. The same intent yields structurally different optimal strategies depending on the quality-cost trade-off.
+
+[Additional Interactivity]
+
+Beyond the curated walkthrough, users can register custom datasets by uploading tables and defining schemas.
+
+Users can also build logical plans from scratch — dragging operators onto a canvas and connecting them via handles.
 
 Thank you.

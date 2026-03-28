@@ -30,7 +30,7 @@ export default function I2Cadenza() {
             CADENZA
           </h1>
           <p className="text-xl text-gray-500 max-w-3xl mx-auto">
-            A semantic operator optimizer — like a database query optimizer, but for <span className="text-gray-800 font-semibold">intent-driven multimodal queries</span>.
+            A query optimizer for semantic operators that automatically compiles intents into <span className="text-gray-800 font-semibold">efficient, multi-backend execution plans</span>.
           </p>
         </motion.div>
 
@@ -53,8 +53,8 @@ export default function I2Cadenza() {
                   style={{ borderColor: stage.color + "30", backgroundColor: stage.color + "08" }}
                   initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: i * 0.15, type: "spring" as const, stiffness: 300, damping: 30 }}>
-                  <div className="text-sm font-semibold text-gray-800">{stage.label}</div>
-                  <div className="text-xs mt-0.5" style={{ color: stage.color }}>{stage.sub}</div>
+                  <div className="text-base font-semibold text-gray-800">{stage.label}</div>
+                  <div className="text-sm mt-0.5" style={{ color: stage.color }}>{stage.sub}</div>
                 </motion.div>
               </div>
             ))}

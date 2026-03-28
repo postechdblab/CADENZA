@@ -185,10 +185,12 @@ export default function D4Optimize({ onNext }: { onNext?: () => void }) {
   const cadenzaIds = PLAN_IDS.filter(id => !competitorIds.includes(id));
 
   const optimizeGroup = (pids: string[], singleRun = false) => {
-    // Save current winner before re-optimizing
-    if (winner) setPrevWinner({ ...winner, priority: priorityId });
-    savedRef.current = false;
-    autoCompareShown.current = false;
+    // Save current winner before re-optimizing (only for CADENZA runs)
+    if (!singleRun) {
+      if (winner) setPrevWinner({ ...winner, priority: priorityId });
+      savedRef.current = false;
+      autoCompareShown.current = false;
+    }
     setPendingPids(pids);
     pids.forEach(pid => { setStatus(prev => ({ ...prev, [pid]: "idle" })); setTrials(prev => ({ ...prev, [pid]: [] })); });
     ensureValidation(() => {

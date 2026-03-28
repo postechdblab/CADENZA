@@ -52,10 +52,6 @@ export default function I1KeyIdea() {
           <h1 className="text-5xl font-bold tracking-tight text-gray-900">
             Key Insight: Decompose the Intent
           </h1>
-          <p className="text-xl text-gray-500 max-w-3xl mx-auto">
-            An intent can be compiled into a <span className="text-gray-800 font-semibold">logical DAG</span> that makes intermediate reasoning explicit,
-            enabling <span className="text-gray-800 font-semibold">tailored physical implementations</span> rather than one-size-fits-all model calls.
-          </p>
         </motion.div>
 
         {/* Plan tabs */}
@@ -114,8 +110,10 @@ export default function I1KeyIdea() {
         </AnimatePresence>
 
         <motion.div className="text-center" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.3 }}>
-          <p className="text-lg text-gray-600">
+          <p className="text-lg text-gray-600 max-w-3xl mx-auto">
             All three share <span className="font-semibold">NER for brand extraction</span>, but employ different <span className="font-semibold">visual strategies</span>.
+          </p>
+          <p className="text-lg text-gray-600 max-w-3xl mx-auto mt-1">
             The optimal plan depends on <span className="text-[#0071e3] font-semibold">user preferences</span> over quality, latency, and cost.
           </p>
         </motion.div>

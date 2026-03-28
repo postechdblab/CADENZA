@@ -17,9 +17,9 @@ export default function LandingPage() {
           <h1 className="text-6xl font-bold tracking-tight text-gray-900">
             CADENZA
           </h1>
-          <p className="text-lg text-gray-500 max-w-lg mx-auto leading-relaxed">
-            Compiling natural-language intent into task-specific operator DAGs
-            for semantic query processing.
+          <p className="text-lg text-gray-500 max-w-xl mx-auto leading-relaxed">
+            CADENZA in Action: Breaking the Monolith with
+            Intent-Dependent Plan Spaces for Semantic Queries
           </p>
         </div>
 
