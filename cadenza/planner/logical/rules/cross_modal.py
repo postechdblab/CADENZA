@@ -126,6 +126,7 @@ class CrossModalProxyRule(TransformRule):
             input=orig.input,
             bind={spec.conv_bind_slot: source_col},
             op_params=dict(spec.conv_params),
+            output_prefix=f"{conv_id}_",
         )
 
         # 2. Text proxy node — reuses original node_id so downstream refs work
@@ -137,11 +138,13 @@ class CrossModalProxyRule(TransformRule):
                 if k in proxy_op_spec.const_params:
                     proxy_params[k] = v
 
+        # Conversion output column is prefixed: {conv_id}_{output_col}
+        prefixed_conv_col = f"{conv_id}_{spec.conv_output_col}"
         proxy_node = CatalogNode(
             id=node_id,
             name=spec.proxy_op,
             input=conv_id,
-            bind={spec.proxy_bind_slot: spec.conv_output_col},
+            bind={spec.proxy_bind_slot: prefixed_conv_col},
             op_params=proxy_params,
             output_prefix=orig.output_prefix,
         )

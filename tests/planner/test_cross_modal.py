@@ -270,19 +270,20 @@ def test_cm06_apply_inserts_conversion_and_proxy():
     new_plan = rule.apply(plan, "n1", cat, oracle)
     id_map = new_plan.to_id_map()
 
-    # Conversion node inserted
+    # Conversion node inserted with output_prefix
     assert "n1_conv" in id_map
     conv = id_map["n1_conv"]
     assert conv.op == "CATALOG"
     assert conv.name == "OpImageCap"
     assert conv.bind == {"image": "img"}
     assert conv.input == "n0"
+    assert conv.output_prefix == "n1_conv_"
 
-    # Proxy node replaces original (same id)
+    # Proxy node replaces original (same id), binds to prefixed conversion output
     proxy = id_map["n1"]
     assert proxy.op == "CATALOG"
     assert proxy.name == "OpTextCls"
-    assert proxy.bind == {"input": "caption"}
+    assert proxy.bind == {"input": "n1_conv_caption"}
     assert proxy.input == "n1_conv"
 
 
@@ -385,10 +386,11 @@ def test_cm13_audio_senti_proxy():
     conv = id_map["n1_conv"]
     assert conv.name == "OpAudioASR"
     assert conv.bind == {"audio": "audio_path"}
+    assert conv.output_prefix == "n1_conv_"
 
     proxy = id_map["n1"]
     assert proxy.name == "OpTextSenti"
-    assert proxy.bind == {"input": "text"}
+    assert proxy.bind == {"input": "n1_conv_text"}
 
 
 # ── T-CM-14: enumerator integration — cross-modal generates variant ──────────

@@ -17,7 +17,7 @@ import json
 import logging
 import time
 from contextlib import contextmanager
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import pandas as pd
 
@@ -1182,12 +1182,7 @@ class CadenzaOrchestrator:
         prompts = [
             [Message(
                 role="user",
-                content=(
-                    f"Instruction: {instruction}\n\n"
-                    f"Row: {json.dumps(doc, ensure_ascii=False)}\n\n"
-                    "Does this row satisfy the instruction? "
-                    "Answer with exactly 'true' or 'false'."
-                ),
+                content=_build_oracle_content(instruction, doc),
             )]
             for doc in docs
         ]
@@ -1503,6 +1498,71 @@ def _df_to_docs(df: pd.DataFrame, cols: List[str]) -> List[Dict]:
     """Convert DataFrame rows to list of dicts (only specified columns)."""
     available = [c for c in cols if c in df.columns]
     return df[available].to_dict(orient="records")
+
+
+def _is_pil_image(value: object) -> bool:
+    """Check if a value is a PIL Image without importing PIL at module level."""
+    return hasattr(value, "size") and hasattr(value, "mode") and hasattr(value, "tobytes")
+
+
+def _pil_to_base64_url(img: object) -> str:
+    """Convert a PIL Image to a base64 data URI."""
+    import base64
+    import io
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")  # type: ignore[union-attr]
+    b64 = base64.b64encode(buf.getvalue()).decode()
+    return f"data:image/png;base64,{b64}"
+
+
+def _build_oracle_content(
+    instruction: str, doc: Dict,
+) -> Union[str, List]:
+    """Build oracle prompt content, using multimodal message if images are present."""
+    from cadenza.adapters.content_types import ImageContent, TextContent
+
+    text_parts: Dict[str, Any] = {}
+    image_parts: List = []
+
+    for key, value in doc.items():
+        if _is_pil_image(value):
+            image_parts.append((key, value))
+        elif isinstance(value, (bytes, bytearray)):
+            # Raw image bytes — skip from text, encode as image
+            import base64
+            b64 = base64.b64encode(value).decode()
+            image_parts.append((key, f"data:image/png;base64,{b64}"))
+        else:
+            text_parts[key] = value
+
+    prompt_text = (
+        f"Instruction: {instruction}\n\n"
+        f"Does this row satisfy the instruction? "
+        f"Answer with exactly 'true' or 'false'."
+    )
+
+    if not image_parts:
+        # Pure text — return as string (backward compatible)
+        return (
+            f"Instruction: {instruction}\n\n"
+            f"Row: {json.dumps(doc, ensure_ascii=False)}\n\n"
+            f"Does this row satisfy the instruction? "
+            f"Answer with exactly 'true' or 'false'."
+        )
+
+    # Multimodal: text context + images
+    parts: List = []
+    if text_parts:
+        parts.append(TextContent(text=f"Row text fields: {json.dumps(text_parts, ensure_ascii=False)}"))
+    for key, img in image_parts:
+        if _is_pil_image(img):
+            url = _pil_to_base64_url(img)
+        else:
+            url = img  # already a data URI
+        parts.append(TextContent(text=f"[Image column: {key}]"))
+        parts.append(ImageContent(url=url, detail="low"))
+    parts.append(TextContent(text=prompt_text))
+    return parts
 
 
 def _df_to_text_list(df: pd.DataFrame, cols: List[str]) -> List[str]:

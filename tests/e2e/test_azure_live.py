@@ -724,3 +724,70 @@ def test_live_binary_router_synthesis(planning_adapter):
     assert all(0 <= s <= 1 for s in scores), f"Out-of-range scores: {scores}"
     # Scores should have some variance (not all identical)
     assert np.std(scores) > 0.01, f"Scores collapsed to constant: {scores}"
+
+
+# ── T-E2E-LIVE-10: sem_filter with images (COCO) ────────────────────────────
+
+def _load_coco_images() -> pd.DataFrame:
+    """Load a small set of COCO val2017 images as PIL objects."""
+    from PIL import Image
+    import io
+    import urllib.request
+
+    images = [
+        # Animals (IDs 1-4)
+        ("000000039769", "two cats on a couch"),
+        ("000000022935", "giraffe in the wild"),
+        ("000000128476", "elephant"),
+        ("000000001675", "dog on a beach"),
+        # Non-animals (IDs 5-8)
+        ("000000397133", "kitchen scene"),
+        ("000000037777", "baseball players"),
+        ("000000252219", "traffic with cars"),
+        ("000000581062", "horse in a field"),
+    ]
+
+    rows = []
+    for img_id, desc in images:
+        url = f"http://images.cocodataset.org/val2017/{img_id}.jpg"
+        data = urllib.request.urlopen(url, timeout=15).read()
+        img = Image.open(io.BytesIO(data)).convert("RGB")
+        rows.append({"id": img_id, "image": img, "description": desc})
+
+    return pd.DataFrame(rows)
+
+
+def test_live_sem_filter_images(orchestrator, live_config):
+    """Full pipeline: sem_filter on image data using COCO val2017 images.
+
+    Instruction: "keep only images that contain a cat"
+    Expected: image 000000039769 (two cats) should be kept.
+    """
+    try:
+        df = _load_coco_images()
+    except Exception as e:
+        pytest.skip(f"COCO images not accessible: {e}")
+
+    filtered, stats = orchestrator.sem_filter(
+        "keep only images that contain a cat",
+        df,
+        cols=["image"],
+        cadenza_config=live_config,
+    )
+
+    filtered_ids = set(filtered["id"].tolist())
+
+    # The cats image must be in the result
+    assert "000000039769" in filtered_ids, (
+        f"Cat image (000000039769) not found in filtered results: {filtered_ids}"
+    )
+    # Non-animal images should not be in the result
+    non_animal_ids = {"000000397133", "000000037777", "000000252219"}
+    false_positives = filtered_ids & non_animal_ids
+    assert len(false_positives) <= 1, (
+        f"Too many non-animal false positives: {false_positives}"
+    )
+    # Sanity: not everything returned
+    assert len(filtered) < len(df), (
+        f"Filter should reduce rows: {len(filtered)} vs {len(df)}"
+    )
