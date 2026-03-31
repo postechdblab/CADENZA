@@ -154,3 +154,42 @@ def test_user_prompt_no_prior_plans_no_diversity_section(builder):
     """Without prior_plans, the diversity section is absent."""
     user = builder.user_prompt("find docs", {"docs": ["id", "text"]}, prior_plans=None)
     assert "Previously generated plans" not in user
+
+
+# ── T-PB-07: data_samples rendering ─────────────────────────────────────────
+
+def test_user_prompt_data_samples_rendered(builder):
+    """When data_samples is provided, sample rows appear in the prompt."""
+    import pandas as pd
+    samples = {"docs": pd.DataFrame({"id": [1, 2], "text": ["hello", "world"]})}
+    user = builder.user_prompt("find docs", {"docs": ["id", "text"]}, data_samples=samples)
+    assert "Sample rows:" in user
+    assert "Row 1:" in user
+    assert "hello" in user
+
+
+def test_user_prompt_data_samples_long_text_truncated(builder):
+    """Long text values are truncated with a tag."""
+    import pandas as pd
+    long_text = "<p>" + "x" * 200 + "</p>"
+    samples = {"docs": pd.DataFrame({"id": [1], "text": [long_text]})}
+    user = builder.user_prompt("find docs", {"docs": ["id", "text"]}, data_samples=samples)
+    assert "..." in user
+    assert "[HTML]" in user
+    assert "chars" in user
+
+
+def test_user_prompt_data_samples_image_column(builder):
+    """Image columns render as metadata, not raw data."""
+    import pandas as pd
+    samples = {"imgs": pd.DataFrame({"id": [1], "photo": [b"\x89PNG" + b"\x00" * 500]})}
+    user = builder.user_prompt("find images", {"imgs": ["id", "photo"]}, data_samples=samples)
+    assert "[IMAGE" in user
+    # Raw bytes must NOT appear
+    assert "\\x89" not in user
+
+
+def test_user_prompt_no_data_samples_no_sample_section(builder):
+    """Without data_samples, no sample rows appear."""
+    user = builder.user_prompt("find docs", {"docs": ["id", "text"]}, data_samples=None)
+    assert "Sample rows:" not in user

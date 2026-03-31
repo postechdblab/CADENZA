@@ -23,8 +23,10 @@ from typing import TYPE_CHECKING, Dict, List, Optional
 from cadenza.catalog.catalog import CadenzaCatalog
 from cadenza.execution.capability import ENGINE_CAPABILITY, EngineCapabilitySpec
 from cadenza.execution.plan_validator import ValidationError
+from cadenza.planner.logical.sample_policy import SamplePolicyRegistry
 
 if TYPE_CHECKING:
+    import pandas as pd
     from cadenza.common.logical import Plan
     from cadenza.planner.logical.examples import ExamplePlan
 
@@ -133,6 +135,7 @@ class PromptBuilder:
         table_schemas: Dict[str, List[str]],
         prior_errors: Optional[List[ValidationError]] = None,
         prior_plans: Optional[List["Plan"]] = None,
+        data_samples: Optional[Dict[str, "pd.DataFrame"]] = None,
     ) -> str:
         """Build the user prompt for one planning attempt.
 
@@ -141,10 +144,11 @@ class PromptBuilder:
             table_schemas : {table_name: [col1, col2, ...]}
             prior_errors  : ValidationErrors from the previous attempt (retry only).
             prior_plans   : Previously accepted seed plans (for diversity).
+            data_samples  : {table_name: DataFrame} — small sample rows per table.
         """
         parts = [
             "## Tables",
-            self._format_schemas(table_schemas),
+            self._format_schemas(table_schemas, data_samples),
             "",
             f"## Intent\n{intent.strip()}",
         ]
@@ -215,8 +219,47 @@ class PromptBuilder:
             blocks.append("")
         return "\n".join(blocks).rstrip()
 
-    def _format_schemas(self, table_schemas: Dict[str, List[str]]) -> str:
+    def _format_schemas(
+        self,
+        table_schemas: Dict[str, List[str]],
+        data_samples: Optional[Dict[str, "pd.DataFrame"]] = None,
+    ) -> str:
+        registry = SamplePolicyRegistry.default()
         lines: List[str] = []
         for table, cols in table_schemas.items():
             lines.append(f"  {table}: [{', '.join(cols)}]")
+            if data_samples and table in data_samples:
+                sample_df = data_samples[table]
+                if not sample_df.empty:
+                    lines.append("  Sample rows:")
+                    for row_idx in range(len(sample_df)):
+                        cells: List[str] = []
+                        for col in cols:
+                            if col not in sample_df.columns:
+                                continue
+                            val = sample_df[col].iloc[row_idx]
+                            dtype = self._infer_dtype(val)
+                            rendered = registry.render(dtype, val)
+                            cells.append(f"{col}: {rendered}")
+                        lines.append(f"    Row {row_idx + 1}: {{{', '.join(cells)}}}")
         return "\n".join(lines)
+
+    @staticmethod
+    def _infer_dtype(value: object) -> str:
+        """Infer a DType string from a Python value for policy matching."""
+        if value is None:
+            return "string"
+        if isinstance(value, bool):
+            return "bool"
+        if isinstance(value, int):
+            return "int"
+        if isinstance(value, float):
+            return "float"
+        if isinstance(value, (bytes, bytearray)):
+            return "image"
+        # PIL Image
+        if hasattr(value, "size") and hasattr(value, "mode"):
+            return "image"
+        if isinstance(value, str):
+            return "string"
+        return "any"

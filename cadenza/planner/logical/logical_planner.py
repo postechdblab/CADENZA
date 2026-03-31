@@ -34,6 +34,7 @@ from cadenza.planner.logical.parser import ParseError, PlanParser
 from cadenza.planner.logical.prompt import PromptBuilder
 
 if TYPE_CHECKING:
+    import pandas as pd
     from cadenza.planner.logical.examples import ExamplePlan
 
 logger = logging.getLogger(__name__)
@@ -112,13 +113,14 @@ class LogicalPlanner:
         self,
         intent: str,
         table_schemas: Dict[str, List[str]],
+        data_samples: Optional[Dict[str, "pd.DataFrame"]] = None,
     ) -> Plan:
         """Generate seed plans and return the first valid one.
 
         Convenience method that calls plan_candidates() and returns the first
         result.  Raises PlanningError if no valid plan is produced.
         """
-        plans = self.plan_candidates(intent, table_schemas)
+        plans = self.plan_candidates(intent, table_schemas, data_samples=data_samples)
         if not plans:
             raise PlanningError(
                 f"Could not produce any valid plan after {self._b_log} synthesis attempts.",
@@ -131,6 +133,7 @@ class LogicalPlanner:
         self,
         intent: str,
         table_schemas: Dict[str, List[str]],
+        data_samples: Optional[Dict[str, "pd.DataFrame"]] = None,
     ) -> List[Plan]:
         """Generate up to B_log seed plans via independent synthesis attempts.
 
@@ -155,7 +158,8 @@ class LogicalPlanner:
         for seed_idx in range(self._b_log):
             logger.info("[planner] synthesis attempt %d/%d", seed_idx + 1, self._b_log)
             plan = self._synthesize_one(
-                system, intent, table_schemas, seed_idx, prior_plans=seeds,
+                system, intent, table_schemas, seed_idx,
+                prior_plans=seeds, data_samples=data_samples,
             )
             if plan is not None:
                 seeds.append(plan)
@@ -172,6 +176,7 @@ class LogicalPlanner:
         table_schemas: Dict[str, List[str]],
         seed_idx: int,
         prior_plans: Optional[List[Plan]] = None,
+        data_samples: Optional[Dict[str, "pd.DataFrame"]] = None,
     ) -> Optional[Plan]:
         """Run one synthesis attempt: draft + up to b_ref refinement rounds.
 
@@ -190,6 +195,7 @@ class LogicalPlanner:
             user = self._prompt_builder.user_prompt(
                 intent, table_schemas, prior_errors or None,
                 prior_plans=plans_for_prompt,
+                data_samples=data_samples,
             )
 
             raw = self._lm.complete(system, user)

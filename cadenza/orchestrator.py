@@ -955,7 +955,15 @@ class CadenzaOrchestrator:
 
         # 1. Logical planning (B_log independent synthesis attempts)
         t0 = time.perf_counter()
-        seed_plans = self.logical_planner.plan_candidates(instruction, table_schemas)
+        # Extract small sample for data-aware planning (max 3 rows)
+        _N_SAMPLE_ROWS = 3
+        data_samples = {
+            table: df.head(_N_SAMPLE_ROWS)
+            for table, cols in table_schemas.items()
+        } if not df.empty else None
+        seed_plans = self.logical_planner.plan_candidates(
+            instruction, table_schemas, data_samples=data_samples,
+        )
         if not seed_plans:
             from cadenza.planner.logical.logical_planner import PlanningError
             raise PlanningError(
