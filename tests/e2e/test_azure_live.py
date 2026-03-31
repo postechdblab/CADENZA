@@ -796,44 +796,48 @@ def test_live_sem_filter_images(orchestrator, live_config):
 # ── T-E2E-LIVE-11: sem_map with images (COCO) ──────────────────────────────
 
 def test_live_sem_map_images(orchestrator, live_config):
-    """Full pipeline: sem_map on image data — describe each image.
+    """Full pipeline: sem_map on image data — classify indoor vs outdoor.
 
-    Uses 4 COCO images with clear subjects. Checks that:
-    1. Output has the new column with a description per row.
-    2. Row count is preserved.
-    3. Descriptions contain relevant keywords for at least some images.
+    Uses COCO images with clear indoor/outdoor scenes.
+    Expected labels: INDOOR or OUTDOOR.
     """
     from PIL import Image
     import io
     import urllib.request
 
     images = [
-        ("000000039769", "two cats on a couch", ["cat"]),
-        ("000000128476", "elephant", ["elephant"]),
-        ("000000037777", "baseball players", ["baseball", "player", "sport"]),
-        ("000000252219", "traffic with cars", ["car", "vehicle", "traffic"]),
+        # Indoor
+        ("000000039769", "cats on couch", "INDOOR"),
+        ("000000397133", "kitchen scene", "INDOOR"),
+        # Outdoor
+        ("000000128476", "elephant in wild", "OUTDOOR"),
+        ("000000252219", "traffic scene", "OUTDOOR"),
+        ("000000022935", "giraffe in wild", "OUTDOOR"),
+        ("000000581062", "horse in field", "OUTDOOR"),
     ]
 
     rows = []
-    for img_id, desc, _ in images:
+    expected = {}
+    for img_id, desc, label in images:
         url = f"http://images.cocodataset.org/val2017/{img_id}.jpg"
         try:
             data = urllib.request.urlopen(url, timeout=15).read()
             img = Image.open(io.BytesIO(data)).convert("RGB")
             rows.append({"id": img_id, "image": img})
+            expected[img_id] = label
         except Exception:
             pass
 
-    if len(rows) < 3:
+    if len(rows) < 4:
         pytest.skip("Not enough COCO images accessible")
 
     df = pd.DataFrame(rows)
 
     mapped, stats = orchestrator.sem_map(
-        "describe what is in each image in one sentence",
+        "classify each image as INDOOR or OUTDOOR",
         df,
         cols=["image"],
-        suffix="_caption",
+        suffix="_scene",
         cadenza_config=live_config,
     )
 
@@ -842,22 +846,17 @@ def test_live_sem_map_images(orchestrator, live_config):
         f"sem_map should preserve row count: {len(mapped)} vs {len(df)}"
     )
     # New column exists
-    assert "_caption" in mapped.columns, (
-        f"Expected '_caption' column, got: {list(mapped.columns)}"
+    assert "_scene" in mapped.columns, (
+        f"Expected '_scene' column, got: {list(mapped.columns)}"
     )
-    # At least some captions are non-empty
-    captions = mapped["_caption"].tolist()
-    non_empty = [c for c in captions if c and str(c).strip()]
-    assert len(non_empty) >= len(df) // 2, (
-        f"Too few non-empty captions ({len(non_empty)}/{len(df)}): {captions}"
-    )
-    # Spot check: cats image should mention cat-related words
-    cats_row = mapped[mapped["id"] == "000000039769"]
-    if not cats_row.empty:
-        caption = str(cats_row["_caption"].iloc[0]).lower()
-        assert any(w in caption for w in ["cat", "kitten", "feline", "animal"]), (
-            f"Cats image caption doesn't mention cats: {caption}"
-        )
-    assert len(filtered) < len(df), (
-        f"Filter should reduce rows: {len(filtered)} vs {len(df)}"
+    # Check accuracy: at least half should be correct
+    correct = 0
+    for _, row in mapped.iterrows():
+        label = str(row["_scene"]).strip().upper()
+        exp = expected.get(row["id"])
+        if exp and exp in label:
+            correct += 1
+    assert correct >= len(df) // 2, (
+        f"Too few correct labels ({correct}/{len(df)}): "
+        f"{list(zip(mapped['id'], mapped['_scene']))}"
     )
