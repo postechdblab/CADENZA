@@ -14,7 +14,7 @@
 - Instruction wrapping: "Each row contains a pair... Keep only rows where: {instruction}"
 - Sample-based plan validation with canary row (rejects passthrough plans)
 - Tunable FILTER thresholds: LLM uses ${var} + tune dict for score-based filters
-- Result: Q=0.9412 (was 0.0~0.6154), cost/latency properly tracked
+- Result: Q=0.9412, cost/latency properly tracked
 
 ### 4. Data-Aware Logical Planning ✅
 - SamplePolicyRegistry: modality-aware rendering (text truncate+tag, image metadata, numeric as-is)
@@ -37,17 +37,17 @@
 
 ## Azure Live 테스트 현황
 
-| 테스트 | 상태 |
-|--------|------|
-| test_live_sem_filter | PENDING |
-| test_live_sem_map | PENDING |
-| test_live_sem_join | **PASS** (Q=0.9412) |
-| test_live_sem_extract | PASS |
-| test_live_sem_agg | PASS |
-| test_live_sem_topk | PASS |
-| test_live_adapter_generate | PASS |
-| test_live_adapter_batch | PASS |
-| test_live_binary_router_synthesis | PASS |
+| 테스트 | 상태 | 비고 |
+|--------|------|------|
+| test_live_sem_filter | PENDING | |
+| test_live_sem_map | **PASS** | Q=0.95, Best=0.8838 |
+| test_live_sem_join | **PASS** | Q=0.9412, Best=0.7069 |
+| test_live_sem_extract | PASS | |
+| test_live_sem_agg | PASS | |
+| test_live_sem_topk | PASS | |
+| test_live_adapter_generate | PASS | |
+| test_live_adapter_batch | PASS | |
+| test_live_binary_router_synthesis | PASS | |
 
 ---
 
@@ -59,10 +59,3 @@ python scripts/benchmark_sem_filter.py --scenario 1  # 배터리 (쉬움)
 python scripts/benchmark_sem_filter.py --scenario 2  # 추천 의도 (어려움)
 python scripts/benchmark_sem_filter.py --dry-run     # 설정 확인만
 ```
-
----
-
-## Known Issues
-
-### sem_map
-- `_INTERNAL_MAP_COL = "map_output"`: Orchestrator가 이 컬럼명을 기대하지만 CATALOG operator는 자체 output 컬럼명 사용
