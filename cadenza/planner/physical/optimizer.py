@@ -774,4 +774,6 @@ class PhysicalPlanOptimizer:
 
         except Exception as e:
             logger.warning("      [Fail] Plan execution failed: %s", e)
-            return {"quality": 0.0, "cost": 0.0, "latency": 0.0}
+            # Return worst-case metrics so failed plans are never selected.
+            # latency=inf ensures they rank last on the Pareto front.
+            return {"quality": 0.0, "cost": float("inf"), "latency": float("inf")}

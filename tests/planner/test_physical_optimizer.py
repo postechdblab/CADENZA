@@ -325,8 +325,8 @@ def test_ppo_08_no_tunable_params_skips_bo():
 
 # ── T-PPO-09 ──────────────────────────────────────────────────────────────────
 
-def test_ppo_09_evaluate_plan_failure_returns_zero_metrics():
-    """If plan execution raises, _evaluate_plan returns {quality:0, cost:0, latency:0}."""
+def test_ppo_09_evaluate_plan_failure_returns_worst_case_metrics():
+    """If plan execution raises, _evaluate_plan returns worst-case metrics."""
     pp = _make_pp_with_tune()
     mock_engine = MagicMock()
     mock_engine.execute.side_effect = RuntimeError("simulated engine crash")
@@ -340,8 +340,8 @@ def test_ppo_09_evaluate_plan_failure_returns_zero_metrics():
     metrics = opt._evaluate_plan(pp, val_df, gt_df)
 
     assert metrics["quality"] == 0.0
-    assert metrics["cost"] == 0.0
-    assert metrics["latency"] == 0.0
+    assert metrics["cost"] == float("inf")
+    assert metrics["latency"] == float("inf")
 
 
 # ── T-PPO-10: Early termination ─────────────────────────────────────────────

@@ -173,6 +173,7 @@ class AzureOpenAIChatAdapter:
                     results[idx] = resp
                     latencies[idx] = lat
 
+            # Accumulate tokens from thread results in the main thread (thread-safe).
             outputs = []
             for resp in results:
                 outputs.append(resp.choices[0].message.content or "")
@@ -183,6 +184,9 @@ class AzureOpenAIChatAdapter:
 
         usage.requests = len(batch)
         usage.cost = _estimate_cost(self.model, usage.prompt_tokens, usage.completion_tokens)
+        # Estimated production latency = max per-request latency (parallel batch).
+        if latencies:
+            usage.estimated_latency_sec = max(latencies)
         return GenerateResult(
             outputs=outputs, usage=usage, model=self.model,
             per_request_latencies=latencies,

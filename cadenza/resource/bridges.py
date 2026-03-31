@@ -55,6 +55,8 @@ class LLMAdapterResource(BaseAPIResource[LLMResourceInput, LLMResourceOutput]):
         self._accumulated_cost_usd: float = 0.0
         self._accumulated_prompt_tokens: int = 0
         self._accumulated_completion_tokens: int = 0
+        self._accumulated_estimated_latency: float = 0.0
+        self._accumulated_runtime_seconds: float = 0.0
 
     @property
     def input_schema(self) -> Type[LLMResourceInput]:
@@ -92,8 +94,6 @@ class LLMAdapterResource(BaseAPIResource[LLMResourceInput, LLMResourceOutput]):
         self._accumulated_prompt_tokens += result.usage.prompt_tokens
         self._accumulated_completion_tokens += result.usage.completion_tokens
         # Accumulate estimated production latency from cache layer
-        if not hasattr(self, '_accumulated_estimated_latency'):
-            self._accumulated_estimated_latency = 0.0
         self._accumulated_estimated_latency += result.usage.estimated_latency_sec
         return [LLMResourceOutput(response=r) for r in result.outputs]
 
@@ -129,6 +129,7 @@ class EmbeddingAdapterResource(BaseAPIResource[EmbResourceInput, EmbResourceOutp
         self._accumulated_cost_usd: float = 0.0
         self._accumulated_prompt_tokens: int = 0
         self._accumulated_completion_tokens: int = 0
+        self._accumulated_estimated_latency: float = 0.0
 
     @property
     def input_schema(self) -> Type[EmbResourceInput]:
@@ -157,4 +158,5 @@ class EmbeddingAdapterResource(BaseAPIResource[EmbResourceInput, EmbResourceOutp
         self._accumulated_cost_usd += result.usage.cost
         self._accumulated_prompt_tokens += result.usage.prompt_tokens
         self._accumulated_completion_tokens += result.usage.completion_tokens
+        self._accumulated_estimated_latency += result.usage.estimated_latency_sec
         return [EmbResourceOutput(embedding=emb) for emb in result.embeddings]
