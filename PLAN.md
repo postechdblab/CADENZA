@@ -1,15 +1,28 @@
-# Current Milestone: Binary Operator Router (Relationship-Based Routing)
+# Current Status
 
-## Previous Milestone: Qualified Column References in Plan Format ✅
+## Previous Milestone: Data-Aware Logical Planning ✅
+
+### Achieved
+- SamplePolicyRegistry: modality-aware rendering (text truncate+tag, image metadata, numeric as-is)
+- PromptBuilder._format_schemas() renders sample rows using policies
+- LogicalPlanner → Orchestrator pipeline passes data samples (3 rows) to LLM
+- ExamplePlan data_sample field intentionally skipped — real data samples in prompt
+  make few-shot sample data redundant and wasteful
+
+## Previous Milestone: Binary Operator Router ✅
+
+### Achieved
+- Data contract includes PAIR/relationship hint for binary operators (2+ bindings)
+- LLM synthesizes relationship-based features (overlap, length ratio, etc.)
+- Verified with real Azure GPT-4.1 LLM call
+
+## Previous Milestone: Qualified Column References ✅
 
 ### Achieved
 - Prompt rule: mandatory output_prefix documented in system prompt
 - Validator: MISSING_PREFIX error rejects CATALOG without output_prefix
 - ColumnOracle: schema_after() applies prefix to output columns
 - All tests use output_prefix; dedicated MISSING_PREFIX error test added
-- Execution engine applies prefix at runtime
-
-## Status: Planning Phase
 
 ---
 
@@ -147,86 +160,6 @@ Binary router가 활용할 수 있는 relationship features:
 - 예: 125M keyphrase×caption 쌍 중 90%+ 가 string match/contains로 즉시 판정
 - LLM 호출 비용 대폭 절감
 
----
-
-## Upcoming: Data-Aware Logical Planning (Few-Shot with Data Samples)
-
-### Goal
-Logical Planner가 few-shot example에 **실제 데이터 샘플**을 포함하여, 데이터 특성(HTML 노이즈, 긴 텍스트, 혼합 콘텐츠 등)을 인지하고 적절한 플랜을 생성하도록 개선.
-
-### Problem
-현재 Logical Planner는 **스키마(컬럼 이름)만** 보고 플랜을 생성함.
-데이터 값을 보지 않으므로, `productDescriptors`가 HTML인지 plain text인지 알 수 없음.
-→ 데이터 특성에 맞지 않는 플랜 생성 위험 (예: HTML 텍스트에 직접 임베딩 → 성능 저하)
-
-### Design
-
-**1. ExamplePlan에 data_sample 필드 추가**
-
-**File**: `cadenza/planner/logical/examples.py`
-
-```python
-@dataclass
-class ExamplePlan:
-    pattern: str
-    intent: str
-    plan: Plan
-    data_sample: Optional[Dict[str, List[Dict[str, str]]]] = None  # {table: [row1, row2, ...]}
-```
-
-**2. PromptBuilder에서 data sample 포함**
-
-**File**: `cadenza/planner/logical/prompt.py`
-
-- `user_prompt()`에 `data_samples` 파라미터 추가
-- `_format_schemas()`를 확장하여 스키마 + 샘플 데이터 함께 표시:
-```
-## Tables
-  StyleDetails: [id, productDisplayName, brandName, articleType, baseColour, price, productDescriptors]
-  Sample rows:
-    Row 1: {id: "10102", productDisplayName: "Reebok Verona Supreme 2", productDescriptors: "<p>The reebok Verona Supreme 2 is a running shoe..."}
-    Row 2: {id: "10579", productDisplayName: "Puma Men Black Polo", productDescriptors: "<p><strong>Composition</strong><br/>..."}
-```
-
-**3. LogicalPlanner에서 data sample 전달**
-
-**File**: `cadenza/planner/logical/logical_planner.py`
-
-- `plan()` 메서드에서 입력 테이블로부터 N개 샘플 추출 (N=2~3)
-- `PromptBuilder.user_prompt()`에 전달
-
-**4. Few-shot example에 data sample 포함**
-
-```python
-ExamplePlan(
-    pattern="html_text_to_image_match",
-    intent="Match each product description to its most fitting product image",
-    data_sample={
-        "StyleDetails": [
-            {"productDescriptors": "<p>The reebok Verona Supreme 2 is a running shoe with a difference..."},
-        ],
-        "ImageMapping": [
-            {"filename": "10102.jpg"},
-        ],
-    },
-    plan=_p("""{ ... }"""),  # Plan that includes OpTextSum/OpTextKeyphrase to handle HTML
-)
-```
-
-### Implementation Steps
-
-1. `ExamplePlan` dataclass에 `data_sample` 필드 추가
-2. `ExamplePlan.to_prompt_block()`에서 data sample 포맷팅
-3. `PromptBuilder.user_prompt()`에 `data_samples` 파라미터 추가
-4. `PromptBuilder._format_schemas()` 확장 — 스키마 + 샘플 행 출력
-5. `LogicalPlanner.plan()`에서 입력 테이블로부터 샘플 추출 후 전달
-6. `BUILTIN_EXAMPLES`에 data sample 포함 예시 추가
-7. 테스트: HTML 포함 데이터에서 OpTextSum/OpTextKeyphrase가 포함된 플랜이 생성되는지 확인
-
-### Expected Impact
-- HTML/노이즈 데이터 → Planner가 전처리 연산자(Sum, Keyphrase, Rew) 포함 플랜 생성
-- 짧은 clean 텍스트 → 직접 임베딩/비교 플랜 생성 (불필요한 전처리 생략)
-- 이미지 데이터 특성 인지 → 적절한 이미지 연산자 선택
 
 ---
 
