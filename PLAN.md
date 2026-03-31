@@ -39,7 +39,7 @@
 
 | 테스트 | 상태 | 비고 |
 |--------|------|------|
-| test_live_sem_filter | PENDING | |
+| test_live_sem_filter | **PASS** | Q=1.0, Best=0.7357 |
 | test_live_sem_map | **PASS** | Q=0.95, Best=0.8838 |
 | test_live_sem_join | **PASS** | Q=0.9412, Best=0.7069 |
 | test_live_sem_extract | PASS | |
