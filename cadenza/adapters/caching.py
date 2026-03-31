@@ -6,7 +6,6 @@ from collections import OrderedDict
 from typing import Optional, cast
 
 from cadenza.adapters.content_types import serialize_content
-from cadenza.adapters.pricing import estimate_cost
 from cadenza.adapters.protocol import EmbeddingAdapter, LLMAdapter
 from cadenza.adapters.types import EmbedResult, GenerateResult, Message, Usage
 
@@ -38,14 +37,15 @@ def _emb_cache_key(model: str, text: str, kwargs: dict) -> str:
 
 
 class _CachedResponse:
-    """Cached LLM response with recorded token usage and latency."""
-    __slots__ = ("text", "prompt_tokens", "completion_tokens", "latency_sec")
+    """Cached LLM response with recorded token usage, cost, and latency."""
+    __slots__ = ("text", "prompt_tokens", "completion_tokens", "cost", "latency_sec")
 
     def __init__(self, text: str, prompt_tokens: int = 0, completion_tokens: int = 0,
-                 latency_sec: float = 0.0):
+                 cost: float = 0.0, latency_sec: float = 0.0):
         self.text = text
         self.prompt_tokens = prompt_tokens
         self.completion_tokens = completion_tokens
+        self.cost = cost
         self.latency_sec = latency_sec
 
 
@@ -125,6 +125,7 @@ class CachingLLMAdapter:
                     hit_usage.prompt_tokens += cached.prompt_tokens
                     hit_usage.completion_tokens += cached.completion_tokens
                     hit_usage.total_tokens += cached.prompt_tokens + cached.completion_tokens
+                    hit_usage.cost += cached.cost
                     hit_latencies.append(cached.latency_sec)
                 else:
                     outputs[i] = cached
@@ -138,10 +139,11 @@ class CachingLLMAdapter:
             result = self._inner.generate(miss_messages, **kwargs)
             miss_usage = result.usage
 
-            # Per-request token/latency for caching
+            # Per-request token/latency/cost for caching
             n = len(misses)
             avg_prompt = miss_usage.prompt_tokens // max(n, 1)
             avg_completion = miss_usage.completion_tokens // max(n, 1)
+            avg_cost = miss_usage.cost / max(n, 1)
             miss_latencies = result.per_request_latencies or []
             avg_latency = (
                 sum(miss_latencies) / len(miss_latencies) if miss_latencies
@@ -157,6 +159,7 @@ class CachingLLMAdapter:
                     text=out,
                     prompt_tokens=avg_prompt,
                     completion_tokens=avg_completion,
+                    cost=avg_cost,
                     latency_sec=lat,
                 ))
 
@@ -165,17 +168,14 @@ class CachingLLMAdapter:
         estimated_batch_latency = max(all_latencies) if all_latencies else 0.0
 
         # Combine: real API usage + replayed cached usage.
-        # Cost for hits is estimated from cached token counts (not averaged from misses),
-        # because production would pay for every request regardless of cache.
-        hit_cost = estimate_cost(
-            self.model, hit_usage.prompt_tokens, hit_usage.completion_tokens,
-        )
+        # Hit cost is replayed from per-request cost stored at cache-miss time,
+        # so production cost is accurately estimated even when all requests are cached.
         total_usage = Usage(
             prompt_tokens=miss_usage.prompt_tokens + hit_usage.prompt_tokens,
             completion_tokens=miss_usage.completion_tokens + hit_usage.completion_tokens,
             total_tokens=miss_usage.total_tokens + hit_usage.total_tokens,
             requests=len(batch),
-            cost=miss_usage.cost + hit_cost,
+            cost=miss_usage.cost + hit_usage.cost,
             estimated_latency_sec=estimated_batch_latency,
         )
 
@@ -227,22 +227,16 @@ class CachingEmbeddingAdapter:
                 embeddings[i] = emb
                 self._cache.set(key, emb)
 
-        # Estimate hit cost: production pays for all requests.
-        # Approximate hit tokens from miss average (embeddings don't cache token counts).
-        if n_hits > 0 and miss_usage.prompt_tokens > 0 and len(misses) > 0:
-            avg_tokens = miss_usage.prompt_tokens // len(misses)
-            hit_cost = estimate_cost(self.model, avg_tokens * n_hits)
-        else:
-            hit_cost = 0.0
+        # Estimate hit cost from miss per-request average.
+        # Embedding cache doesn't store per-request cost, so average is the best we can do.
+        n_miss = len(misses)
+        avg_cost = miss_usage.cost / max(n_miss, 1) if n_miss > 0 else 0.0
+        avg_tokens = miss_usage.prompt_tokens // max(n_miss, 1) if n_miss > 0 else 0
         total_usage = Usage(
-            prompt_tokens=miss_usage.prompt_tokens + (
-                (miss_usage.prompt_tokens // max(len(misses), 1)) * n_hits if misses else 0
-            ),
-            total_tokens=miss_usage.total_tokens + (
-                (miss_usage.total_tokens // max(len(misses), 1)) * n_hits if misses else 0
-            ),
+            prompt_tokens=miss_usage.prompt_tokens + avg_tokens * n_hits,
+            total_tokens=miss_usage.total_tokens + avg_tokens * n_hits,
             requests=len(texts),
-            cost=miss_usage.cost + hit_cost,
+            cost=miss_usage.cost + avg_cost * n_hits,
         )
 
         return EmbedResult(embeddings=cast(list[list[float]], embeddings), usage=total_usage, model=self.model)
