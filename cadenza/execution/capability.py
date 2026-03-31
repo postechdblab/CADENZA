@@ -140,13 +140,15 @@ _FILTER = NodeCapability(
         # ← auto-generated from _FILTER_FN_SPECS
         f"Supported single-function predicates: {_filter_fn_list()}.",
         "Tunable variables use ${var} syntax; var must be a key in the 'tune' dict.",
+        "When filtering on a CATALOG output score (float), prefer ${var} over a "
+        "hardcoded number — the optimizer will find the best threshold from data.",
         "UNSUPPORTED: combining a function call with arithmetic using AND/OR.",
         "UNSUPPORTED: combining two function calls using AND/OR.",
     ],
     valid_examples=[
-        'where: "score > 0.5"',
-        'where: "score >= 0.3 and score <= 0.9"',
-        'where: "score > ${threshold}"  -- requires threshold in tune dict',
+        'where: "score > ${t}", tune: {"t": {"default": 0.5, "range": [0.0, 1.0]}}  -- score threshold tuned by optimizer',
+        'where: "label == \'ENTAILMENT\'"  -- categorical: no tune needed',
+        'where: "relevant == True"  -- boolean: no tune needed',
         "where: \"contains(text, 'spam')\"",
         'where: "is_null(email)"',
         "where: \"isin(label, ['pos', 'neg'])\"",

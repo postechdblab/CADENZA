@@ -32,6 +32,7 @@ from cadenza.common.report import (
 )
 from cadenza.common.config import CadenzaConfig
 from cadenza.common.constants import TRACK_ID_COL
+from cadenza.common.logical import Plan
 from cadenza.common.physical import PhysicalPlan
 from cadenza.evaluator.evaluators import (
     EmptyGroundTruthPenaltyEvaluator,
@@ -328,6 +329,7 @@ class CadenzaOrchestrator:
             ground_truth_data=ground_truth_data,
             config=config,
             report=report,
+            operation_type="filter",
         )
 
         if result_df.empty:
@@ -442,6 +444,7 @@ class CadenzaOrchestrator:
             ground_truth_data=ground_truth_data,
             config=config,
             report=report,
+            operation_type="map",
         )
 
         final_df = df.copy()
@@ -540,8 +543,16 @@ class CadenzaOrchestrator:
             len(l1), len(l2), len(cartesian_df), semantic_cols,
         )
 
+        # Wrap instruction so LLM understands this is a filtering task
+        # over left/right pairs, not a scoring or similarity task.
+        col_desc = " and ".join(semantic_cols)
+        filter_instruction = (
+            f"Each row contains a pair ({col_desc}). "
+            f"Keep only rows where: {instruction}"
+        )
+
         filtered_result_df, stats = self.sem_filter(
-            instruction=instruction,
+            instruction=filter_instruction,
             df=cartesian_semantic,
             cols=semantic_cols,
             cadenza_config=config,
@@ -950,6 +961,7 @@ class CadenzaOrchestrator:
         ground_truth_data: Optional[pd.DataFrame],
         config: CadenzaConfig,
         report: Optional[PipelineReport] = None,
+        operation_type: Optional[str] = None,
     ) -> Tuple[pd.DataFrame, dict]:
         stats: Dict[str, Any] = {}
 
@@ -1007,6 +1019,12 @@ class CadenzaOrchestrator:
             seed_candidate_counts.append((seed_idx, len(expanded), []))
             candidates.extend(expanded)
 
+        # 2b. Sample-based semantic validation
+        if operation_type and validation_data is not None and not validation_data.empty:
+            candidates = self._validate_candidates_on_sample(
+                candidates, validation_data, table_schemas, operation_type,
+            )
+
         if report is not None:
             report.record_rule_exploration(RuleExplorationRecord(
                 seed_candidates=seed_candidate_counts,
@@ -1048,6 +1066,96 @@ class CadenzaOrchestrator:
         stats["summary"] = {"total_latency_sec": round(total, 4)}
 
         return exec_result.output, stats
+
+    # ── Sample-based semantic plan validation ────────────────────────────────
+
+    _CANARY_TRACK_ID = -999
+
+    def _validate_candidates_on_sample(
+        self,
+        candidates: List[Plan],
+        validation_data: pd.DataFrame,
+        table_schemas: Dict[str, List[str]],
+        operation_type: str,
+    ) -> List[Plan]:
+        """Run each candidate plan on a small sample and check semantic constraints.
+
+        Returns only candidates that satisfy the operation_type's contract:
+          - filter: a canary row (empty/irrelevant) must be dropped.
+                    Any real filter should reject the canary; passthrough plans keep it.
+          - map:    output has new columns, row count preserved
+        """
+        _MAX_SAMPLE = 5
+        sample = validation_data.head(_MAX_SAMPLE).copy()
+        input_cols = set(sample.columns)
+
+        # For filter: inject a canary row that any reasonable filter should reject.
+        if operation_type == "filter":
+            canary = {col: "" for col in sample.columns}
+            canary[TRACK_ID_COL] = self._CANARY_TRACK_ID
+            sample = pd.concat(
+                [sample, pd.DataFrame([canary])], ignore_index=True,
+            )
+
+        n_input = len(sample)
+        valid: List[Plan] = []
+
+        for plan in candidates:
+            try:
+                scan_tables = {n.table for n in plan.nodes if n.op == "SCAN"}
+                tables_map = {name: sample for name in scan_tables}
+                result = self.execution_engine.execute(plan, tables_map)
+                output = result.output
+                n_output = len(output)
+                output_cols = set(output.columns)
+
+                if operation_type == "filter":
+                    # Check if canary row was dropped
+                    canary_survived = (
+                        TRACK_ID_COL in output.columns
+                        and self._CANARY_TRACK_ID in output[TRACK_ID_COL].values
+                    )
+                    if not canary_survived:
+                        valid.append(plan)
+                    else:
+                        ops = " → ".join(n.op for n in plan.nodes)
+                        logger.warning(
+                            "[SampleValidation] Rejected plan (%s): "
+                            "filter did not drop canary row (%d → %d)",
+                            ops, n_input, n_output,
+                        )
+                elif operation_type == "map":
+                    new_cols = output_cols - input_cols
+                    if new_cols and n_output == n_input:
+                        valid.append(plan)
+                    else:
+                        ops = " → ".join(n.op for n in plan.nodes)
+                        logger.warning(
+                            "[SampleValidation] Rejected plan (%s): "
+                            "map must add columns (new=%s) and preserve rows (%d → %d)",
+                            ops, new_cols, n_input, n_output,
+                        )
+                else:
+                    valid.append(plan)
+            except Exception as e:
+                ops = " → ".join(n.op for n in plan.nodes)
+                logger.warning(
+                    "[SampleValidation] Plan (%s) execution failed: %s", ops, e,
+                )
+
+        if not valid:
+            logger.warning(
+                "[SampleValidation] All %d candidates rejected, "
+                "falling back to original candidates.",
+                len(candidates),
+            )
+            return candidates
+
+        logger.info(
+            "[SampleValidation] %d/%d candidates passed %s validation.",
+            len(valid), len(candidates), operation_type,
+        )
+        return valid
 
     # ── Oracle validation synthesis ───────────────────────────────────────────
 
