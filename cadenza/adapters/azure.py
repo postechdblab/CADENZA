@@ -15,6 +15,35 @@ else:
 
 OPENAI_AVAILABLE = AzureOpenAI is not None
 
+# ── Pricing (USD per 1M tokens) ──────────────────────────────────────────────
+# Source: Azure OpenAI pricing page.  Keys are matched by substring so that
+# deployment names like "gpt-4.1-mini" or "gpt-4o" resolve correctly.
+# Order matters: first match wins, so more specific prefixes come first.
+
+_PRICING_PER_1M: list[tuple[str, float, float]] = [
+    # (model_substring, prompt_$/1M, completion_$/1M)
+    ("gpt-4.1-mini",  0.40,   1.60),
+    ("gpt-4.1-nano",  0.10,   0.40),
+    ("gpt-4.1",       2.00,   8.00),
+    ("gpt-4o-mini",   0.15,   0.60),
+    ("gpt-4o",        2.50,  10.00),
+    ("gpt-4-turbo",  10.00,  30.00),
+    ("gpt-4",        30.00,  60.00),
+    ("gpt-3.5",       0.50,   1.50),
+    ("text-embedding-3-large", 0.13, 0.0),
+    ("text-embedding-3-small", 0.02, 0.0),
+    ("text-embedding-ada",     0.10, 0.0),
+]
+
+
+def _estimate_cost(model: str, prompt_tokens: int, completion_tokens: int) -> float:
+    """Estimate USD cost from token counts and model name."""
+    model_lower = model.lower()
+    for substring, prompt_rate, completion_rate in _PRICING_PER_1M:
+        if substring in model_lower:
+            return (prompt_tokens * prompt_rate + completion_tokens * completion_rate) / 1_000_000
+    return 0.0
+
 
 def get_azure_ad_token_provider():
     try:
@@ -153,6 +182,7 @@ class AzureOpenAIChatAdapter:
                     usage.total_tokens += int(resp.usage.total_tokens or 0)
 
         usage.requests = len(batch)
+        usage.cost = _estimate_cost(self.model, usage.prompt_tokens, usage.completion_tokens)
         return GenerateResult(
             outputs=outputs, usage=usage, model=self.model,
             per_request_latencies=latencies,
@@ -181,4 +211,5 @@ class AzureOpenAIEmbeddingAdapter:
             usage.prompt_tokens = int(resp.usage.prompt_tokens or 0)
             usage.total_tokens = int(resp.usage.total_tokens or 0)
         usage.requests = 1
+        usage.cost = _estimate_cost(self.model, usage.prompt_tokens, 0)
         return EmbedResult(embeddings=embeddings, usage=usage, model=self.model)
