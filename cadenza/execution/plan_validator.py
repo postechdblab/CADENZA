@@ -253,6 +253,22 @@ class PlanValidator:
                                f"{node.name!r} bindings {sorted(logical_op.bindings)}.",
                     ))
 
+            # Validate const_params (op_params) against spec
+            from cadenza.common.params import StringListParamSpec
+            for pname, pspec in logical_op.const_params.items():
+                if isinstance(pspec, StringListParamSpec) and pspec.min_items is not None:
+                    val = node.op_params.get(pname, [])
+                    if isinstance(val, list) and len(val) < pspec.min_items:
+                        errors.append(ValidationError(
+                            stage=3, node_id=node.id,
+                            error_code="PARAM_TOO_FEW_ITEMS",
+                            detail=(
+                                f"Parameter '{pname}' has {len(val)} items "
+                                f"but requires at least {pspec.min_items}. "
+                                f"Provided: {val}"
+                            ),
+                        ))
+
         return errors
 
     # ── Stage 4: Capability validation ────────────────────────────────────────

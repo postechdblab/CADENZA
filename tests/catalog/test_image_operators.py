@@ -177,7 +177,7 @@ class TestImageClsUnit:
         raw = pd.DataFrame({"predictions": [[_Pred("cat", 0.9), _Pred("dog", 0.1)]]})
         result = pd.DataFrame({"image": [None]})
         out = _spec_post(raw, result, {"labels": ["cat", "dog"]})
-        assert out["label"].iloc[0] == "cat"
+        assert out["label"].iloc[0] == "CAT"
         assert abs(out["score"].iloc[0] - 0.9) < 1e-6
 
     def test_gp_post_parses_json(self):
@@ -185,7 +185,7 @@ class TestImageClsUnit:
         raw = pd.DataFrame({"response": ['{"label": "cat", "score": 0.85}']})
         result = pd.DataFrame({"image": [None]})
         out = _gp_post(raw, result, {"labels": ["cat", "dog"]})
-        assert out["label"].iloc[0] == "cat"
+        assert out["label"].iloc[0] == "CAT"
         assert abs(out["score"].iloc[0] - 0.85) < 1e-6
 
 
@@ -207,7 +207,7 @@ class TestImageObjUnit:
         out = _spec_post(raw, result, {"min_score": 0.5, "max_objects": 20})
         rows = out["_obj_rows"].iloc[0]
         assert len(rows) == 1
-        assert rows[0]["label"] == "cat"
+        assert rows[0]["label"] == "CAT"
 
     def test_spec_post_empty_list_yields_none(self):
         from cadenza.catalog.operators.image.op_image_obj import _spec_post
@@ -227,7 +227,7 @@ class TestImageObjUnit:
         result = pd.DataFrame({"input": [None]})
         out = _gp_post(raw, result, {"min_score": 0.3, "max_objects": 20})
         rows = out["_obj_rows"].iloc[0]
-        assert rows[0]["label"] == "person"
+        assert rows[0]["label"] == "PERSON"
 
 
 class TestImageRegionUnit:

@@ -70,7 +70,7 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.Data
                 "x2": float(box.get("x2", 0)),
                 "y2": float(box.get("y2", 0)),
             } if isinstance(box, dict) else {"x1": 0, "y1": 0, "x2": 0, "y2": 0}
-            filtered.append({"label": lbl, "score": sc, "bbox": bbox})
+            filtered.append({"label": lbl.upper().replace(" ", "_"), "score": sc, "bbox": bbox})
 
         filtered = filtered[:max_objects]
         if filtered:
@@ -141,7 +141,7 @@ def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFr
                     "x2": float(bbox_raw.get("x2", 0)),
                     "y2": float(bbox_raw.get("y2", 0)),
                 } if isinstance(bbox_raw, dict) else {"x1": 0, "y1": 0, "x2": 0, "y2": 0}
-                filtered.append({"label": lbl, "score": sc, "bbox": bbox})
+                filtered.append({"label": lbl.upper().replace(" ", "_"), "score": sc, "bbox": bbox})
             filtered = filtered[:max_objects]
             if filtered:
                 avg_sc = sum(f["score"] for f in filtered) / len(filtered)

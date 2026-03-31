@@ -21,6 +21,7 @@ class StringParamSpec:
 class StringListParamSpec:
     type: Literal["string_list"] = "string_list"
     item_pattern: Optional[str] = None
+    min_items: Optional[int] = None
     max_items: Optional[int] = None
     description: Optional[str] = None
     style: Optional[str] = None

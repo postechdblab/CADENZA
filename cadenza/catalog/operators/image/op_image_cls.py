@@ -49,7 +49,7 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.Data
                 lbl, sc = "", 0.0
         else:
             lbl, sc = next(iter(valid_labels), ""), 0.0
-        labels.append(lbl)
+        labels.append(lbl.upper().replace(" ", "_"))
         scores.append(max(0.0, min(1.0, sc)))
     result["label"] = labels
     result["score"] = scores
@@ -88,7 +88,7 @@ def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFr
         except Exception:
             lbl = next(iter(valid_labels), "")
             sc = 0.5
-        labels.append(lbl)
+        labels.append(lbl.upper().replace(" ", "_"))
         scores.append(sc)
     result["label"] = labels
     result["score"] = scores

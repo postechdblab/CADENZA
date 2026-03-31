@@ -831,25 +831,31 @@ def build_default_catalog() -> CadenzaCatalog:
         op_type="MAP",
         modality="image",
         category="ATTRIBUTIVE",
-        description="Image classification (top-1). Output label is exactly one of const param labels (Output label must match one element of labels EXACTLY (case-sensitive). No normalization.).",
+        description=(
+            "Image classification (top-1). Requires at least 2 concrete, "
+            "mutually exclusive labels (e.g. ['CAT', 'DOG', 'CAR']). "
+            "Output label is UPPER_SNAKE_CASE and matches one of the provided labels."
+        ),
         bindings={"image": "image"},
         outputs=[
             ColumnSpec(
                 "label", "string",
-                description="Predicted label (must be one of `labels`).",
-                enum_from_param="labels"
+                description="Predicted label (UPPER_SNAKE_CASE, one of `labels`).",
+                enum_from_param="labels",
+                style=UPPER_SNAKE,
             ),
             SCORE,
         ],
         const_params={
             "labels": StringListParamSpec(
                 item_pattern=r"(?i)^(?!(?:OTHER|OTHERS|ETC|MISC|UNKNOWN|NONE)(?:$|_))(?!(?:NOT|NO|NON|WITHOUT)(?:$|_))[A-Za-z0-9_]{1,64}$",
+                min_items=2,
                 max_items=8,
                 description=(
-                    "Candidate labels for zero-shot/NLI classification. "
-                    "You MAY provide a single label (size=1) if that is sufficient. "
-                    "HARD RULE: Do NOT include any fallback/catch-all label (OTHER/ETC/MISC/UNKNOWN/NONE) "
-                    "and do NOT use negated labels. Use only content-specific labels"
+                    "Candidate labels for zero-shot classification (minimum 2 required). "
+                    "Must be concrete, mutually exclusive category names (e.g. ['CAT', 'DOG', 'BIRD']). "
+                    "HARD RULE: Do NOT include fallback labels (OTHER/ETC/MISC/UNKNOWN/NONE) "
+                    "and do NOT use negated labels. Single-label classification is meaningless."
                 )
             ),
             "label_definitions": StringListParamSpec(
