@@ -791,3 +791,73 @@ def test_live_sem_filter_images(orchestrator, live_config):
     assert len(filtered) < len(df), (
         f"Filter should reduce rows: {len(filtered)} vs {len(df)}"
     )
+
+
+# ── T-E2E-LIVE-11: sem_map with images (COCO) ──────────────────────────────
+
+def test_live_sem_map_images(orchestrator, live_config):
+    """Full pipeline: sem_map on image data — describe each image.
+
+    Uses 4 COCO images with clear subjects. Checks that:
+    1. Output has the new column with a description per row.
+    2. Row count is preserved.
+    3. Descriptions contain relevant keywords for at least some images.
+    """
+    from PIL import Image
+    import io
+    import urllib.request
+
+    images = [
+        ("000000039769", "two cats on a couch", ["cat"]),
+        ("000000128476", "elephant", ["elephant"]),
+        ("000000037777", "baseball players", ["baseball", "player", "sport"]),
+        ("000000252219", "traffic with cars", ["car", "vehicle", "traffic"]),
+    ]
+
+    rows = []
+    for img_id, desc, _ in images:
+        url = f"http://images.cocodataset.org/val2017/{img_id}.jpg"
+        try:
+            data = urllib.request.urlopen(url, timeout=15).read()
+            img = Image.open(io.BytesIO(data)).convert("RGB")
+            rows.append({"id": img_id, "image": img})
+        except Exception:
+            pass
+
+    if len(rows) < 3:
+        pytest.skip("Not enough COCO images accessible")
+
+    df = pd.DataFrame(rows)
+
+    mapped, stats = orchestrator.sem_map(
+        "describe what is in each image in one sentence",
+        df,
+        cols=["image"],
+        suffix="_caption",
+        cadenza_config=live_config,
+    )
+
+    # Row count preserved
+    assert len(mapped) == len(df), (
+        f"sem_map should preserve row count: {len(mapped)} vs {len(df)}"
+    )
+    # New column exists
+    assert "_caption" in mapped.columns, (
+        f"Expected '_caption' column, got: {list(mapped.columns)}"
+    )
+    # At least some captions are non-empty
+    captions = mapped["_caption"].tolist()
+    non_empty = [c for c in captions if c and str(c).strip()]
+    assert len(non_empty) >= len(df) // 2, (
+        f"Too few non-empty captions ({len(non_empty)}/{len(df)}): {captions}"
+    )
+    # Spot check: cats image should mention cat-related words
+    cats_row = mapped[mapped["id"] == "000000039769"]
+    if not cats_row.empty:
+        caption = str(cats_row["_caption"].iloc[0]).lower()
+        assert any(w in caption for w in ["cat", "kitten", "feline", "animal"]), (
+            f"Cats image caption doesn't mention cats: {caption}"
+        )
+    assert len(filtered) < len(df), (
+        f"Filter should reduce rows: {len(filtered)} vs {len(df)}"
+    )

@@ -1216,15 +1216,15 @@ class CadenzaOrchestrator:
         sample_df = df.sample(n=n, random_state=42).copy()
         docs = _df_to_docs(sample_df, cols)
 
+        map_instruction = (
+            f"{instruction}\n\n"
+            "Apply the instruction to this row. "
+            "Output only the result value, nothing else."
+        )
         prompts = [
             [Message(
                 role="user",
-                content=(
-                    f"Instruction: {instruction}\n\n"
-                    f"Row: {json.dumps(doc, ensure_ascii=False)}\n\n"
-                    "Apply the instruction to this row. "
-                    "Output only the result value, nothing else."
-                ),
+                content=_build_oracle_content(map_instruction, doc),
             )]
             for doc in docs
         ]
