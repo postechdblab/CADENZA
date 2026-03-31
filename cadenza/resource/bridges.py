@@ -14,13 +14,19 @@ Usage example:
 """
 from __future__ import annotations
 
-from typing import Any, List, Type
+import base64
+import io
+import logging
+from typing import Any, List, Optional, Type
 
 from pydantic import Field
 
+from cadenza.adapters.content_types import ImageContent, TextContent
 from cadenza.adapters.protocol import EmbeddingAdapter, LLMAdapter
 from cadenza.adapters.types import Message
 from cadenza.resource.base_resource import BaseAPIResource, DictCompatibleModel
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -29,9 +35,11 @@ from cadenza.resource.base_resource import BaseAPIResource, DictCompatibleModel
 
 
 class LLMResourceInput(DictCompatibleModel):
+    model_config = {"arbitrary_types_allowed": True}
     text: str = Field(default="", description="User prompt text to send to the LLM.")
     prompt: str = Field(default="", description="Operator-prepared prompt (takes priority over text).")
     system_message: str = Field(default="", description="Optional system message for the LLM.")
+    image: Any = Field(default=None, description="Optional image (PIL Image, bytes, or URL string) for vision LLMs.")
 
 
 class LLMResourceOutput(DictCompatibleModel):
@@ -77,16 +85,50 @@ class LLMAdapterResource(BaseAPIResource[LLMResourceInput, LLMResourceOutput]):
         # Already assigned in __init__, so return as-is
         return self._adapter
 
+    @staticmethod
+    def _image_to_data_uri(img: Any) -> Optional[str]:
+        """Convert PIL Image, bytes, or URL string to a base64 data URI."""
+        if img is None:
+            return None
+        # PIL Image
+        if hasattr(img, "save") and hasattr(img, "mode"):
+            buf = io.BytesIO()
+            # Convert to RGB if needed (RGBA, L, etc.)
+            if img.mode not in ("RGB",):
+                img = img.convert("RGB")
+            img.save(buf, format="JPEG", quality=85)
+            b64 = base64.b64encode(buf.getvalue()).decode()
+            return f"data:image/jpeg;base64,{b64}"
+        # Raw bytes
+        if isinstance(img, (bytes, bytearray)):
+            b64 = base64.b64encode(img).decode()
+            return f"data:image/png;base64,{b64}"
+        # URL string (http:// or data:)
+        if isinstance(img, str) and (img.startswith("http") or img.startswith("data:")):
+            return img
+        return None
+
     def _predict_batch_impl(
         self, inputs: List[LLMResourceInput]
     ) -> List[LLMResourceOutput]:
         batch = []
         for inp in inputs:
-            user_content = inp.prompt if inp.prompt else inp.text
+            user_text = inp.prompt if inp.prompt else inp.text
             messages: list[Message] = []
             if inp.system_message:
                 messages.append(Message(role="system", content=inp.system_message))
-            messages.append(Message(role="user", content=user_content))
+
+            # Build multimodal message if image is present
+            image_uri = self._image_to_data_uri(inp.image)
+            if image_uri is not None:
+                parts = [
+                    ImageContent(url=image_uri, detail="low"),
+                    TextContent(text=user_text),
+                ]
+                messages.append(Message(role="user", content=parts))
+            else:
+                messages.append(Message(role="user", content=user_text))
+
             batch.append(messages)
         result = self._adapter.generate(batch)
         # Accumulate the Usage.cost populated by the adapter (adapter owns pricing)
