@@ -192,7 +192,7 @@ class RouterFactory:
 
     # ── Mock data synthesis from data contract ────────────────────────────────
 
-    _N_MOCK_ROWS = 6
+    _N_MOCK_ROWS = 8
 
     @staticmethod
     def _synthesize_mock_df(bindings: Optional[Dict[str, str]] = None) -> pd.DataFrame:
@@ -200,6 +200,9 @@ class RouterFactory:
 
         This replaces LLM-generated mock data — ensures verification runs
         against the same dtypes that will appear in production.
+
+        Includes edge cases: None/NaN, empty strings, long text, varied image
+        sizes/modes, non-ascii, HTML, URLs.
         """
         n = RouterFactory._N_MOCK_ROWS
         if not bindings:
@@ -210,14 +213,15 @@ class RouterFactory:
             if dtype == "image":
                 try:
                     from PIL import Image
-                    # Varying sizes to create feature variance
                     cols[slot] = [
                         Image.new("RGB", (64, 64), (200, 100, 50)),
                         Image.new("RGB", (128, 96), (50, 200, 100)),
                         Image.new("RGB", (32, 32), (100, 50, 200)),
-                        Image.new("RGB", (256, 256), (0, 0, 0)),
-                        Image.new("RGB", (64, 64), (255, 255, 255)),
+                        Image.new("RGBA", (256, 256), (0, 0, 0, 128)),
+                        Image.new("L", (64, 64), 128),           # grayscale
+                        None,                                     # missing
                         Image.new("RGB", (80, 60), (128, 128, 128)),
+                        Image.new("RGB", (640, 480), (255, 0, 0)),
                     ][:n]
                 except ImportError:
                     cols[slot] = [None] * n
@@ -226,18 +230,22 @@ class RouterFactory:
                     "hello world",
                     "A much longer sentence with several words for testing variance.",
                     "",
+                    None,
                     "Números, café, naïve — non-ascii text",
-                    "http://example.com/page?q=test",
-                    "<p>HTML-like <b>content</b></p>",
+                    "http://example.com/page?q=test&lang=en",
+                    "<p>HTML-like <b>content</b> with tags</p>",
+                    "x" * 500,                                    # long text
                 ][:n]
             elif dtype == "float":
-                cols[slot] = [0.1, 0.5, 0.9, 0.0, 1.0, 0.33][:n]
+                cols[slot] = [0.1, 0.5, 0.9, 0.0, 1.0, None, 0.33, 0.77][:n]
             elif dtype == "int":
-                cols[slot] = [1, 5, 10, 0, 100, 42][:n]
+                cols[slot] = [1, 5, 10, 0, 100, None, 42, 999][:n]
             elif dtype == "bool":
-                cols[slot] = [True, False, True, False, True, False][:n]
+                cols[slot] = [True, False, True, False, True, None, False, True][:n]
             elif dtype == "audio":
-                cols[slot] = [b"\x00" * 100] * n
+                cols[slot] = [b"\x00" * 100, b"\xff" * 200, None,
+                              b"\x00" * 50, b"\xff" * 100, b"\x00" * 300,
+                              None, b"\x00" * 150][:n]
             else:
                 cols[slot] = [f"val_{i}" for i in range(n)]
 
