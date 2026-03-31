@@ -1,11 +1,11 @@
 """
-Tests for Azure adapter cost estimation.
+Tests for token-to-USD cost estimation.
 """
 from __future__ import annotations
 
 import pytest
 
-from cadenza.adapters.azure import _estimate_cost
+from cadenza.adapters.pricing import estimate_cost as _estimate_cost
 
 
 class TestEstimateCost:
