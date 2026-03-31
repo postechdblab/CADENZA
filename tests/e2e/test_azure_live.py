@@ -655,3 +655,72 @@ def test_live_adapter_batch(llm_adapter):
     assert "5" in result.outputs[0]
     assert "6" in result.outputs[1]
     assert result.usage.requests == 2
+
+
+# ── T-E2E-LIVE-09: binary operator router synthesis ────────────────────────
+
+def test_live_binary_router_synthesis(planning_adapter):
+    """Real LLM synthesizes a working router for a binary (pair) operator.
+
+    Verifies:
+    1. LLM produces valid extract_features + score code for left/right columns.
+    2. Router returns correct-length float[0,1] scores on a pair DataFrame.
+    3. Scores have non-trivial variance (not collapsed to a constant).
+    """
+    import copy
+    import numpy as np
+    from cadenza.catalog.catalog import CADENZA_CATALOG
+    from cadenza.catalog.operators import register_all_operators
+    from cadenza.orchestrator import _LMAdapterBridge
+    from cadenza.planner.physical.compiler import PhysicalPlanCompiler
+    from cadenza.planner.physical.config import PhysicalConfig
+
+    lm = _LMAdapterBridge(planning_adapter)
+
+    catalog = copy.deepcopy(CADENZA_CATALOG)
+    register_all_operators(catalog)
+
+    compiler = PhysicalPlanCompiler(
+        config=PhysicalConfig(
+            router_strategy="generative",
+            planning_lm=lm,
+        ),
+        catalog=catalog,
+    )
+
+    # Build data contract for OpTextNLI (binary: left/right)
+    contract = compiler._build_data_contract("OpTextNLI")
+    assert "pair" in contract.lower() or "relationship" in contract.lower()
+
+    # Synthesize router via real LLM
+    from cadenza.planner.physical.router.router_factory import RouterFactory
+    fn = RouterFactory.create_generative(
+        lm=lm,
+        data_contract=contract,
+        stage_names=["nli_deberta", "llm_classification"],
+    )
+
+    # Test on diverse pair data
+    df = pd.DataFrame({
+        "left": [
+            "The cat sat on the mat.",
+            "Climate change is accelerating worldwide.",
+            "She bought a red car.",
+            "The restaurant serves Italian food.",
+            "Python is a programming language.",
+        ],
+        "right": [
+            "The cat sat on the mat.",               # identical
+            "Global warming is getting faster.",      # paraphrase
+            "He sold a blue truck.",                  # related but different
+            "The weather is sunny today.",            # unrelated
+            "x" * 500,                                # length asymmetry
+        ],
+    })
+    scores = fn(df)
+
+    assert len(scores) == len(df), f"Length mismatch: {len(scores)} vs {len(df)}"
+    assert all(np.isfinite(scores)), f"Non-finite scores: {scores}"
+    assert all(0 <= s <= 1 for s in scores), f"Out-of-range scores: {scores}"
+    # Scores should have some variance (not all identical)
+    assert np.std(scores) > 0.01, f"Scores collapsed to constant: {scores}"

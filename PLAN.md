@@ -1,11 +1,15 @@
-# Current Milestone: Qualified Column References in Plan Format
+# Current Milestone: Binary Operator Router (Relationship-Based Routing)
 
-## Goal
-Introduce qualified column references (node-scoped) into the plan format to eliminate
-column name collisions when the same CATALOG operator is used multiple times in a plan.
-This is the fundamental solution — analogous to SQL's `table.column` qualification.
+## Previous Milestone: Qualified Column References in Plan Format ✅
 
-## Status: Design Phase
+### Achieved
+- Prompt rule: mandatory output_prefix documented in system prompt
+- Validator: MISSING_PREFIX error rejects CATALOG without output_prefix
+- ColumnOracle: schema_after() applies prefix to output columns
+- All tests use output_prefix; dedicated MISSING_PREFIX error test added
+- Execution engine applies prefix at runtime
+
+## Status: Planning Phase
 
 ---
 

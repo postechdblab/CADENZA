@@ -231,6 +231,18 @@ class TestStage2Columns:
         errs = PlanValidator(cat).validate(plan, _SCHEMAS)
         assert any("ghost" in e.detail for e in errs)
 
+    def test_catalog_missing_output_prefix(self):
+        cat = _catalog_with_logical("Op", {"input": "string"})
+        plan = _plan(
+            ScanNode(id="s", table="docs"),
+            CatalogNode(id="c", name="Op", input="s",
+                        bind={"input": "text"}),
+            output="c",
+        )
+        errs = PlanValidator(cat).validate(plan, _SCHEMAS)
+        assert len(errs) >= 1
+        assert any(e.error_code == "MISSING_PREFIX" for e in errs)
+
     def test_error_includes_available_columns(self):
         plan = _plan(
             ScanNode(id="s", table="docs"),

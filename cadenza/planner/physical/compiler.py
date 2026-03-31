@@ -180,6 +180,13 @@ class PhysicalPlanCompiler:
         ]
         for slot, dtype in (spec.bindings or {}).items():
             lines.append(f"  {slot}: {dtype}")
+        if len(spec.bindings or {}) >= 2:
+            slots = ", ".join(spec.bindings.keys())
+            lines.append(
+                f"Input type: PAIR — features should capture the RELATIONSHIP "
+                f"between {slots} (e.g. lexical overlap, length ratio, containment, "
+                f"negation asymmetry) rather than individual column properties."
+            )
         lines.append("Outputs:")
         for out in (spec.outputs or []):
             lines.append(f"  {out.name}: {out.dtype}")

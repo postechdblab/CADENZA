@@ -324,3 +324,58 @@ def test_ppc_09_router_cache_same_operator():
     # Both should use the same cached router (keyed by op_name, not op_params)
     assert pp_a.router_fns["c"] is pp_b.router_fns["c"]
     assert len(compiler._router_cache) == 1
+
+
+# ── T-PPC-10: _build_data_contract binary vs unary ───────────────────────────
+
+def _make_compiler_with_logical(op_name: str, bindings: dict) -> PhysicalPlanCompiler:
+    """Helper: compiler whose catalog has a LogicalOpSpec with given bindings."""
+    op = _make_op(n_routable=2)
+    cat = CadenzaCatalog()
+    cat.register_logical(LogicalOpSpec(
+        name=op_name,
+        op_type="MAP",
+        modality="text",
+        category="ASSOCIATIVE",
+        description=f"test op {op_name}",
+        bindings=bindings,
+        outputs=[ColumnSpec(name="out", dtype="string")],
+    ))
+    cat.register_physical(PhysicalImplSpec(
+        impl_id=f"{op_name}_impl",
+        logical_name=op_name,
+        backend="cascade",
+        operator=op,
+    ))
+    return PhysicalPlanCompiler(
+        config=PhysicalConfig(router_strategy="random"),
+        catalog=cat,
+    )
+
+
+def test_ppc_10_data_contract_binary_includes_pair_hint():
+    """Binary operator (2 bindings) data contract includes relationship guidance."""
+    compiler = _make_compiler_with_logical(
+        "OpTextNLI", bindings={"left": "string", "right": "string"},
+    )
+    contract = compiler._build_data_contract("OpTextNLI")
+    assert "left" in contract
+    assert "right" in contract
+    # Must signal that this is a pair operator
+    low = contract.lower()
+    assert "pair" in low or "relationship" in low, (
+        f"Binary data contract should mention pair/relationship, got:\n{contract}"
+    )
+
+
+def test_ppc_10_data_contract_unary_no_pair_hint():
+    """Unary operator (1 binding) data contract does NOT include pair hint."""
+    compiler = _make_compiler_with_logical(
+        "OpTextCls", bindings={"input": "string"},
+    )
+    contract = compiler._build_data_contract("OpTextCls")
+    assert "input" in contract
+    low = contract.lower()
+    assert "pair" not in low and "relationship" not in low, (
+        f"Unary data contract should NOT mention pair/relationship, got:\n{contract}"
+    )

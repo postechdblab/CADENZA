@@ -309,3 +309,103 @@ df = pd.DataFrame({"text": ["a", "b"]})
 """
     ok, report = RouterFactory._verify_router_code(feat_code, score_code, mock_code)
     assert ok, report
+
+
+# ── T-RF-09: Binary operator router ──────────────────────────────────────────
+
+def _binary_good_response() -> str:
+    """Valid LLM response for a binary (pair) operator using relationship features."""
+    return """\
+```text
+ROUTER_NAME=NLIPairRouter
+```
+```python
+# FEATURE_EXTRACTOR_CODE
+def extract_features(df):
+    import numpy as np
+    left = df["left"].fillna("").astype(str)
+    right = df["right"].fillna("").astype(str)
+    left_len = np.log1p(left.str.len())
+    right_len = np.log1p(right.str.len())
+    ratio = np.minimum(left_len, right_len) / np.maximum(left_len, right_len).clip(lower=1)
+    return {"left_len": left_len, "right_len": right_len, "ratio": ratio}
+```
+```python
+# SCORING_FN_CODE
+def score(features):
+    return features["ratio"] * 0.5 + features["left_len"] / (features["left_len"] + 5) * 0.5
+```
+```python
+# MOCK_DATA_CODE
+import pandas as pd
+import numpy as np
+df = pd.DataFrame({"left": ["hello world", "short", "a very long sentence here"],
+                    "right": ["hello world", "completely different text", "a"]})
+```
+"""
+
+
+def _binary_df() -> pd.DataFrame:
+    return pd.DataFrame({
+        "left":  ["same text", "hello", "a" * 200, "x", "short phrase"],
+        "right": ["same text", "completely different topic here", "b", "y" * 150, "short phrase too"],
+    })
+
+
+def test_rf_09_binary_router_callable_and_correct_length():
+    """Binary router produced from mock LLM works on a left/right DataFrame."""
+    lm = _make_lm(_binary_good_response())
+    fn = RouterFactory.create_generative(
+        lm=lm,
+        data_contract=(
+            "Operator: OpTextNLI\nModality: text\nType: MAP\n"
+            "Description: Natural language inference over a text pair.\n"
+            "Bindings (input slot → dtype):\n  left: string\n  right: string\n"
+            "Input type: PAIR — features should capture the RELATIONSHIP between left and right.\n"
+            "Outputs:\n  label: string"
+        ),
+        stage_names=["nli_deberta", "llm_classification"],
+    )
+    df = _binary_df()
+    result = fn(df)
+    assert len(result) == len(df)
+    assert all(np.isfinite(result))
+    assert all(0 <= v <= 1 for v in result)
+
+
+def test_rf_09_binary_router_scores_in_0_1():
+    """Binary router scores are bounded in [0, 1]."""
+    lm = _make_lm(_binary_good_response())
+    fn = RouterFactory.create_generative(
+        lm=lm,
+        data_contract="Operator: OpTextNLI\nBindings:\n  left: string\n  right: string",
+        stage_names=["stage0", "stage1"],
+    )
+    result = fn(_binary_df())
+    assert np.all(result >= 0.0)
+    assert np.all(result <= 1.0)
+
+
+def test_rf_09_binary_verify_pair_mock_passes():
+    """Verification passes for well-formed binary feature extractor + scorer."""
+    feat_code = """\
+def extract_features(df):
+    import numpy as np
+    left = df["left"].fillna("").astype(str)
+    right = df["right"].fillna("").astype(str)
+    left_len = np.log1p(left.str.len())
+    right_len = np.log1p(right.str.len())
+    ratio = np.minimum(left_len, right_len) / np.maximum(left_len, right_len).clip(lower=1)
+    return {"left_len": left_len, "right_len": right_len, "ratio": ratio}
+"""
+    score_code = """\
+def score(features):
+    return features["ratio"] * 0.5 + features["left_len"] / (features["left_len"] + 5) * 0.5
+"""
+    mock_code = """\
+import pandas as pd
+df = pd.DataFrame({"left": ["hello world", "short", "a very long sentence here"],
+                    "right": ["hello world", "completely different text", "a"]})
+"""
+    ok, report = RouterFactory._verify_router_code(feat_code, score_code, mock_code)
+    assert ok, report
