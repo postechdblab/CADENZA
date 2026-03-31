@@ -140,7 +140,7 @@ Cost rule
 * Router features must be cheap: never fetch/load images (no network/disk IO).
 * Only use missingness/type-presence proxies for non-text columns.
 
-Output format (MUST be EXACTLY 4 fenced blocks; nothing else)
+Output format (MUST be EXACTLY 3 fenced blocks; nothing else)
 
 1. router_name block:
 ```text
@@ -163,21 +163,9 @@ def score(features):
     ...
 ```
 
-4. mock_data_code block:
-
-```python
-# MOCK_DATA_CODE
-import pandas as pd
-import numpy as np
-import re
-df = ...
-```
-
 Output length limits (avoid truncation)
-* Keep total output under ~120 lines.
-* mock_data_code: <= 10 rows, <= 2 cols, no literal > 120 chars
-  * long text via code: "z"*800, etc.
-  * include short edge cases: "", None, non-ascii, url/email, html-like, control chars
+* Keep total output under ~80 lines.
+* Do NOT include a mock data block — verification data is auto-generated.
 * Do NOT include extra triple backticks inside code (even in strings/comments).
 """
 
@@ -191,7 +179,7 @@ Strategy 0 is cheapest/weakest; Strategy N is most expensive/strongest.
 [Target Strategies] (strictly ordered)
 {strategies_block}
 
-Output format MUST follow the 4-block rule described in the system prompt.
+Output format MUST follow the 3-block rule described in the system prompt.
 """
 
 
@@ -201,6 +189,59 @@ class RouterFactory:
     The returned router_fn has signature: (df: pd.DataFrame) -> np.ndarray
     where the array contains float values in [0, 1], one per row.
     """
+
+    # ── Mock data synthesis from data contract ────────────────────────────────
+
+    _N_MOCK_ROWS = 6
+
+    @staticmethod
+    def _synthesize_mock_df(bindings: Optional[Dict[str, str]] = None) -> pd.DataFrame:
+        """Build a mock DataFrame from operator bindings with correct dtypes.
+
+        This replaces LLM-generated mock data — ensures verification runs
+        against the same dtypes that will appear in production.
+        """
+        n = RouterFactory._N_MOCK_ROWS
+        if not bindings:
+            return pd.DataFrame({"_dummy": list(range(n))})
+
+        cols: Dict[str, list] = {}
+        for slot, dtype in bindings.items():
+            if dtype == "image":
+                try:
+                    from PIL import Image
+                    # Varying sizes to create feature variance
+                    cols[slot] = [
+                        Image.new("RGB", (64, 64), (200, 100, 50)),
+                        Image.new("RGB", (128, 96), (50, 200, 100)),
+                        Image.new("RGB", (32, 32), (100, 50, 200)),
+                        Image.new("RGB", (256, 256), (0, 0, 0)),
+                        Image.new("RGB", (64, 64), (255, 255, 255)),
+                        Image.new("RGB", (80, 60), (128, 128, 128)),
+                    ][:n]
+                except ImportError:
+                    cols[slot] = [None] * n
+            elif dtype in ("string", "text"):
+                cols[slot] = [
+                    "hello world",
+                    "A much longer sentence with several words for testing variance.",
+                    "",
+                    "Números, café, naïve — non-ascii text",
+                    "http://example.com/page?q=test",
+                    "<p>HTML-like <b>content</b></p>",
+                ][:n]
+            elif dtype == "float":
+                cols[slot] = [0.1, 0.5, 0.9, 0.0, 1.0, 0.33][:n]
+            elif dtype == "int":
+                cols[slot] = [1, 5, 10, 0, 100, 42][:n]
+            elif dtype == "bool":
+                cols[slot] = [True, False, True, False, True, False][:n]
+            elif dtype == "audio":
+                cols[slot] = [b"\x00" * 100] * n
+            else:
+                cols[slot] = [f"val_{i}" for i in range(n)]
+
+        return pd.DataFrame(cols)
 
     @staticmethod
     def create_random(op_name: str = "") -> Callable:
@@ -215,6 +256,7 @@ class RouterFactory:
         data_contract: str,
         *,
         stage_names: Optional[List[str]] = None,
+        bindings: Optional[Dict[str, str]] = None,
         max_outer_retries: int = 5,
         max_parse_retries: int = 3,
     ) -> Callable:
@@ -239,6 +281,7 @@ class RouterFactory:
                 lm=lm,
                 data_contract=data_contract,
                 stage_names=stage_names or [],
+                bindings=bindings,
                 max_outer_retries=max_outer_retries,
                 max_parse_retries=max_parse_retries,
             )
@@ -268,6 +311,7 @@ class RouterFactory:
         data_contract: str,
         stage_names: List[str],
         *,
+        bindings: Optional[Dict[str, str]] = None,
         max_outer_retries: int,
         max_parse_retries: int,
     ) -> Tuple[str, str, str]:
@@ -283,6 +327,7 @@ class RouterFactory:
             {"role": "user", "content": user_prompt},
         ]
 
+        mock_df = RouterFactory._synthesize_mock_df(bindings)
         last_response_text: Optional[str] = None
 
         for attempt in range(max_outer_retries):
@@ -298,12 +343,11 @@ class RouterFactory:
                 router_name = str(parsed.get("router_name") or "GenerativeLatentScalarRouter")
                 feat_code = str(parsed.get("feature_extractor_code") or "")
                 score_code = str(parsed.get("scoring_fn_code") or "")
-                mock_code = str(parsed.get("mock_data_code") or "")
 
-                if not feat_code or not score_code or not mock_code:
+                if not feat_code or not score_code:
                     raise ValueError(
                         "Missing required blocks: "
-                        "feature_extractor_code/scoring_fn_code/mock_data_code"
+                        "feature_extractor_code/scoring_fn_code"
                     )
 
                 logger.info(
@@ -313,7 +357,7 @@ class RouterFactory:
                 ok, report = RouterFactory._verify_router_code(
                     feat_code=feat_code,
                     score_code=score_code,
-                    mock_code=mock_code,
+                    mock_df=mock_df,
                 )
 
                 if ok:
@@ -324,12 +368,11 @@ class RouterFactory:
                 feedback = (
                     "Your generated output failed verification.\n\n"
                     f"[Error Report]\n{report}\n\n"
-                    "Fix the code and STRICTLY follow the 4-block output format:\n"
+                    "Fix the code and STRICTLY follow the 3-block output format:\n"
                     "(1) ```text ROUTER_NAME=...```\n"
                     "(2) ```python def extract_features(df): ...```\n"
                     "(3) ```python def score(features): ...```\n"
-                    "(4) ```python df = ...```\n"
-                    "Return EXACTLY those 4 blocks and nothing else."
+                    "Return EXACTLY those 3 blocks and nothing else."
                 )
 
             except Exception as e:
@@ -339,7 +382,7 @@ class RouterFactory:
                 feedback = (
                     "An exception occurred while parsing/verifying your output.\n\n"
                     f"[Exception]\n{type(e).__name__}: {e}\n\n"
-                    "Return EXACTLY 4 fenced code blocks and nothing else, "
+                    "Return EXACTLY 3 fenced code blocks and nothing else, "
                     "in the required order."
                 )
 
@@ -366,16 +409,16 @@ class RouterFactory:
     def _parse_router_blocks(text: str) -> Dict[str, Any]:
         blocks = RouterFactory._extract_fenced_blocks(text)
 
-        if len(blocks) != 4:
+        if len(blocks) < 3:
             raise ValueError(
-                f"Expected EXACTLY 4 fenced code blocks, got {len(blocks)}."
+                f"Expected at least 3 fenced code blocks, got {len(blocks)}."
             )
 
-        (lang0, b0), (lang1, b1), (lang2, b2), (lang3, b3) = blocks
+        # Take first 3 blocks (ignore extra blocks like leftover mock_data)
+        (lang0, b0), (lang1, b1), (lang2, b2) = blocks[:3]
         lang0 = (lang0 or "").lower()
         lang1 = (lang1 or "").lower()
         lang2 = (lang2 or "").lower()
-        lang3 = (lang3 or "").lower()
 
         if lang0 not in ("text", ""):
             raise ValueError(
@@ -394,27 +437,19 @@ class RouterFactory:
             raise ValueError("Block #2 must be ```python ...``` for extract_features(df).")
         if lang2 not in ("python", "py", ""):
             raise ValueError("Block #3 must be ```python ...``` for score(features).")
-        if lang3 not in ("python", "py", ""):
-            raise ValueError("Block #4 must be ```python ...``` for mock df construction.")
 
         feat_code = b1.strip()
         score_code = b2.strip()
-        mock_code = b3.strip()
 
         if "def extract_features" not in feat_code:
             raise ValueError("Block #2 must define `def extract_features(df):`")
         if "def score" not in score_code:
             raise ValueError("Block #3 must define `def score(features):`")
-        if re.search(r"(?m)^\s*df\s*=", mock_code) is None:
-            raise ValueError(
-                "Block #4 must assign a pandas DataFrame to a variable named `df`."
-            )
 
         return {
             "router_name": router_name,
             "feature_extractor_code": feat_code,
             "scoring_fn_code": score_code,
-            "mock_data_code": mock_code,
         }
 
     @staticmethod
@@ -434,12 +469,13 @@ class RouterFactory:
     def _verify_router_code(
         feat_code: str,
         score_code: str,
-        mock_code: str,
+        mock_df: Optional[pd.DataFrame] = None,
+        mock_code: Optional[str] = None,
     ) -> Tuple[bool, str]:
         scope: Dict[str, Any] = {"pd": pd, "np": np, "re": re}
 
         static_ok, static_report = RouterFactory._static_safety_checks(
-            feat_code, score_code, mock_code
+            feat_code, score_code, mock_code or ""
         )
         if not static_ok:
             return False, static_report
@@ -512,12 +548,18 @@ class RouterFactory:
                 return False, f"[{label}] Runtime crash:\n" + traceback.format_exc()
 
         try:
-            exec(mock_code, scope)   # noqa: S102
-            if "df" not in scope or not isinstance(scope["df"], pd.DataFrame):
-                return False, "mock_data_code must define a pandas DataFrame named 'df'."
-            df = scope["df"]
+            # Use pre-synthesized mock_df if provided, otherwise fall back to mock_code
+            if mock_df is not None:
+                df = mock_df
+            elif mock_code:
+                exec(mock_code, scope)   # noqa: S102
+                if "df" not in scope or not isinstance(scope["df"], pd.DataFrame):
+                    return False, "mock_data_code must define a pandas DataFrame named 'df'."
+                df = scope["df"]
+            else:
+                return False, "No mock data provided for verification."
             if df.empty:
-                return False, "Mock DataFrame 'df' is empty; generate a non-empty df."
+                return False, "Mock DataFrame is empty."
 
             exec(feat_code, scope)   # noqa: S102
             if "extract_features" not in scope or not callable(scope["extract_features"]):
@@ -576,8 +618,6 @@ class RouterFactory:
             hits.append("feature_extractor_code must contain `def extract_features(df):`.")
         if "def score" not in score_code:
             hits.append("scoring_fn_code must contain `def score(features):`.")
-        if re.search(r"(?m)^\s*df\s*=", mock_code) is None:
-            hits.append("mock_data_code must assign a DataFrame to `df`.")
         # Allow .str usage only inside a guarded block (is_string_dtype check).
         # The system prompt instructs the LLM to use the SAFE STRING TEMPLATE.
         # We ban UNGUARDED .str usage (no is_string_dtype guard nearby).

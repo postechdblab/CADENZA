@@ -156,6 +156,8 @@ class PhysicalPlanCompiler:
 
         # Build data_contract from LogicalOpSpec
         data_contract = self._build_data_contract(op_name)
+        spec = self.catalog.logical_ops.get(op_name)
+        bindings = dict(spec.bindings) if spec and spec.bindings else None
         logger.info(
             "[PhysicalPlanCompiler] Synthesizing generative router for %r ...", op_name
         )
@@ -163,6 +165,7 @@ class PhysicalPlanCompiler:
             lm=self.config.planning_lm,
             data_contract=data_contract,
             stage_names=stage_names,
+            bindings=bindings,
         )
 
     def _build_data_contract(self, op_name: str) -> str:

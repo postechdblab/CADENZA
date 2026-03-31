@@ -163,11 +163,8 @@ def extract_features(df):
 def score(features):
     return features["f1"]
 """
-    mock_code = """\
-import pandas as pd
-df = pd.DataFrame({"text": ["a", "b", "c", "d"]})  # length 4 != 2
-"""
-    ok, report = RouterFactory._verify_router_code(feat_code, score_code, mock_code)
+    mock_df = pd.DataFrame({"text": ["a", "b", "c", "d"]})  # length 4 != 2
+    ok, report = RouterFactory._verify_router_code(feat_code, score_code, mock_df=mock_df)
     assert not ok
     assert "length" in report.lower() or "len" in report.lower()
 
@@ -184,11 +181,8 @@ def extract_features(df):
 def score(features):
     return features["f1"]
 """
-    mock_code = """\
-import pandas as pd
-df = pd.DataFrame({"text": ["a", "b", "c"]})
-"""
-    ok, report = RouterFactory._verify_router_code(feat_code, score_code, mock_code)
+    mock_df = pd.DataFrame({"text": ["a", "b", "c"]})
+    ok, report = RouterFactory._verify_router_code(feat_code, score_code, mock_df=mock_df)
     assert not ok
     assert "nan" in report.lower()
 
@@ -205,11 +199,7 @@ def extract_features(df):
 def score(features):
     return features["len"] / (features["len"] + 10.0)
 """
-    mock_code = """\
-import pandas as pd
-df = pd.DataFrame({"text": ["hello", "world"]})
-"""
-    ok, report = RouterFactory._static_safety_checks(feat_code_with_str, score_code, mock_code)
+    ok, report = RouterFactory._static_safety_checks(feat_code_with_str, score_code, "")
     assert not ok
     assert ".str" in report or "str" in report.lower()
 
@@ -224,11 +214,7 @@ def extract_features(df):
 def score(features):
     return features["f1"]
 """
-    mock_code = """\
-import pandas as pd
-df = pd.DataFrame({"x": [1, 2]})
-"""
-    ok, report = RouterFactory._static_safety_checks(feat_code, score_code, mock_code)
+    ok, report = RouterFactory._static_safety_checks(feat_code, score_code, "")
     assert ok, report
 
 
@@ -242,11 +228,7 @@ def extract_features(df):
 def score(features):
     return features["f1"]
 """
-    mock_code = """\
-import pandas as pd
-df = pd.DataFrame({"x": [1.0, 2.0]})
-"""
-    ok, report = RouterFactory._static_safety_checks(feat_code, score_code, mock_code)
+    ok, report = RouterFactory._static_safety_checks(feat_code, score_code, "")
     assert not ok
     assert "iterrows" in report.lower()
 
@@ -264,11 +246,8 @@ def extract_features(df):
 def score(features):
     return features["f1"]
 """
-    mock_code = """\
-import pandas as pd
-df = pd.DataFrame({"text": ["a", "b", "c"]})
-"""
-    ok, report = RouterFactory._verify_router_code(feat_code, score_code, mock_code)
+    mock_df = pd.DataFrame({"text": ["a", "b", "c"]})
+    ok, report = RouterFactory._verify_router_code(feat_code, score_code, mock_df=mock_df)
     assert not ok
     assert "variance" in report.lower() or "std" in report.lower()
 
@@ -284,11 +263,8 @@ def extract_features(df):
 def score(features):
     return features["f1"]
 """
-    mock_code = """\
-import pandas as pd
-df = pd.DataFrame({"text": ["a", "b", "c"]})
-"""
-    ok, report = RouterFactory._verify_router_code(feat_code, score_code, mock_code)
+    mock_df = pd.DataFrame({"text": ["a", "b", "c"]})
+    ok, report = RouterFactory._verify_router_code(feat_code, score_code, mock_df=mock_df)
     assert ok, report
 
 
@@ -303,11 +279,8 @@ def extract_features(df):
 def score(features):
     return features["f1"]
 """
-    mock_code = """\
-import pandas as pd
-df = pd.DataFrame({"text": ["a", "b"]})
-"""
-    ok, report = RouterFactory._verify_router_code(feat_code, score_code, mock_code)
+    mock_df = pd.DataFrame({"text": ["a", "b"]})
+    ok, report = RouterFactory._verify_router_code(feat_code, score_code, mock_df=mock_df)
     assert ok, report
 
 
@@ -402,10 +375,7 @@ def extract_features(df):
 def score(features):
     return features["ratio"] * 0.5 + features["left_len"] / (features["left_len"] + 5) * 0.5
 """
-    mock_code = """\
-import pandas as pd
-df = pd.DataFrame({"left": ["hello world", "short", "a very long sentence here"],
+    mock_df = pd.DataFrame({"left": ["hello world", "short", "a very long sentence here"],
                     "right": ["hello world", "completely different text", "a"]})
-"""
-    ok, report = RouterFactory._verify_router_code(feat_code, score_code, mock_code)
+    ok, report = RouterFactory._verify_router_code(feat_code, score_code, mock_df=mock_df)
     assert ok, report
