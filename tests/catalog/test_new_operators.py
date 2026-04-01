@@ -172,7 +172,7 @@ class TestTextKeyphraseUnit:
             "scores": [[0.9, 0.8]],
         })
         result = self._empty_result()
-        out = _kp_spec_post(raw, result, {})
+        out = _kp_spec_post(raw, result)
         rows = out["_keyphrase_rows"].iloc[0]
         assert isinstance(rows, list)
         assert len(rows) == 2
@@ -182,12 +182,12 @@ class TestTextKeyphraseUnit:
     def test_spec_post_empty_keyphrases(self):
         raw = pd.DataFrame({"keyphrases": [[]], "scores": [[]]})
         result = self._empty_result()
-        out = _kp_spec_post(raw, result, {})
+        out = _kp_spec_post(raw, result)
         assert out["_keyphrase_rows"].iloc[0] is None
 
     def test_gp_prepare_builds_prompt(self):
         df = pd.DataFrame({"input": ["Deep learning is powerful."]})
-        out = _kp_gp_prepare(df, {})
+        out = _kp_gp_prepare(df)
         assert "prompt" in out.columns
         assert "system_message" in out.columns
         assert "keyphrase" in out["prompt"].iloc[0]
@@ -195,7 +195,7 @@ class TestTextKeyphraseUnit:
     def test_gp_post_parses_json(self):
         raw = pd.DataFrame({"response": ['[{"keyphrase": "deep learning", "score": 0.95}]']})
         result = self._empty_result()
-        out = _kp_gp_post(raw, result, {})
+        out = _kp_gp_post(raw, result)
         rows = out["_keyphrase_rows"].iloc[0]
         assert rows is not None
         assert rows[0]["keyphrase"] == "deep learning"
@@ -204,13 +204,13 @@ class TestTextKeyphraseUnit:
     def test_gp_post_empty_array(self):
         raw = pd.DataFrame({"response": ["[]"]})
         result = self._empty_result()
-        out = _kp_gp_post(raw, result, {})
+        out = _kp_gp_post(raw, result)
         assert out["_keyphrase_rows"].iloc[0] is None
 
     def test_gp_post_invalid_json(self):
         raw = pd.DataFrame({"response": ["not json"]})
         result = self._empty_result()
-        out = _kp_gp_post(raw, result, {})
+        out = _kp_gp_post(raw, result)
         assert out["_keyphrase_rows"].iloc[0] is None
 
 
@@ -222,32 +222,32 @@ class TestTextSimUnit:
     def test_spec_post_maps_similarity_score(self):
         raw = pd.DataFrame({"similarity_score": [0.85]})
         result = self._empty_result()
-        out = _sim_spec_post(raw, result, {})
+        out = _sim_spec_post(raw, result)
         assert out["score"].iloc[0] == pytest.approx(0.85)
 
     def test_spec_post_clips_to_0_1(self):
         raw = pd.DataFrame({"similarity_score": [-0.1, 1.5]})
         result = self._empty_result(2)
-        out = _sim_spec_post(raw, result, {})
+        out = _sim_spec_post(raw, result)
         assert out["score"].iloc[0] == pytest.approx(0.0)
         assert out["score"].iloc[1] == pytest.approx(1.0)
 
     def test_gp_prepare_includes_both_texts(self):
         df = pd.DataFrame({"left": ["Hello world"], "right": ["Hi there"]})
-        out = _sim_gp_prepare(df, {})
+        out = _sim_gp_prepare(df)
         assert "Hello world" in out["prompt"].iloc[0]
         assert "Hi there" in out["prompt"].iloc[0]
 
     def test_gp_post_parses_score(self):
         raw = pd.DataFrame({"response": ['{"score": 0.73}']})
         result = self._empty_result()
-        out = _sim_gp_post(raw, result, {})
+        out = _sim_gp_post(raw, result)
         assert out["score"].iloc[0] == pytest.approx(0.73)
 
     def test_gp_post_fallback_on_invalid(self):
         raw = pd.DataFrame({"response": ["sorry, can't help"]})
         result = self._empty_result()
-        out = _sim_gp_post(raw, result, {})
+        out = _sim_gp_post(raw, result)
         assert 0.0 <= out["score"].iloc[0] <= 1.0
 
 
@@ -263,7 +263,7 @@ class TestTextToxUnit:
             "scores": [{"insult": 0.92, "toxic": 0.1}],
         })
         result = self._empty_result()
-        out = _tox_spec_post(raw, result, {})
+        out = _tox_spec_post(raw, result)
         assert out["is_toxic"].iloc[0] == True
         assert out["top_label"].iloc[0] == "INSULT"
         assert out["score"].iloc[0] == pytest.approx(0.92)
@@ -275,20 +275,20 @@ class TestTextToxUnit:
             "scores": [{"non-toxic": 0.95}],
         })
         result = self._empty_result()
-        out = _tox_spec_post(raw, result, {})
+        out = _tox_spec_post(raw, result)
         assert out["is_toxic"].iloc[0] == False
         assert out["top_label"].iloc[0] == "NON_TOXIC"
 
     def test_gp_prepare_mentions_categories(self):
         df = pd.DataFrame({"input": ["You're terrible!"]})
-        out = _tox_gp_prepare(df, {})
+        out = _tox_gp_prepare(df)
         assert "is_toxic" in out["prompt"].iloc[0]
         assert "insult" in out["prompt"].iloc[0]
 
     def test_gp_post_parses_toxic_response(self):
         raw = pd.DataFrame({"response": ['{"is_toxic": true, "top_label": "THREAT", "score": 0.88}']})
         result = self._empty_result()
-        out = _tox_gp_post(raw, result, {})
+        out = _tox_gp_post(raw, result)
         assert out["is_toxic"].iloc[0] == True
         assert out["top_label"].iloc[0] == "THREAT"
         assert out["score"].iloc[0] == pytest.approx(0.88)
@@ -296,7 +296,7 @@ class TestTextToxUnit:
     def test_gp_post_defaults_on_invalid(self):
         raw = pd.DataFrame({"response": ["cannot determine"]})
         result = self._empty_result()
-        out = _tox_gp_post(raw, result, {})
+        out = _tox_gp_post(raw, result)
         assert out["is_toxic"].iloc[0] == False
         assert out["top_label"].iloc[0] == "NON_TOXIC"
 
@@ -309,34 +309,34 @@ class TestTextLangUnit:
     def test_spec_post_maps_language(self):
         raw = pd.DataFrame({"language": ["fr"], "score": [0.99]})
         result = self._empty_result()
-        out = _lang_spec_post(raw, result, {})
+        out = _lang_spec_post(raw, result)
         assert out["language_code"].iloc[0] == "fr"
         assert out["score"].iloc[0] == pytest.approx(0.99)
 
     def test_spec_post_fills_null_language(self):
         raw = pd.DataFrame({"language": [None], "score": [None]})
         result = self._empty_result()
-        out = _lang_spec_post(raw, result, {})
+        out = _lang_spec_post(raw, result)
         assert out["language_code"].iloc[0] == "und"
         assert out["score"].iloc[0] == pytest.approx(0.5)
 
     def test_gp_prepare_prompt(self):
         df = pd.DataFrame({"input": ["Bonjour le monde"]})
-        out = _lang_gp_prepare(df, {})
+        out = _lang_gp_prepare(df)
         assert "language_code" in out["prompt"].iloc[0]
         assert "Bonjour" in out["prompt"].iloc[0]
 
     def test_gp_post_parses_language(self):
         raw = pd.DataFrame({"response": ['{"language_code": "de", "score": 0.97}']})
         result = self._empty_result()
-        out = _lang_gp_post(raw, result, {})
+        out = _lang_gp_post(raw, result)
         assert out["language_code"].iloc[0] == "de"
         assert out["score"].iloc[0] == pytest.approx(0.97)
 
     def test_gp_post_default_on_invalid(self):
         raw = pd.DataFrame({"response": ["no idea"]})
         result = self._empty_result()
-        out = _lang_gp_post(raw, result, {})
+        out = _lang_gp_post(raw, result)
         assert out["language_code"].iloc[0] == "und"
 
 
@@ -348,20 +348,20 @@ class TestImageFaceUnit:
     def test_spec_post_maps_emotion(self):
         raw = pd.DataFrame({"emotion": ["Happy"], "score": [0.93]})
         result = self._empty_result()
-        out = _face_spec_post(raw, result, {})
+        out = _face_spec_post(raw, result)
         assert out["emotion"].iloc[0] == "happy"
         assert out["score"].iloc[0] == pytest.approx(0.93)
 
     def test_spec_post_null_emotion_defaults(self):
         raw = pd.DataFrame({"emotion": [None], "score": [None]})
         result = self._empty_result()
-        out = _face_spec_post(raw, result, {})
+        out = _face_spec_post(raw, result)
         assert out["emotion"].iloc[0] == "neutral"
         assert out["score"].iloc[0] == pytest.approx(0.5)
 
     def test_gp_prepare_includes_valid_labels(self):
         df = pd.DataFrame({"input": ["img_placeholder"]})
-        out = _face_gp_prepare(df, {})
+        out = _face_gp_prepare(df)
         prompt = out["prompt"].iloc[0]
         assert "happy" in prompt
         assert "angry" in prompt
@@ -370,14 +370,14 @@ class TestImageFaceUnit:
     def test_gp_post_parses_emotion(self):
         raw = pd.DataFrame({"response": ['{"emotion": "sad", "score": 0.78}']})
         result = self._empty_result()
-        out = _face_gp_post(raw, result, {})
+        out = _face_gp_post(raw, result)
         assert out["emotion"].iloc[0] == "sad"
         assert out["score"].iloc[0] == pytest.approx(0.78)
 
     def test_gp_post_invalid_label_defaults_neutral(self):
         raw = pd.DataFrame({"response": ['{"emotion": "confused", "score": 0.5}']})
         result = self._empty_result()
-        out = _face_gp_post(raw, result, {})
+        out = _face_gp_post(raw, result)
         assert out["emotion"].iloc[0] == "neutral"
 
 
@@ -395,7 +395,7 @@ class TestAudioASRUnit:
             ]],
         })
         result = self._empty_result()
-        out = _asr_post(raw, result, {})
+        out = _asr_post(raw, result)
         rows = out["_asr_rows"].iloc[0]
         assert isinstance(rows, list)
         assert len(rows) == 2
@@ -408,7 +408,7 @@ class TestAudioASRUnit:
     def test_asr_post_no_chunks_emits_single_row(self):
         raw = pd.DataFrame({"text": ["Full transcript text"], "chunks": [[]]})
         result = self._empty_result()
-        out = _asr_post(raw, result, {})
+        out = _asr_post(raw, result)
         rows = out["_asr_rows"].iloc[0]
         assert isinstance(rows, list)
         assert len(rows) == 1
@@ -418,17 +418,21 @@ class TestAudioASRUnit:
     def test_asr_post_empty_text_returns_none(self):
         raw = pd.DataFrame({"text": [""], "chunks": [[]]})
         result = self._empty_result()
-        out = _asr_post(raw, result, {})
+        out = _asr_post(raw, result)
         assert out["_asr_rows"].iloc[0] is None
 
     def test_asr_prepare_auto_sets_none_language(self):
         df = pd.DataFrame({"audio": ["audio.wav"]})
-        out = _asr_prepare(df, {"lang": "auto"})
+        df.attrs["_params"] = {"lang": "auto"}
+
+        out = _asr_prepare(df)
         assert out["language"].iloc[0] is None
 
     def test_asr_prepare_explicit_lang(self):
         df = pd.DataFrame({"audio": ["audio.wav"]})
-        out = _asr_prepare(df, {"lang": "ko"})
+        df.attrs["_params"] = {"lang": "ko"}
+
+        out = _asr_prepare(df)
         assert out["language"].iloc[0] == "ko"
 
     def test_asr_post_none_timestamp_values(self):
@@ -437,7 +441,7 @@ class TestAudioASRUnit:
             "chunks": [[{"timestamp": [None, None], "text": "test"}]],
         })
         result = self._empty_result()
-        out = _asr_post(raw, result, {})
+        out = _asr_post(raw, result)
         rows = out["_asr_rows"].iloc[0]
         assert rows[0]["start_sec"] == pytest.approx(0.0)
         assert rows[0]["end_sec"] == pytest.approx(0.0)

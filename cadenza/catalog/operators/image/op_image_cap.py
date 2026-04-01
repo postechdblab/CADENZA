@@ -24,16 +24,18 @@ from cadenza.resource.tasks import ImageCaptioning, VisionLanguage
 
 # ── GP prepare / post-process ─────────────────────────────────────────────────
 
-def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build VisionLanguage prompt for image captioning."""
+    params = df.attrs.get("_params", {})
     df = df.copy()
     df["prompt"] = "Describe this image in detail. Be specific about the objects, people, setting, and any notable visual elements."
     df["system_message"] = "You are a precise image captioning assistant. Provide a clear, descriptive caption."
     return df
 
 
-def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Extract caption from VisionLanguage response."""
+    params = result.attrs.get("_params", {})
     captions = []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         caption = str(resp).strip() or "An image."

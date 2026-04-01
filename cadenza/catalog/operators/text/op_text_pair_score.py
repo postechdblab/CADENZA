@@ -26,12 +26,13 @@ from cadenza.resource.tasks import TextGeneration, TextRanking
 
 # ── specialized post-process ──────────────────────────────────────────────────
 
-def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Sigmoid-normalize raw reranker scores to [0, 1].
 
     The MsMarco reranker returns unbounded log-odds scores; sigmoid maps them
     to probabilities.  temperature (default 1.0) controls sharpness.
     """
+    params = result.attrs.get("_params", {})
     temperature = max(float(params.get("temperature", 1.0)), 1e-6)
     raw_scores = pd.to_numeric(raw["score"], errors="coerce").fillna(0.0)
     result["score"] = (
@@ -44,8 +45,9 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.Data
 
 # ── GP prepare / post-process ─────────────────────────────────────────────────
 
-def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build LLM prompt for semantic similarity scoring."""
+    params = df.attrs.get("_params", {})
     def _build(row):
         return (
             "Rate the semantic similarity between the following two texts "
@@ -73,8 +75,9 @@ def _jaccard(a: str, b: str) -> float:
     return len(ta & tb) / len(ta | tb)
 
 
-def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse LLM score; fall back to Jaccard similarity on parse failure."""
+    params = result.attrs.get("_params", {})
     scores = []
     left_col = result["left"] if "left" in result.columns else pd.Series([""] * len(result))
     right_col = result["right"] if "right" in result.columns else pd.Series([""] * len(result))

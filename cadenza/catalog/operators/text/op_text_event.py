@@ -88,8 +88,9 @@ def _rebel_triplets_to_events(triplets: list) -> list[dict]:
 
 # ── specialized post-process ──────────────────────────────────────────────────
 
-def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Convert REBEL triplets to event argument rows."""
+    params = result.attrs.get("_params", {})
     rows = []
     for triplets in raw.get("triplets", pd.Series(dtype=object)):
         if not isinstance(triplets, list) or not triplets:
@@ -103,8 +104,9 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.Data
 
 # ── GP prepare / post-process ─────────────────────────────────────────────────
 
-def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build LLM prompt for event extraction."""
+    params = df.attrs.get("_params", {})
     def _build(row):
         return (
             "Extract all events from the following text. "
@@ -122,8 +124,9 @@ def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
     return df
 
 
-def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse LLM JSON array of event arguments into list-of-dicts for explode_col."""
+    params = result.attrs.get("_params", {})
     rows = []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         try:

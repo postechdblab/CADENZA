@@ -29,7 +29,7 @@ _VALID_EMOTIONS = frozenset(
 
 # ── specialized post-process ──────────────────────────────────────────────────
 
-def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     result["emotion"] = (
         raw.get("emotion", pd.Series(dtype=str))
         .fillna("neutral")
@@ -43,7 +43,7 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.Data
 
 # ── GP prepare / post-process ─────────────────────────────────────────────────
 
-def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     labels_str = ", ".join(sorted(_VALID_EMOTIONS))
     def _build(row):
         return (
@@ -59,7 +59,7 @@ def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
     return df
 
 
-def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     emotions, scores = [], []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         try:

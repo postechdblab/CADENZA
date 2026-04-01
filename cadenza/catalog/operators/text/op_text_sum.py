@@ -25,8 +25,9 @@ from cadenza.resource.tasks import Summarization, TextGeneration
 
 # ── specialized prepare ───────────────────────────────────────────────────────
 
-def _spec_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Inject min_length and max_length columns from params."""
+    params = df.attrs.get("_params", {})
     min_len = int(params.get("min_length", 30))
     max_len = int(params.get("max_length", 130))
     df = df.copy()
@@ -37,8 +38,9 @@ def _spec_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
 
 # ── GP prepare / post-process ─────────────────────────────────────────────────
 
-def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build LLM prompt for text summarization."""
+    params = df.attrs.get("_params", {})
     max_len = int(params.get("max_length", 130))
 
     def _build(row):
@@ -58,8 +60,9 @@ def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
     return df
 
 
-def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Extract summary from LLM response."""
+    params = result.attrs.get("_params", {})
     result["summary"] = (
         raw.get("response", pd.Series(dtype=str))
         .fillna("")

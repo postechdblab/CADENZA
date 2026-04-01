@@ -31,8 +31,9 @@ _SCORE_COL = "_kpt_score"
 
 # ── specialized post-process ──────────────────────────────────────────────────
 
-def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Extract YOLO-Pose keypoints from the primary (highest-confidence) person."""
+    params = result.attrs.get("_params", {})
     max_points = int(params.get("max_points", 17))
     all_keypoints, all_scores = [], []
 
@@ -85,8 +86,9 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.Data
 
 # ── GP prepare / post-process ─────────────────────────────────────────────────
 
-def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build VisionLanguage prompt for keypoint description."""
+    params = df.attrs.get("_params", {})
     max_points = int(params.get("max_points", 17))
     df = df.copy()
     df["prompt"] = (
@@ -103,8 +105,9 @@ def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
     return df
 
 
-def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse VisionLanguage JSON array of keypoints."""
+    params = result.attrs.get("_params", {})
     max_points = int(params.get("max_points", 17))
     all_keypoints, all_scores = [], []
 

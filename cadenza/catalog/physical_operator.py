@@ -109,10 +109,10 @@ class Stage(ABC):
 
     # ── Execution pipeline ────────────────────────────────────────────────────
 
-    def _prepare_input(self, df: pd.DataFrame, params: dict) -> pd.DataFrame:
+    def _prepare_input(self, df: pd.DataFrame) -> pd.DataFrame:
         prepared = df.rename(columns=self.input_col_map)
         if self.prepare_input_fn is not None:
-            prepared = self.prepare_input_fn(prepared, params)
+            prepared = self.prepare_input_fn(prepared)
         return prepared
 
     def _invoke(self, prepared: pd.DataFrame, rm) -> pd.DataFrame:
@@ -123,26 +123,29 @@ class Stage(ABC):
             return self.backend.fn(prepared)
 
     def _apply_output(
-        self, raw: pd.DataFrame, original_df: pd.DataFrame, params: dict
+        self, raw: pd.DataFrame, original_df: pd.DataFrame,
     ) -> pd.DataFrame:
         result = original_df.copy()
-        # Merge raw output columns into result.
-        # output_col_map controls renaming: src → dst.
-        # Columns not in output_col_map keep their original name.
         for col in raw.columns:
             dst = self.output_col_map.get(col, col)
             result[dst] = raw[col].values
         if self.post_process_fn is not None:
-            result = self.post_process_fn(raw, result, params)
+            result = self.post_process_fn(raw, result)
         return result
 
     def run(
         self, df: pd.DataFrame, params: dict, rm
     ) -> tuple[pd.DataFrame, np.ndarray]:
-        """Execute stage and return (result_df, quality_per_row)."""
-        prepared = self._prepare_input(df, params)
+        """Execute stage and return (result_df, quality_per_row).
+
+        params is injected into df.attrs["_params"] so prepare/post functions
+        can access it without a separate argument.
+        """
+        df = df.copy()
+        df.attrs["_params"] = params
+        prepared = self._prepare_input(df)
         raw = self._invoke(prepared, rm)
-        result = self._apply_output(raw, df, params)
+        result = self._apply_output(raw, df)
         quality = self._quality(result)
         return result, quality
 

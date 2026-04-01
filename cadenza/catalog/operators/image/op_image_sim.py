@@ -23,7 +23,7 @@ from cadenza.resource.tasks import ImageSimilarity
 
 # ── specialized prepare ───────────────────────────────────────────────────────
 
-def _spec_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     df["image1"] = df["left"]
     df["image2"] = df["right"]

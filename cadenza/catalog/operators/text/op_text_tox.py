@@ -30,7 +30,7 @@ def _normalise_label(raw_label: str) -> str:
     return raw_label.strip().upper().replace("-", "_")
 
 
-def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     is_toxic_list, top_label_list, score_list = [], [], []
     for it, tl, sc in zip(
         raw.get("is_toxic", pd.Series(dtype=object)),
@@ -59,7 +59,7 @@ _VALID_LABELS = frozenset(
 )
 
 
-def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     labels_str = ", ".join(sorted(_VALID_LABELS))
     def _build(row):
         return (
@@ -76,7 +76,7 @@ def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
     return df
 
 
-def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     is_toxic_list, top_label_list, score_list = [], [], []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         try:

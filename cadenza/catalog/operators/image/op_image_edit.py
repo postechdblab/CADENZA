@@ -28,16 +28,18 @@ from cadenza.resource.tasks import ImageEditing
 
 # ── specialized prepare ───────────────────────────────────────────────────────
 
-def _spec_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Inject instruction from params for InstructPix2Pix."""
+    params = df.attrs.get("_params", {})
     instruction = str(params.get("instruction", "enhance the image"))
     df = df.copy()
     df["instruction"] = instruction
     return df
 
 
-def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Rename edited_image → image."""
+    params = result.attrs.get("_params", {})
     if "edited_image" in raw.columns:
         result["image"] = raw["edited_image"].values
     return result
@@ -45,8 +47,9 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.Data
 
 # ── GP (FnBackend) ────────────────────────────────────────────────────────────
 
-def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Inject instruction from params for PIL fallback."""
+    params = df.attrs.get("_params", {})
     instruction = str(params.get("instruction", ""))
     df = df.copy()
     df["instruction"] = instruction

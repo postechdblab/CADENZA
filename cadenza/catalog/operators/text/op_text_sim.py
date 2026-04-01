@@ -25,7 +25,7 @@ from cadenza.resource.tasks import TextRanking, TextGeneration
 
 # ── specialized post-process ──────────────────────────────────────────────────
 
-def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     result["score"] = pd.to_numeric(
         raw.get("similarity_score", pd.Series(dtype=float)), errors="coerce"
     ).fillna(0.5).clip(0.0, 1.0)
@@ -34,7 +34,7 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.Data
 
 # ── GP prepare / post-process ─────────────────────────────────────────────────
 
-def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     def _build(row):
         return (
             "Rate the semantic similarity between the following two texts on a scale from 0.0 to 1.0. "
@@ -50,7 +50,7 @@ def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
     return df
 
 
-def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     scores = []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         try:

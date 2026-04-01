@@ -140,21 +140,21 @@ class TestImageEmbedUnit:
         from cadenza.catalog.operators.image.op_image_embed import _gp_prepare
         img = _make_pil(64, 48, (200, 100, 50))
         df = pd.DataFrame({"input": [img, img]})
-        out = _gp_prepare(df, {})
+        out = _gp_prepare(df)
         assert "text" in out.columns
         assert all(isinstance(t, str) for t in out["text"])
 
     def test_gp_prepare_non_pil_fallback(self):
         from cadenza.catalog.operators.image.op_image_embed import _gp_prepare
         df = pd.DataFrame({"input": ["not_an_image"]})
-        out = _gp_prepare(df, {})
+        out = _gp_prepare(df)
         assert out["text"].iloc[0] == "image"
 
     def test_gp_prepare_contains_size(self):
         from cadenza.catalog.operators.image.op_image_embed import _gp_prepare
         img = _make_pil(64, 48, (200, 100, 50))
         df = pd.DataFrame({"input": [img]})
-        out = _gp_prepare(df, {})
+        out = _gp_prepare(df)
         assert "64x48" in out["text"].iloc[0]
 
 
@@ -163,7 +163,9 @@ class TestImageClsUnit:
         from cadenza.catalog.operators.image.op_image_cls import _spec_prepare
         img = _make_pil()
         df = pd.DataFrame({"image": [img]})
-        out = _spec_prepare(df, {"labels": ["cat", "dog"]})
+        df.attrs["_params"] = {"labels": ["cat", "dog"]}
+
+        out = _spec_prepare(df)
         assert "candidate_labels" in out.columns
         assert out["candidate_labels"].iloc[0] == ["cat", "dog"]
 
@@ -176,7 +178,9 @@ class TestImageClsUnit:
 
         raw = pd.DataFrame({"predictions": [[_Pred("cat", 0.9), _Pred("dog", 0.1)]]})
         result = pd.DataFrame({"image": [None]})
-        out = _spec_post(raw, result, {"labels": ["cat", "dog"]})
+        result.attrs["_params"] = {"labels": ["cat", "dog"]}
+
+        out = _spec_post(raw, result)
         assert out["label"].iloc[0] == "CAT"
         assert abs(out["score"].iloc[0] - 0.9) < 1e-6
 
@@ -184,7 +188,9 @@ class TestImageClsUnit:
         from cadenza.catalog.operators.image.op_image_cls import _gp_post
         raw = pd.DataFrame({"response": ['{"label": "cat", "score": 0.85}']})
         result = pd.DataFrame({"image": [None]})
-        out = _gp_post(raw, result, {"labels": ["cat", "dog"]})
+        result.attrs["_params"] = {"labels": ["cat", "dog"]}
+
+        out = _gp_post(raw, result)
         assert out["label"].iloc[0] == "CAT"
         assert abs(out["score"].iloc[0] - 0.85) < 1e-6
 
@@ -204,7 +210,9 @@ class TestImageObjUnit:
         ]
         raw = pd.DataFrame({"objects": [objs]})
         result = pd.DataFrame({"input": [None]})
-        out = _spec_post(raw, result, {"min_score": 0.5, "max_objects": 20})
+        result.attrs["_params"] = {"min_score": 0.5, "max_objects": 20}
+
+        out = _spec_post(raw, result)
         rows = out["_obj_rows"].iloc[0]
         assert len(rows) == 1
         assert rows[0]["label"] == "CAT"
@@ -213,7 +221,9 @@ class TestImageObjUnit:
         from cadenza.catalog.operators.image.op_image_obj import _spec_post
         raw = pd.DataFrame({"objects": [[]]})
         result = pd.DataFrame({"input": [None]})
-        out = _spec_post(raw, result, {"min_score": 0.3, "max_objects": 20})
+        result.attrs["_params"] = {"min_score": 0.3, "max_objects": 20}
+
+        out = _spec_post(raw, result)
         assert out["_obj_rows"].iloc[0] is None
         assert out["_avg_score"].iloc[0] == 0.0
 
@@ -225,7 +235,9 @@ class TestImageObjUnit:
         }])
         raw = pd.DataFrame({"response": [resp]})
         result = pd.DataFrame({"input": [None]})
-        out = _gp_post(raw, result, {"min_score": 0.3, "max_objects": 20})
+        result.attrs["_params"] = {"min_score": 0.3, "max_objects": 20}
+
+        out = _gp_post(raw, result)
         rows = out["_obj_rows"].iloc[0]
         assert rows[0]["label"] == "PERSON"
 
@@ -239,7 +251,9 @@ class TestImageRegionUnit:
         segs = [self._make_seg("sky", 2, 0.5), self._make_seg("person", 12, 0.005)]
         raw = pd.DataFrame({"segments": [segs]})
         result = pd.DataFrame({"input": [None]})
-        out = _spec_post(raw, result, {"min_pixel_ratio": 0.01})
+        result.attrs["_params"] = {"min_pixel_ratio": 0.01}
+
+        out = _spec_post(raw, result)
         rows = out["_region_rows"].iloc[0]
         assert len(rows) == 1
         assert rows[0]["label"] == "sky"
@@ -249,7 +263,9 @@ class TestImageRegionUnit:
         resp = json.dumps([{"label": "sky", "pixel_ratio": 0.4}])
         raw = pd.DataFrame({"response": [resp]})
         result = pd.DataFrame({"input": [None]})
-        out = _gp_post(raw, result, {"min_pixel_ratio": 0.01})
+        result.attrs["_params"] = {"min_pixel_ratio": 0.01}
+
+        out = _gp_post(raw, result)
         assert out["_region_rows"].iloc[0][0]["label"] == "sky"
 
 
@@ -258,7 +274,7 @@ class TestImageSceneRelUnit:
         from cadenza.catalog.operators.image.op_image_scene_rel import _enrich_post
         raw = pd.DataFrame({"caption": ["A dog sits on a mat."]})
         result = pd.DataFrame({"input": [None]})
-        out = _enrich_post(raw, result, {})
+        out = _enrich_post(raw, result)
         assert "_caption" in out.columns
         assert out["_caption"].iloc[0] == "A dog sits on a mat."
 
@@ -266,13 +282,15 @@ class TestImageSceneRelUnit:
         from cadenza.catalog.operators.image.op_image_scene_rel import _enrich_post
         raw = pd.DataFrame({"caption": [None]})
         result = pd.DataFrame({"input": [None]})
-        out = _enrich_post(raw, result, {})
+        out = _enrich_post(raw, result)
         assert out["_caption"].iloc[0] == ""
 
     def test_gp_prepare_includes_caption_hint(self):
         from cadenza.catalog.operators.image.op_image_scene_rel import _gp_prepare
         df = pd.DataFrame({"input": [None], "_caption": ["A cat on a table."]})
-        out = _gp_prepare(df, {"max_relations": 5, "min_score": 0.3})
+        df.attrs["_params"] = {"max_relations": 5, "min_score": 0.3}
+
+        out = _gp_prepare(df)
         assert "A cat on a table." in out["prompt"].iloc[0]
 
     def test_gp_post_parses_json(self):
@@ -280,7 +298,9 @@ class TestImageSceneRelUnit:
         resp = json.dumps([{"subject": "dog", "predicate": "SITTING_ON", "object": "mat", "score": 0.8}])
         raw = pd.DataFrame({"response": [resp]})
         result = pd.DataFrame({"input": [None]})
-        out = _gp_post(raw, result, {"max_relations": 10, "min_score": 0.3})
+        result.attrs["_params"] = {"max_relations": 10, "min_score": 0.3}
+
+        out = _gp_post(raw, result)
         rows = out["_rel_rows"].iloc[0]
         assert rows[0]["predicate"] == "SITTING_ON"
 
@@ -289,7 +309,7 @@ class TestImagePairScoreUnit:
     def test_spec_prepare_wraps_right_as_list(self):
         from cadenza.catalog.operators.image.op_image_pair_score import _spec_prepare
         df = pd.DataFrame({"image": [None], "right": ["a cat"]})
-        out = _spec_prepare(df, {})
+        out = _spec_prepare(df)
         assert out["candidate_labels"].iloc[0] == ["a cat"]
 
     def test_spec_post_extracts_score(self):
@@ -301,14 +321,14 @@ class TestImagePairScoreUnit:
 
         raw = pd.DataFrame({"predictions": [[_Pred(0.75)]]})
         result = pd.DataFrame({"image": [None]})
-        out = _spec_post(raw, result, {})
+        out = _spec_post(raw, result)
         assert abs(out["score"].iloc[0] - 0.75) < 1e-6
 
     def test_gp_post_parses_score(self):
         from cadenza.catalog.operators.image.op_image_pair_score import _gp_post
         raw = pd.DataFrame({"response": ['{"score": 0.6}']})
         result = pd.DataFrame({"image": [None]})
-        out = _gp_post(raw, result, {})
+        out = _gp_post(raw, result)
         assert abs(out["score"].iloc[0] - 0.6) < 1e-6
 
 
@@ -337,7 +357,7 @@ class TestImageEditUnit:
         img = _make_pil()
         raw = pd.DataFrame({"edited_image": [img]})
         result = pd.DataFrame({"input": [None]})
-        out = _spec_post(raw, result, {})
+        out = _spec_post(raw, result)
         assert "image" in out.columns
 
 
@@ -346,14 +366,14 @@ class TestImageCapUnit:
         from cadenza.catalog.operators.image.op_image_cap import _gp_post
         raw = pd.DataFrame({"response": ["A red sunset over the ocean."]})
         result = pd.DataFrame({"input": [None]})
-        out = _gp_post(raw, result, {})
+        out = _gp_post(raw, result)
         assert out["caption"].iloc[0] == "A red sunset over the ocean."
 
     def test_gp_post_empty_uses_fallback(self):
         from cadenza.catalog.operators.image.op_image_cap import _gp_post
         raw = pd.DataFrame({"response": [""]})
         result = pd.DataFrame({"input": [None]})
-        out = _gp_post(raw, result, {})
+        out = _gp_post(raw, result)
         assert out["caption"].iloc[0] == "An image."
 
 
@@ -361,14 +381,16 @@ class TestImageVQAUnit:
     def test_spec_prepare_injects_question(self):
         from cadenza.catalog.operators.image.op_image_vqa import _spec_prepare
         df = pd.DataFrame({"image": [None]})
-        out = _spec_prepare(df, {"question": "How many dogs?"})
+        df.attrs["_params"] = {"question": "How many dogs?"}
+
+        out = _spec_prepare(df)
         assert out["question"].iloc[0] == "How many dogs?"
 
     def test_gp_post_extracts_answer(self):
         from cadenza.catalog.operators.image.op_image_vqa import _gp_post
         raw = pd.DataFrame({"response": ["Three dogs."]})
         result = pd.DataFrame({"input": [None]})
-        out = _gp_post(raw, result, {})
+        out = _gp_post(raw, result)
         assert out["answer"].iloc[0] == "Three dogs."
 
 
@@ -376,14 +398,16 @@ class TestImageOCRUnit:
     def test_gp_prepare_uses_mode_hint(self):
         from cadenza.catalog.operators.image.op_image_ocr import _gp_prepare
         df = pd.DataFrame({"image": [None]})
-        out = _gp_prepare(df, {"mode": "handwritten"})
+        df.attrs["_params"] = {"mode": "handwritten"}
+
+        out = _gp_prepare(df)
         assert "handwritten" in out["prompt"].iloc[0]
 
     def test_gp_post_returns_text(self):
         from cadenza.catalog.operators.image.op_image_ocr import _gp_post
         raw = pd.DataFrame({"response": ["Hello World\nSecond line"]})
         result = pd.DataFrame({"input": [None]})
-        out = _gp_post(raw, result, {})
+        out = _gp_post(raw, result)
         assert "Hello World" in out["text"].iloc[0]
 
 
@@ -402,7 +426,9 @@ class TestImageKeyptUnit:
         objs = [self._make_yolo_obj("person", 0.9, 10, 10, 50, 90)]
         raw = pd.DataFrame({"objects": [objs], "keypoints": [[person_kpts]]})
         result = pd.DataFrame({"input": [None]})
-        out = _spec_post(raw, result, {"max_points": 5})
+        result.attrs["_params"] = {"max_points": 5}
+
+        out = _spec_post(raw, result)
         kpts = out["keypoints"].iloc[0]
         assert len(kpts) == 2
         assert kpts[0]["label"] == "nose"
@@ -413,7 +439,9 @@ class TestImageKeyptUnit:
         from cadenza.catalog.operators.image.op_image_keypt import _spec_post
         raw = pd.DataFrame({"objects": [None], "keypoints": [None]})
         result = pd.DataFrame({"input": [None]})
-        out = _spec_post(raw, result, {"max_points": 5})
+        result.attrs["_params"] = {"max_points": 5}
+
+        out = _spec_post(raw, result)
         assert out["keypoints"].iloc[0] == []
         assert out["_kpt_score"].iloc[0] == 0.0
 
@@ -422,5 +450,7 @@ class TestImageKeyptUnit:
         resp = json.dumps([{"kpt_idx": 0, "x": 0.5, "y": 0.5, "label": "center", "score": 0.9}])
         raw = pd.DataFrame({"response": [resp]})
         result = pd.DataFrame({"input": [None]})
-        out = _gp_post(raw, result, {"max_points": 5})
+        result.attrs["_params"] = {"max_points": 5}
+
+        out = _gp_post(raw, result)
         assert out["keypoints"].iloc[0][0]["label"] == "center"

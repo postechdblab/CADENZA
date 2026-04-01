@@ -32,8 +32,9 @@ _EXPLODE_COL = "_region_rows"
 
 # ── specialized post-process ──────────────────────────────────────────────────
 
-def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Convert Mask2Former segments to explode-col format."""
+    params = result.attrs.get("_params", {})
     min_ratio = float(params.get("min_pixel_ratio", 0.01))
     explode_rows = []
 
@@ -65,8 +66,9 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.Data
 
 # ── GP prepare / post-process ─────────────────────────────────────────────────
 
-def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build VisionLanguage prompt for image region description."""
+    params = df.attrs.get("_params", {})
     min_ratio = float(params.get("min_pixel_ratio", 0.01))
     df = df.copy()
     df["prompt"] = (
@@ -83,8 +85,9 @@ def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
     return df
 
 
-def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse VisionLanguage JSON array of image regions."""
+    params = result.attrs.get("_params", {})
     min_ratio = float(params.get("min_pixel_ratio", 0.01))
     explode_rows = []
 

@@ -35,7 +35,7 @@ _EXPLODE_COL = "_rel_rows"
 
 # ── enrichment post-process ───────────────────────────────────────────────────
 
-def _enrich_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _enrich_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Save BLIP-2 caption into _caption column for LLM context."""
     result["_caption"] = raw.get("caption", pd.Series(dtype=str)).fillna("")
     return result
@@ -43,8 +43,9 @@ def _enrich_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.Da
 
 # ── GP prepare / post-process ─────────────────────────────────────────────────
 
-def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build VisionLanguage prompt for scene graph extraction, enriched by BLIP-2 caption."""
+    params = df.attrs.get("_params", {})
     max_relations = int(params.get("max_relations", 10))
     min_score = float(params.get("min_score", 0.3))
 
@@ -69,8 +70,9 @@ def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
     return df
 
 
-def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse VisionLanguage JSON array of scene relations."""
+    params = result.attrs.get("_params", {})
     min_score = float(params.get("min_score", 0.3))
     max_relations = int(params.get("max_relations", 10))
     explode_rows = []

@@ -67,7 +67,7 @@ _DEFAULT_FLORES = "eng_Latn"
 
 # ── enrichment (language detection) ──────────────────────────────────────────
 
-def _enrich_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _enrich_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Map detected language_code to _src_lang FLORES code."""
     result["_src_lang"] = (
         raw.get("language_code", pd.Series(dtype=str))
@@ -79,8 +79,9 @@ def _enrich_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.Da
 
 # ── BinaryStage: translation ──────────────────────────────────────────────────
 
-def _trans_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _trans_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build src_lang (from _src_lang) and tgt_lang (from target_lang param)."""
+    params = df.attrs.get("_params", {})
     target_lang = str(params.get("target_lang", "en")).lower()
     tgt_flores = _LANG_TO_FLORES.get(target_lang, _DEFAULT_FLORES)
 
@@ -91,7 +92,7 @@ def _trans_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
     return df
 
 
-def _trans_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _trans_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Extract translated_text → translation column."""
     result["translation"] = (
         raw.get("translated_text", pd.Series(dtype=str))
@@ -103,8 +104,9 @@ def _trans_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.Dat
 
 # ── GP prepare / post-process ─────────────────────────────────────────────────
 
-def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build LLM translation prompt with target language."""
+    params = df.attrs.get("_params", {})
     target_lang = str(params.get("target_lang", "en")).lower()
     lang_name = _LANG_NAMES.get(target_lang, target_lang.upper())
 
@@ -125,8 +127,9 @@ def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
     return df
 
 
-def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Extract translation from LLM response."""
+    params = result.attrs.get("_params", {})
     result["translation"] = (
         raw.get("response", pd.Series(dtype=str))
         .fillna("")

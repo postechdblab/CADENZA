@@ -37,12 +37,13 @@ def _is_grammar_instruction(instruction: str) -> bool:
     return bool(words & _GRAMMAR_KEYWORDS)
 
 
-def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Extract T5-corrected text → content.
 
     If the user instruction is NOT grammar-related, return None so the
     BinaryStage cascades to the LLM which can follow arbitrary instructions.
     """
+    params = result.attrs.get("_params", {})
     instruction = str(params.get("instruction", ""))
     if not _is_grammar_instruction(instruction):
         # T5 grammar correction is irrelevant for this instruction → cascade to LLM
@@ -59,8 +60,9 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.Data
 
 # ── GP prepare / post-process ─────────────────────────────────────────────────
 
-def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build a simplified rewrite prompt as fallback."""
+    params = df.attrs.get("_params", {})
     instruction = str(params.get("instruction", "Rewrite the following text to improve clarity."))
 
     def _build(row):
@@ -75,8 +77,9 @@ def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
     return df
 
 
-def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Extract rewritten content from LLM response."""
+    params = result.attrs.get("_params", {})
     result["content"] = (
         raw.get("response", pd.Series(dtype=str))
         .fillna("")

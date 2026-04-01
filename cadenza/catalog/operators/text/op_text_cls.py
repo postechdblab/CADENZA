@@ -26,8 +26,9 @@ from cadenza.resource.tasks import TextClassification, TextGeneration
 
 # ── specialized prepare ───────────────────────────────────────────────────────
 
-def _spec_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Inject labels from params as columns required by BartZeroShot resource."""
+    params = df.attrs.get("_params", {})
     labels = list(params.get("labels", []))
     df = df.copy()
     df["candidate_labels"] = [labels] * len(df)
@@ -37,8 +38,9 @@ def _spec_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
 
 # ── GP prepare / post-process ─────────────────────────────────────────────────
 
-def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build LLM prompt for zero-shot classification."""
+    params = df.attrs.get("_params", {})
     labels = list(params.get("labels", []))
     labels_str = ", ".join(f'"{l}"' for l in labels)
 
@@ -58,8 +60,9 @@ def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
     return df
 
 
-def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse LLM JSON response into label and score."""
+    params = result.attrs.get("_params", {})
     valid_labels = sorted(params.get("labels", []))  # sorted for determinism
     valid_set = set(valid_labels)
     default_label = valid_labels[0] if valid_labels else ""

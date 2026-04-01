@@ -33,15 +33,16 @@ _ENTAILMENT_LABELS = frozenset({"entailment", "ENTAILMENT"})
 
 # ── specialized prepare / post-process ───────────────────────────────────────
 
-def _spec_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Inject the query from params as the 'hypothesis' column for NLI model."""
+    params = df.attrs.get("_params", {})
     query = params.get("query", "")
     df = df.copy()
     df["hypothesis"] = query
     return df
 
 
-def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Map NLI output to relevant (bool) + score (float).
 
     ENTAILMENT → relevant=True, score=entailment confidence.
@@ -53,6 +54,7 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.Data
     high-confidence contradictions a HIGH score, causing the cascade to
     accept wrong NLI predictions without LLM verification.
     """
+    params = result.attrs.get("_params", {})
     relevant_list = []
     score_list = []
     for label, scores_dict in zip(raw["label"], raw["scores"]):
@@ -72,8 +74,9 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.Data
 
 # ── GP prepare / post-process ────────────────────────────────────────────────
 
-def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build LLM prompt for relevance judgment."""
+    params = df.attrs.get("_params", {})
     query = params.get("query", "")
 
     def _build(row):
@@ -93,8 +96,9 @@ def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
     return df
 
 
-def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse LLM JSON response into relevant and score columns."""
+    params = result.attrs.get("_params", {})
     relevants, scores = [], []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         try:

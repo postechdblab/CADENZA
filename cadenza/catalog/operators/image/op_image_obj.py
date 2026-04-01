@@ -35,8 +35,9 @@ _AVG_SCORE_COL = "_avg_score"
 
 # ── specialized post-process ──────────────────────────────────────────────────
 
-def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Convert YOLO object list to explode-col + avg score."""
+    params = result.attrs.get("_params", {})
     min_score = float(params.get("min_score", 0.3))
     max_objects = int(params.get("max_objects", 20))
     filter_labels = {str(l).lower() for l in params.get("labels", [])}
@@ -88,8 +89,9 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.Data
 
 # ── GP prepare / post-process ─────────────────────────────────────────────────
 
-def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build VisionLanguage prompt for object detection."""
+    params = df.attrs.get("_params", {})
     min_score = float(params.get("min_score", 0.3))
     max_objects = int(params.get("max_objects", 20))
     labels = list(params.get("labels", []))
@@ -111,8 +113,9 @@ def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
     return df
 
 
-def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse VisionLanguage JSON array of detections."""
+    params = result.attrs.get("_params", {})
     min_score = float(params.get("min_score", 0.3))
     max_objects = int(params.get("max_objects", 20))
     filter_labels = {str(l).lower() for l in params.get("labels", [])}

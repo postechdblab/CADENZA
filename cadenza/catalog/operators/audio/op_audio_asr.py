@@ -28,8 +28,9 @@ _EXPLODE_COL = "_asr_rows"
 
 # ── specialized prepare ───────────────────────────────────────────────────────
 
-def _asr_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _asr_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Pass the `lang` param to WhisperInput as the `language` field."""
+    params = df.attrs.get("_params", {})
     df = df.copy()
     lang = params.get("lang", "auto")
     df["language"] = None if lang == "auto" else str(lang)
@@ -38,7 +39,7 @@ def _asr_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
 
 # ── specialized post-process ──────────────────────────────────────────────────
 
-def _asr_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _asr_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Explode Whisper chunks into per-segment rows."""
     rows = []
     for text_val, chunks_val in zip(

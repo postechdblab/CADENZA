@@ -26,7 +26,7 @@ from cadenza.resource.tasks import TextClassification, TextGeneration
 
 # ── specialized post-process ──────────────────────────────────────────────────
 
-def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     result["language_code"] = raw.get("language", pd.Series(dtype=str)).fillna("und")
     result["score"] = pd.to_numeric(
         raw.get("score", pd.Series(dtype=float)), errors="coerce"
@@ -36,7 +36,7 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.Data
 
 # ── GP prepare / post-process ─────────────────────────────────────────────────
 
-def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     def _build(row):
         return (
             "Identify the language of the following text. "
@@ -52,7 +52,7 @@ def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
     return df
 
 
-def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     lang_list, score_list = [], []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         try:

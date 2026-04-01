@@ -238,10 +238,11 @@ class TestStageBackends:
 
 class TestPrepareInputFn:
     def test_prepare_input_fn_called_with_params(self):
-        """prepare_input_fn receives (df, params) and its output is passed to backend."""
+        """prepare_input_fn receives df with params in attrs."""
         captured = {}
 
-        def prep_fn(df, params):
+        def prep_fn(df):
+            params = df.attrs.get("_params", {})
             captured["params"] = params
             return df.assign(candidate_labels=[params.get("labels", [])] * len(df))
 
@@ -258,14 +259,14 @@ class TestPrepareInputFn:
         params = {"labels": ["A", "B"], "cascade_t0": 0.5}
         stage.run(df, params=params, rm=rm)
 
-        assert captured["params"] is params
+        assert captured["params"] == params
         assert "labels" in captured["params"]
 
     def test_input_col_map_applied_before_prepare_input_fn(self):
         """input_col_map rename happens before prepare_input_fn is called."""
         received_cols = {}
 
-        def prep_fn(df, params):
+        def prep_fn(df):
             received_cols["cols"] = list(df.columns)
             return df
 
@@ -638,7 +639,7 @@ class TestPhysicalOperatorValidation:
 
 def _make_flat_map_binary(explode_col: str) -> BinaryStage:
     """BinaryStage that stores list-of-dicts in explode_col; None if empty."""
-    def _post(raw, result, params):
+    def _post(raw, result):
         rows = []
         for val in raw.get("items", pd.Series(dtype=object)):
             rows.append(val if (val and len(val) > 0) else None)
@@ -658,7 +659,7 @@ def _make_flat_map_binary(explode_col: str) -> BinaryStage:
 
 def _make_flat_map_always(explode_col: str) -> AlwaysStage:
     """AlwaysStage fallback that also stores list-of-dicts."""
-    def _post(raw, result, params):
+    def _post(raw, result):
         rows = []
         for val in raw.get("items", pd.Series(dtype=object)):
             rows.append(val if (val and len(val) > 0) else None)

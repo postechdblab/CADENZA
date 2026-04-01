@@ -50,12 +50,13 @@ def _split_sentences(text: str, min_chars: int) -> list[str]:
 
 # ── specialized prepare / post-process ───────────────────────────────────────
 
-def _spec_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Split input into sentences and build NLI pairs.
 
     Creates premise (full text) and hypothesis (each sentence) columns.
     Since this is a 1→N expansion at the prepare stage, we tile the dataframe.
     """
+    params = df.attrs.get("_params", {})
     min_chars = int(params.get("min_chars", 12))
     max_claims = int(params.get("max_claims", 5))
 
@@ -81,8 +82,9 @@ def _spec_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
     })
 
 
-def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Map NLI output to verdict/score and aggregate back per original row."""
+    params = result.attrs.get("_params", {})
     # raw has per-sentence NLI results (expanded by _spec_prepare)
     # result is the original-shape DataFrame
     # We need to group by _src_idx and build list-of-dicts per original row
@@ -123,8 +125,9 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.Data
 
 # ── GP prepare / post-process ─────────────────────────────────────────────────
 
-def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build LLM prompt for claim extraction and verification."""
+    params = df.attrs.get("_params", {})
     max_claims = int(params.get("max_claims", 5))
 
     def _build(row):
@@ -146,8 +149,9 @@ def _gp_prepare(df: pd.DataFrame, params: dict) -> pd.DataFrame:
     return df
 
 
-def _gp_post(raw: pd.DataFrame, result: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse LLM JSON array of claims into list-of-dicts for explode_col."""
+    params = result.attrs.get("_params", {})
     _VALID_VERDICTS = {"SUPPORTED", "REFUTED", "NOT_ENOUGH_EVIDENCE"}
     rows = []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
