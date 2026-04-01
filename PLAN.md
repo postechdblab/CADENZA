@@ -135,7 +135,6 @@ CatalogNode(id="n1", name="Op", input="n0", params={"input": {"col": "text"}, "l
 - `tests/execution/test_oracle.py` — schema_after에서 params 기반 output 컬럼 추론
 - `tests/planner/test_prompt.py` — operator reference 형식 검증
 - `tests/planner/test_physical_compiler.py` — CatalogNode + data_contract 검증
-- `tests/planner/test_router_factory.py` — data_contract 문자열 형식
 - `tests/planner/test_cross_modal.py` — CrossModalProxyRule이 생성하는 CatalogNode
 - `tests/planner/test_enumerator.py` — rule이 CatalogNode를 변형하는 부분
 - `tests/e2e/conftest.py` — _make_catalog 헬퍼
