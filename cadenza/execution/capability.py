@@ -390,8 +390,8 @@ _CATALOG = NodeCapability(
     syntax_rules=[
         "'name' must match an operator registered in the catalog.",
         "'input' references the upstream node ID.",
-        "'bind' (dict) — maps operator input slots to source columns in the current schema.",
-        "'op_params' (dict) — static operator parameters (what to do).",
+        "'params' (dict) — operator parameters. Column refs use {\"col\": \"name\"}, literals are plain values.",
+        "  Example: \"params\": {\"input\": {\"col\": \"text\"}, \"query\": \"find cats\", \"labels\": [\"A\",\"B\"]}",
         "'tune' (dict) — BO-tunable parameters as TuneSpec objects (how to optimize).",
         "'output_prefix' (string, optional) — prepended to all new output columns.",
         "MAP operators: output schema = input schema + operator output columns.",
@@ -399,7 +399,7 @@ _CATALOG = NodeCapability(
     ],
     valid_examples=[
         '{"op": "CATALOG", "name": "OpTextCls", "input": "n0", '
-        '"bind": {"input": "text"}, "op_params": {"labels": ["pos", "neg"]}, '
+        '"params": {"input": {"col": "text"}, "labels": ["pos", "neg"]}, '
         '"output_prefix": "cls_"}',
     ],
     invalid_examples=[

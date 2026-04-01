@@ -94,7 +94,9 @@ class PromptBuilder:
             "- Every plan must start with at least one SCAN node.",
             "- Only reference columns that exist in the upstream schema at that point.",
             "- Every CATALOG node 'name' must match an operator listed above.",
-            "- Every CATALOG node 'bind' slot key must match the operator's declared bindings.",
+            "- CATALOG uses 'params' (not 'bind'/'op_params'). "
+            "Column references use {\"col\": \"column_name\"}, literals are plain values.",
+            "  Example: \"params\": {\"input\": {\"col\": \"text\"}, \"labels\": [\"A\", \"B\"]}",
             "- Node ids must be unique strings (e.g. 'n0', 'n1', ...).",
             "- 'output' must be the id of the last node.",
             "- FILTER is for exact/literal predicates only (numeric comparisons, substring match).",
@@ -204,10 +206,16 @@ class PromptBuilder:
             d = self._catalog.logical_ops[name].llm_dict()
             lines.append(f"### {name}  [{d['op_type']}]")
             lines.append(d["description"])
-            lines.append(f"  bindings : {json.dumps(d['bindings'])}")
+            # Unified params: bindings as {"col": "..."} + const_params as literals
+            params_doc: Dict[str, str] = {}
+            for slot, dtype in d.get("bindings", {}).items():
+                params_doc[slot] = f'{dtype} (required) — use {{"col": "<column>"}}'
+            for pname, pspec in d.get("const_params", {}).items():
+                desc = pspec.get("description", "") if isinstance(pspec, dict) else ""
+                params_doc[pname] = desc or "literal"
+            if params_doc:
+                lines.append(f"  params   : {json.dumps(params_doc)}")
             lines.append(f"  outputs  : {[c['name'] for c in d['outputs']]}")
-            if d.get("const_params"):
-                lines.append(f"  params   : {json.dumps(d['const_params'])}")
             lines.append("")
         return "\n".join(lines).rstrip()
 

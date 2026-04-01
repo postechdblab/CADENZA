@@ -197,10 +197,21 @@ class PlanValidator:
                             f"and downstream nodes must reference the prefixed names."
                         ),
                     ))
-                # Check bind source columns exist in upstream schema
-                for _slot, src_col in node.bind.items():
-                    if src_col not in before_set:
-                        errors.append(_col_err(src_col, before))
+                # Check column references in params/bind exist in upstream schema
+                resolved = node.resolved_params()
+                for slot, expr in resolved.items():
+                    if isinstance(expr, dict) and "col" in expr and len(expr) == 1:
+                        src_col = expr["col"]
+                        if src_col not in before_set:
+                            errors.append(_col_err(src_col, before))
+                    elif isinstance(expr, str) and not node.params:
+                        # Legacy: bare string in bind is a column ref
+                        pass  # already handled by node.bind iteration
+                # Legacy bind fallback
+                if not node.params:
+                    for _slot, src_col in node.bind.items():
+                        if src_col not in before_set:
+                            errors.append(_col_err(src_col, before))
 
             elif op in {"SORT", "TOPK"}:
                 for b in node.by:
@@ -244,8 +255,13 @@ class PlanValidator:
                 ))
                 continue
 
-            for slot in node.bind:
-                if slot not in logical_op.bindings:
+            # Validate binding params exist in operator spec
+            resolved = node.resolved_params()
+            for slot in resolved:
+                # Only validate column-ref params against binding slots
+                expr = resolved[slot]
+                is_col_ref = (isinstance(expr, dict) and "col" in expr and len(expr) == 1)
+                if is_col_ref and slot not in logical_op.bindings:
                     errors.append(ValidationError(
                         stage=3, node_id=node.id,
                         error_code="INVALID_BIND_SLOT",
@@ -253,11 +269,12 @@ class PlanValidator:
                                f"{node.name!r} bindings {sorted(logical_op.bindings)}.",
                     ))
 
-            # Validate const_params (op_params) against spec
+            # Validate const_params constraints
             from cadenza.common.params import StringListParamSpec
             for pname, pspec in logical_op.const_params.items():
+                # Get value from resolved params (handles both new and legacy)
+                val = resolved.get(pname, node.op_params.get(pname, []))
                 if isinstance(pspec, StringListParamSpec) and pspec.min_items is not None:
-                    val = node.op_params.get(pname, [])
                     if isinstance(val, list) and len(val) < pspec.min_items:
                         errors.append(ValidationError(
                             stage=3, node_id=node.id,
