@@ -664,12 +664,21 @@ class PhysicalPlanOptimizer:
             for nid, ps, router_keys in owners:
                 dvals = (default_map or {}).get(nid, {}) or {}
 
-                # non-router params: use defaults or midpoint
-                for pname, spec in ps.items():
-                    if pname.startswith("router_"):
-                        continue
-                    v0 = float(dvals[pname]) if pname in dvals else (spec.low + spec.high) / 2.0
-                    v0 = min(spec.high, max(spec.low, v0))
+                # non-router params: vary across warmup patterns
+                # Use low/mid/high to explore threshold-sensitive params
+                non_router_keys = [p for p in ps if not p.startswith("router_")]
+                pattern_idx = pattern_fns.index((_pname, make_vec))
+                for pname in non_router_keys:
+                    spec = ps[pname]
+                    low, high = spec.low, spec.high
+                    # Cycle through low, mid, high across warmup patterns
+                    if pattern_idx % 3 == 0:
+                        v0 = low + (high - low) * 0.1   # low
+                    elif pattern_idx % 3 == 1:
+                        v0 = (low + high) / 2.0          # mid (default)
+                    else:
+                        v0 = low + (high - low) * 0.9   # high
+                    v0 = min(high, max(low, v0))
                     flat[f"{nid}__{pname}"] = v0
 
                 # router_p* params
