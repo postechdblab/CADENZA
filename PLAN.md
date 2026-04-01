@@ -39,6 +39,9 @@
 - 모든 plain string은 **항상 리터럴**. 컬럼 참조는 반드시 `{"col": "..."}`.
 - `{"fn": "..."}` 의 args 안에서도 동일한 규칙 적용 (재귀적).
 - 기존 `eval_expr`의 ExprCall/ExprLit 구조를 재사용하되, 문자열의 암시적 컬럼 참조 제거.
+- **MAP 노드의 `adds`도 동일 규칙 적용** — 일관성을 위해.
+  현재: `ExprCall(fn="lower", args=["text"])` — `"text"`가 암시적 컬럼 참조.
+  통합 후: `ExprCall(fn="lower", args=[{"col": "text"}])` — 명시적.
 
 ### LLM 프롬프트 (operator reference)
 
@@ -100,8 +103,10 @@ class CatalogNode(NodeBase):
 
 - params의 각 key가 operator spec에 있는지
 - required params가 빠졌는지
-- dtype 호환성: `{"col": "X"}`이면 X 컬럼의 dtype과 spec dtype 비교
+- dtype 호환성: `{"col": "X"}`이면 X 컬럼의 upstream dtype과 spec dtype 비교
+  (예: spec이 `image`인데 `{"col": "text_col"}`이면 string→image 불일치 → reject)
 - 리터럴이면 값 자체의 타입 확인
+- Cross-modal join bug #2 (image slot에 string 바인딩)가 이 검증으로 자연 해결됨
 
 ### 변경 범위
 
@@ -115,7 +120,11 @@ class CatalogNode(NodeBase):
 | `planner/logical/prompt.py` | operator reference + expression syntax 안내 |
 | `planner/logical/parser.py` | plan JSON 파싱: bind+op_params → params |
 | `planner/physical/compiler.py` | data_contract 형식 변경 |
+| `planner/logical/rules/cross_modal.py` | CatalogNode 생성: bind+op_params → params (21 refs) |
+| `planner/logical/rules/commutative.py` | CatalogNode 변형 (6 refs) |
+| `planner/logical/rules/decompose.py` | CatalogNode 변형 (10 refs) |
 | 모든 operator | `execute(df, params, rm)` → `execute(df, rm)` |
+| `orchestrator.py` | `_build_oracle_content` — params 통합에 따른 doc 생성 방식 변경 |
 | 모든 테스트 | 아래 참조 |
 | MockLMAdapter | 생성하는 plan JSON 형식 |
 
@@ -131,7 +140,9 @@ CatalogNode(id="n1", name="Op", input="n0", params={"input": {"col": "text"}, "l
 ```
 
 **영향받는 테스트 파일:**
-- `tests/execution/test_plan_validator.py` — CatalogNode 생성 + bind/params 검증 로직
+- `tests/execution/test_plan_validator.py` — CatalogNode bind/op_params → params + dtype 검증
+- `tests/execution/test_engine_inline.py` — MAP adds에서 암시적 컬럼 참조 → `{"col": "X"}`
+- `tests/execution/test_oracle.py` — MAP adds의 ExprCall args 형식 변경
 - `tests/planner/test_physical_compiler.py` — CatalogNode 생성 2곳
 - `tests/planner/test_cross_modal.py` — CatalogNode 생성/검증 9곳
 - `tests/planner/test_enumerator.py` — CatalogNode 변형 5곳
@@ -141,29 +152,40 @@ CatalogNode(id="n1", name="Op", input="n0", params={"input": {"col": "text"}, "l
 - `tests/catalog/test_execute_contract.py` — execute(df, params, rm) 시그니처 직접 테스트
 
 **영향 안 받는 파일:**
-- `tests/execution/test_oracle.py` — CatalogNode import만, 생성 안 함
 - `tests/planner/test_prompt.py` — operator reference는 _operator_reference()가 자동 생성
 - `tests/planner/test_router_factory.py` — data_contract 문자열 직접 전달, 형식 무관
 - `tests/e2e/conftest.py` — catalog 등록만, CatalogNode 안 만듦
 - `tests/e2e/test_azure_live.py` — LLM이 plan 생성, 테스트에 직접 참조 없음
 
 **새로 추가할 테스트:**
-- `test_eval_expr_col_ref` — `{"col": "X"}` expression이 컬럼 참조로 동작하는지
-- `test_eval_expr_literal_string` — plain string이 항상 리터럴인지 (컬럼명과 같아도)
+
+Expression evaluation:
+- `test_eval_expr_col_ref` — `{"col": "X"}`가 컬럼 참조로 동작하는지
+- `test_eval_expr_literal_string` — plain string이 항상 리터럴인지 (df에 같은 이름의 컬럼이 있어도)
 - `test_eval_expr_nested` — `{"fn": "concat", "args": [{"col": "a"}, " ", {"col": "b"}]}`
 - `test_eval_expr_list_literal` — `["CAT", "DOG"]`가 broadcast되는지
-- `test_catalog_params_column_ref` — CATALOG node에서 params expression이 df 컬럼으로 resolve되는지
+- `test_eval_expr_col_ref_in_fn_args` — fn args 안에서 `{"col": "X"}` 작동하는지
+
+CATALOG params integration:
+- `test_catalog_params_column_ref` — CATALOG params에서 `{"col": "X"}`가 df 컬럼으로 resolve
+- `test_catalog_params_literal` — 리터럴 params가 operator에 전달
 - `test_catalog_params_mixed` — 리터럴 + 컬럼참조 + expression 혼합
-- `test_validator_params_dtype_check` — params dtype 불일치 시 reject
+- `test_catalog_params_expression` — fn call이 행별로 evaluate
+
+Validator dtype check:
+- `test_validator_params_dtype_match` — image param에 image 컬럼 → 통과
+- `test_validator_params_dtype_mismatch` — image param에 string 컬럼 → reject
+- `test_validator_params_required_missing` — required param 누락 → reject
+- `test_validator_params_literal_type_check` — string param에 int 리터럴 → reject
 
 ---
 
 ## Current: Image Cross-Modal Join Bugs
 
 test_live_sem_join_images 실패. 발견된 이슈:
-1. ~~KeyError: 'answer'~~ → params 통합으로 근본 해결 예정
-2. Validator가 binding dtype 불일치를 안 잡음 (image slot에 string 컬럼 바인딩)
-3. Router unhashable type — image 컬럼에서 hash 시도
+1. ~~KeyError: 'answer'~~ → params 통합으로 근본 해결 (expression으로 question에 컬럼 참조 가능)
+2. ~~Validator dtype 불일치~~ → params 통합의 dtype 검증으로 자연 해결 (image slot에 string 바인딩 reject)
+3. Router unhashable type — image 컬럼에서 hash 시도 (별도 수정 필요)
 
 ---
 
