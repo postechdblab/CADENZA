@@ -174,7 +174,7 @@ class ProjectNode(NodeBase):
 class FilterNode(NodeBase):
     op: Literal["FILTER"] = "FILTER"
     input: str
-    where: str
+    where: Any  # str (legacy pandas eval) or expression tree (dict/ExprCall)
     tune: Dict[str, TuneSpec] = Field(default_factory=dict)
 
 

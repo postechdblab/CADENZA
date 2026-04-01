@@ -447,16 +447,26 @@ def _normalize_eq(where: str) -> str:
 
 def _apply_filter(
     df: pd.DataFrame,
-    where: str,
+    where: Any,
     tune: Dict[str, TuneSpec],
     *,
     strict: bool = True,
 ) -> pd.DataFrame:
-    """Apply FILTER predicate. Raises ExecutionError on failure if strict=True."""
+    """Apply FILTER predicate. Supports both legacy string and expression tree.
+
+    Legacy string: "score > 0.5", "contains(text, 'spam')", "label == 'CAT'"
+    Expression tree: {"fn": "gt", "args": [{"col": "score"}, 0.5]}
+    """
     from cadenza.execution.result import ExecutionError
     try:
-        where_sub = _substitute_tunables(where, tune)
-        # Normalize SQL-style single '=' to pandas-compatible '=='
+        # Expression tree path (new)
+        if isinstance(where, (dict, ExprCall, ExprCol, ExprLit, ExprTune)):
+            tune_vals = {k: v.effective() for k, v in tune.items()} if tune else {}
+            mask = eval_expr(df, where, tune=tune_vals)
+            return df.loc[mask.astype(bool)].reset_index(drop=True)
+
+        # Legacy string path
+        where_sub = _substitute_tunables(str(where), tune)
         where_sub = _normalize_eq(where_sub)
         mask = _try_where_fn(df, where_sub)
         if mask is None:

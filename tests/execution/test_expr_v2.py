@@ -198,3 +198,80 @@ class TestListLiteral:
         result = eval_expr(df, ["CAT", "DOG"])
         assert all(v == ["CAT", "DOG"] for v in result)
         assert len(result) == len(df)
+
+
+# ── FILTER with expression tree ──────────────────────────────────────────────
+
+class TestFilterExprTree:
+
+    def test_simple_gt(self):
+        from cadenza.execution.exprs import _apply_filter
+        df = pd.DataFrame({"score": [0.1, 0.5, 0.9], "id": [1, 2, 3]})
+        result = _apply_filter(
+            df,
+            {"fn": "gt", "args": [{"col": "score"}, 0.5]},
+            tune={},
+        )
+        assert list(result["id"]) == [3]
+
+    def test_eq_string(self):
+        from cadenza.execution.exprs import _apply_filter
+        df = pd.DataFrame({"label": ["CAT", "DOG", "CAT"], "id": [1, 2, 3]})
+        result = _apply_filter(
+            df,
+            {"fn": "eq", "args": [{"col": "label"}, "CAT"]},
+            tune={},
+        )
+        assert list(result["id"]) == [1, 3]
+
+    def test_and_predicate(self):
+        from cadenza.execution.exprs import _apply_filter
+        df = pd.DataFrame({"score": [0.1, 0.5, 0.9], "label": ["CAT", "DOG", "CAT"]})
+        result = _apply_filter(
+            df,
+            {"fn": "and", "args": [
+                {"fn": "eq", "args": [{"col": "label"}, "CAT"]},
+                {"fn": "gt", "args": [{"col": "score"}, 0.5]},
+            ]},
+            tune={},
+        )
+        assert len(result) == 1
+        assert result["score"].iloc[0] == 0.9
+
+    def test_with_tune_ref(self):
+        from cadenza.execution.exprs import _apply_filter
+        from cadenza.common.logical import TuneSpec
+        df = pd.DataFrame({"score": [0.1, 0.5, 0.9]})
+        result = _apply_filter(
+            df,
+            {"fn": "gt", "args": [{"col": "score"}, {"tune": "t"}]},
+            tune={"t": TuneSpec(default=0.3, range=(0.0, 1.0), value=0.4)},
+        )
+        # score > 0.4 → [0.5, 0.9]
+        assert len(result) == 2
+
+    def test_contains_predicate(self):
+        from cadenza.execution.exprs import _apply_filter
+        df = pd.DataFrame({"text": ["hello world", "foo bar", "hello foo"]})
+        result = _apply_filter(
+            df,
+            {"fn": "contains", "args": [{"col": "text"}, "hello"]},
+            tune={},
+        )
+        assert len(result) == 2
+
+    def test_isin_predicate(self):
+        from cadenza.execution.exprs import _apply_filter
+        df = pd.DataFrame({"label": ["CAT", "DOG", "BIRD", "CAT"]})
+        result = _apply_filter(
+            df,
+            {"fn": "isin", "args": [{"col": "label"}, ["CAT", "BIRD"]]},
+            tune={},
+        )
+        assert len(result) == 3
+
+    def test_legacy_string_still_works(self):
+        from cadenza.execution.exprs import _apply_filter
+        df = pd.DataFrame({"score": [0.1, 0.5, 0.9]})
+        result = _apply_filter(df, "score > 0.5", tune={})
+        assert len(result) == 1
