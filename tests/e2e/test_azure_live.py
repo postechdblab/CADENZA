@@ -833,8 +833,13 @@ def test_live_sem_map_images(orchestrator, live_config):
 
     df = pd.DataFrame(rows)
 
+    from cadenza.evaluator.evaluators import GenerationAccuracyEvaluator
+    live_config.physical.quality_evaluator = GenerationAccuracyEvaluator(
+        target_col="map_output",
+    )
+
     mapped, stats = orchestrator.sem_map(
-        "classify each image as INDOOR or OUTDOOR",
+        "classify each image as exactly one word: INDOOR or OUTDOOR",
         df,
         cols=["image"],
         suffix="_scene",
