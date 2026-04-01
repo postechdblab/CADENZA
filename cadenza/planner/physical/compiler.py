@@ -179,10 +179,12 @@ class PhysicalPlanCompiler:
             f"Modality: {spec.modality}",
             f"Type: {spec.op_type}",
             f"Description: {spec.description}",
-            "Bindings (input slot → dtype):",
+            "Params (slot → dtype):",
         ]
         for slot, dtype in (spec.bindings or {}).items():
-            lines.append(f"  {slot}: {dtype}")
+            lines.append(f"  {slot}: {dtype} (column ref)")
+        for pname in (spec.const_params or {}):
+            lines.append(f"  {pname}: (literal)")
         if len(spec.bindings or {}) >= 2:
             slots = ", ".join(spec.bindings.keys())
             lines.append(
