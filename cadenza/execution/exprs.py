@@ -37,7 +37,9 @@ import pandas as pd
 from cadenza.common.logical import (
     Expr,
     ExprCall,
+    ExprCol,
     ExprLit,
+    ExprTune,
     FlatMapEmit,
     FlatMapEmitFrom,
     FlatMapEmitFn,
@@ -152,8 +154,12 @@ SUPPORTED_FLAT_MAP_FNS = frozenset(_FLAT_MAP_FN_SPECS)
 # ── Expr coercion ─────────────────────────────────────────────────────────────
 
 def _coerce(val: Any) -> Any:
-    """Convert raw dict (from JSON) to ExprLit/ExprCall if applicable."""
+    """Convert raw dict (from JSON) to ExprLit/ExprCol/ExprTune/ExprCall if applicable."""
     if isinstance(val, dict):
+        if "col" in val and len(val) == 1:
+            return ExprCol(col=val["col"])
+        if "tune" in val and len(val) == 1:
+            return ExprTune(tune=val["tune"])
         if "lit" in val and len(val) == 1:
             return ExprLit(lit=val["lit"])
         if "fn" in val:
@@ -172,34 +178,112 @@ def _get_sep(sep: Any) -> str:
     return str(sep)
 
 
-def _resolve_arg(df: pd.DataFrame, arg: Any) -> pd.Series:
+def _resolve_arg(df: pd.DataFrame, arg: Any, tune: dict | None = None) -> pd.Series:
     """Resolve one ExprCall argument to a pd.Series aligned to df's index."""
     arg = _coerce(arg)
-    if isinstance(arg, (ExprLit, ExprCall)):
-        return eval_expr(df, arg)
+    if isinstance(arg, (ExprLit, ExprCol, ExprTune, ExprCall)):
+        return eval_expr(df, arg, tune=tune)
     if isinstance(arg, str):
+        # Legacy: string = implicit column ref if column exists, else literal.
+        # New code should use ExprCol for column refs.
         return df[arg] if arg in df.columns else pd.Series([arg] * len(df), index=df.index)
+    if isinstance(arg, list):
+        return pd.Series([arg] * len(df), index=df.index)
     return pd.Series([arg] * len(df), index=df.index)
 
 
 # ── eval_expr ─────────────────────────────────────────────────────────────────
 
-def eval_expr(df: pd.DataFrame, expr: Expr) -> pd.Series:
-    """Evaluate an Expr, returning a pd.Series aligned to df's index."""
+def eval_expr(df: pd.DataFrame, expr: Expr, *, tune: dict | None = None) -> pd.Series:
+    """Evaluate an Expr, returning a pd.Series aligned to df's index.
+
+    Args:
+        df:   DataFrame providing column context.
+        expr: Expression to evaluate.
+        tune: Optional dict of TuneSpec name → resolved float value,
+              used to resolve ExprTune references.
+    """
     expr = _coerce(expr)
+
+    if isinstance(expr, ExprCol):
+        if expr.col not in df.columns:
+            raise KeyError(f"[eval_expr] Column {expr.col!r} not found. Available: {list(df.columns)}")
+        return df[expr.col]
+
+    if isinstance(expr, ExprTune):
+        if tune is None or expr.tune not in tune:
+            raise KeyError(f"[eval_expr] Tune variable {expr.tune!r} not found in tune dict.")
+        val = tune[expr.tune]
+        if isinstance(val, TuneSpec):
+            val = val.effective()
+        return pd.Series([float(val)] * len(df), index=df.index)
 
     if isinstance(expr, ExprLit):
         return pd.Series([expr.lit] * len(df), index=df.index)
 
     if isinstance(expr, str):
+        # Legacy: implicit column ref if column exists, else literal.
         return df[expr] if expr in df.columns else pd.Series([expr] * len(df), index=df.index)
 
     if isinstance(expr, (int, float, bool)) or expr is None:
         return pd.Series([expr] * len(df), index=df.index)
 
+    if isinstance(expr, list):
+        return pd.Series([expr] * len(df), index=df.index)
+
     if isinstance(expr, ExprCall):
         fn = expr.fn
-        args = [_resolve_arg(df, a) for a in expr.args]
+        args = [_resolve_arg(df, a, tune=tune) for a in expr.args]
+
+        # ── Comparison operators ──
+        if fn == "eq":
+            return (args[0] == args[1])
+        if fn == "ne":
+            return (args[0] != args[1])
+        if fn == "gt":
+            return (args[0] > args[1])
+        if fn == "ge":
+            return (args[0] >= args[1])
+        if fn == "lt":
+            return (args[0] < args[1])
+        if fn == "le":
+            return (args[0] <= args[1])
+
+        # ── Logical operators ──
+        if fn == "and":
+            return (args[0].astype(bool) & args[1].astype(bool))
+        if fn == "or":
+            return (args[0].astype(bool) | args[1].astype(bool))
+        if fn == "not":
+            return ~(args[0].astype(bool))
+
+        # ── Filter-style functions ──
+        if fn == "icontains":
+            sub = str(args[1].iloc[0]) if len(args) > 1 else ""
+            return args[0].astype(str).str.contains(sub, case=False, regex=False)
+        if fn == "not_contains":
+            sub = str(args[1].iloc[0]) if len(args) > 1 else ""
+            return ~args[0].astype(str).str.contains(sub, regex=False)
+        if fn == "startswith":
+            pre = str(args[1].iloc[0]) if len(args) > 1 else ""
+            return args[0].astype(str).str.startswith(pre)
+        if fn == "endswith":
+            suf = str(args[1].iloc[0]) if len(args) > 1 else ""
+            return args[0].astype(str).str.endswith(suf)
+        if fn == "is_null":
+            return args[0].isna()
+        if fn == "not_null":
+            return args[0].notna()
+        if fn == "isin":
+            vals = args[1].iloc[0] if len(args) > 1 else []
+            if not isinstance(vals, (list, set, frozenset)):
+                vals = [vals]
+            return args[0].isin(vals)
+        if fn == "not_isin":
+            vals = args[1].iloc[0] if len(args) > 1 else []
+            if not isinstance(vals, (list, set, frozenset)):
+                vals = [vals]
+            return ~args[0].isin(vals)
 
         if fn == "concat":
             sep = _get_sep(expr.sep)

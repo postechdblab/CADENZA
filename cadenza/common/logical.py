@@ -29,6 +29,23 @@ class ExprLit(BaseModel):
     lit: Any
 
 
+class ExprCol(BaseModel):
+    """Explicit column reference: {'col': 'column_name'}.
+
+    In the new expression system, plain strings are always literals.
+    Column references must use ExprCol."""
+    model_config = ConfigDict(extra="forbid")
+    col: str
+
+
+class ExprTune(BaseModel):
+    """Reference to a TuneSpec variable: {'tune': 'var_name'}.
+
+    Resolved at execution time from the node's tune dict."""
+    model_config = ConfigDict(extra="forbid")
+    tune: str
+
+
 class ExprCall(BaseModel):
     """Function call expression."""
     model_config = ConfigDict(extra="forbid")
@@ -39,8 +56,8 @@ class ExprCall(BaseModel):
     to: Optional[str] = None
 
 
-# str = column reference, int/float/bool/None = scalar literals
-Expr = Union[str, int, float, bool, None, ExprLit, ExprCall]
+# str = column reference (legacy) or literal (new), int/float/bool/None = scalar literals
+Expr = Union[str, int, float, bool, None, ExprLit, ExprCol, ExprTune, ExprCall]
 
 
 # ── TuneSpec ─────────────────────────────────────────────────────────────────
