@@ -1179,10 +1179,15 @@ class CadenzaOrchestrator:
         sample_df = df.sample(n=n, random_state=42).copy()
         docs = _df_to_docs(sample_df, cols)
 
+        filter_prompt = (
+            f"Instruction: {instruction}\n\n"
+            "Does this row satisfy the instruction? "
+            "Answer with exactly 'true' or 'false'."
+        )
         prompts = [
             [Message(
                 role="user",
-                content=_build_oracle_content(instruction, doc),
+                content=_build_oracle_content(filter_prompt, doc),
             )]
             for doc in docs
         ]
@@ -1516,9 +1521,14 @@ def _pil_to_base64_url(img: object) -> str:
 
 
 def _build_oracle_content(
-    instruction: str, doc: Dict,
+    prompt_text: str, doc: Dict,
 ) -> Union[str, List]:
-    """Build oracle prompt content, using multimodal message if images are present."""
+    """Build oracle prompt content, using multimodal message if images are present.
+
+    Args:
+        prompt_text: The full prompt text (instruction + task-specific question).
+        doc: Row data as a dict. Image values (PIL/bytes) become ImageContent.
+    """
     from cadenza.adapters.content_types import ImageContent, TextContent
 
     text_parts: Dict[str, Any] = {}
@@ -1528,27 +1538,17 @@ def _build_oracle_content(
         if _is_pil_image(value):
             image_parts.append((key, value))
         elif isinstance(value, (bytes, bytearray)):
-            # Raw image bytes — skip from text, encode as image
             import base64
             b64 = base64.b64encode(value).decode()
             image_parts.append((key, f"data:image/png;base64,{b64}"))
         else:
             text_parts[key] = value
 
-    prompt_text = (
-        f"Instruction: {instruction}\n\n"
-        f"Does this row satisfy the instruction? "
-        f"Answer with exactly 'true' or 'false'."
-    )
-
     if not image_parts:
         # Pure text — return as string (backward compatible)
-        return (
-            f"Instruction: {instruction}\n\n"
-            f"Row: {json.dumps(doc, ensure_ascii=False)}\n\n"
-            f"Does this row satisfy the instruction? "
-            f"Answer with exactly 'true' or 'false'."
-        )
+        if text_parts:
+            return f"Row: {json.dumps(text_parts, ensure_ascii=False)}\n\n{prompt_text}"
+        return prompt_text
 
     # Multimodal: text context + images
     parts: List = []
