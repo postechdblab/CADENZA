@@ -52,8 +52,16 @@ class DecomposableExtractionRule(TransformRule):
         id_map = plan.to_id_map()
         nc = id_map[node_id]   # CATALOG node
 
-        # Primary column: first bind value, fallback to "text"
-        primary_col = next(iter(nc.bind.values()), "text") if nc.bind else "text"
+        # Primary column: first col-ref in resolved params, fallback to "text"
+        resolved = nc.resolved_params()
+        primary_col = "text"
+        for v in resolved.values():
+            if isinstance(v, dict) and "col" in v:
+                primary_col = v["col"]
+                break
+        if primary_col == "text" and nc.bind:
+            primary_col = next(iter(nc.bind.values()), "text")
+
         flat_id = f"{nc.id}_flat"
 
         emit = FlatMapEmitFn(
@@ -63,12 +71,19 @@ class DecomposableExtractionRule(TransformRule):
         )
         new_flat = FlatMapNode(id=flat_id, input=nc.input, emit=emit)
 
-        # Rebind primary slot → chunk col; other slots unchanged
-        new_bind = {
-            slot: (_CHUNK_COL if col == primary_col else col)
-            for slot, col in nc.bind.items()
-        }
-        new_catalog = nc.model_copy(update={"input": flat_id, "bind": new_bind})
+        # Update params: rebind primary col → chunk col
+        new_params = {}
+        for slot, expr in resolved.items():
+            if isinstance(expr, dict) and "col" in expr and expr["col"] == primary_col:
+                new_params[slot] = {"col": _CHUNK_COL}
+            else:
+                new_params[slot] = expr
+        new_catalog = nc.model_copy(update={
+            "input": flat_id,
+            "params": new_params,
+            "bind": {},
+            "op_params": {},
+        })
 
         # Insert FLAT_MAP before CATALOG in node list
         new_nodes: List = []

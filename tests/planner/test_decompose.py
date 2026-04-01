@@ -82,7 +82,9 @@ def test_de04_apply_rebinds_primary_slot_to_chunk():
     new_plan = rule.apply(plan, "n1", cat, oracle)
     catalog_node = new_plan.to_id_map()["n1"]
     # Primary bind slot should now reference "chunk"
-    assert "chunk" in catalog_node.bind.values()
+    resolved = catalog_node.resolved_params()
+    col_refs = [v["col"] for v in resolved.values() if isinstance(v, dict) and "col" in v]
+    assert "chunk" in col_refs
 
 
 def test_de05_generated_plan_has_unique_ids():

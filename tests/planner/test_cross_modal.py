@@ -275,7 +275,8 @@ def test_cm06_apply_inserts_conversion_and_proxy():
     conv = id_map["n1_conv"]
     assert conv.op == "CATALOG"
     assert conv.name == "OpImageCap"
-    assert conv.bind == {"image": "img"}
+    conv_resolved = conv.resolved_params()
+    assert conv_resolved["image"] == {"col": "img"}
     assert conv.input == "n0"
     assert conv.output_prefix == "n1_conv_"
 
@@ -283,7 +284,8 @@ def test_cm06_apply_inserts_conversion_and_proxy():
     proxy = id_map["n1"]
     assert proxy.op == "CATALOG"
     assert proxy.name == "OpTextCls"
-    assert proxy.bind == {"input": "n1_conv_caption"}
+    proxy_resolved = proxy.resolved_params()
+    assert proxy_resolved["input"] == {"col": "n1_conv_caption"}
     assert proxy.input == "n1_conv"
 
 
@@ -296,8 +298,8 @@ def test_cm07_op_params_carried_over():
     rule = CrossModalProxyRule()
     new_plan = rule.apply(plan, "n1", cat, oracle)
     proxy = new_plan.to_id_map()["n1"]
-    # labels param should be carried to OpTextCls
-    assert proxy.op_params.get("labels") == ["cat", "dog"]
+    # labels param should be carried to OpTextCls (in resolved params)
+    assert proxy.resolved_params().get("labels") == ["cat", "dog"]
 
 
 # ── T-CM-08: op_params NOT carried over when proxy doesn't accept them ───────
@@ -314,8 +316,9 @@ def test_cm08_unknown_params_not_carried():
     rule = CrossModalProxyRule()
     new_plan = rule.apply(plan, "n1", cat, oracle)
     proxy = new_plan.to_id_map()["n1"]
-    assert "labels" in proxy.op_params
-    assert "unknown_param" not in proxy.op_params
+    resolved = proxy.resolved_params()
+    assert "labels" in resolved
+    assert "unknown_param" not in resolved
 
 
 # ── T-CM-09: audio ASR proxy sets conv_params ────────────────────────────────
@@ -328,7 +331,7 @@ def test_cm09_audio_proxy_sets_conversion_params():
     new_plan = rule.apply(plan, "n1", cat, oracle)
     conv = new_plan.to_id_map()["n1_conv"]
     assert conv.name == "OpAudioASR"
-    assert conv.op_params.get("lang") == "auto"
+    assert conv.resolved_params().get("lang") == "auto"
 
 
 # ── T-CM-10: output node id unchanged (downstream refs preserved) ────────────
@@ -385,12 +388,12 @@ def test_cm13_audio_senti_proxy():
 
     conv = id_map["n1_conv"]
     assert conv.name == "OpAudioASR"
-    assert conv.bind == {"audio": "audio_path"}
+    assert conv.resolved_params()["audio"] == {"col": "audio_path"}
     assert conv.output_prefix == "n1_conv_"
 
     proxy = id_map["n1"]
     assert proxy.name == "OpTextSenti"
-    assert proxy.bind == {"input": "n1_conv_text"}
+    assert proxy.resolved_params()["input"] == {"col": "n1_conv_text"}
 
 
 # ── T-CM-14: enumerator integration — cross-modal generates variant ──────────

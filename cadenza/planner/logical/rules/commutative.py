@@ -58,10 +58,18 @@ class CommutativeReorderingRule(TransformRule):
             node_prefix = node.output_prefix or ""
             node_attrs = {f"{node_prefix}{c.name}" for c in node_logical.outputs}
 
-            # Free(node) = columns read by node's bind values
-            node_free = set(node.bind.values())
-            # Free(upstream) = columns read by upstream's bind values
-            up_free = set(upstream.bind.values())
+            # Free(node) = columns read by node's params (column refs only)
+            node_resolved = node.resolved_params()
+            node_free = {
+                v["col"] for v in node_resolved.values()
+                if isinstance(v, dict) and "col" in v
+            } or set(node.bind.values())
+            # Free(upstream) = columns read by upstream's params (column refs only)
+            up_resolved = upstream.resolved_params()
+            up_free = {
+                v["col"] for v in up_resolved.values()
+                if isinstance(v, dict) and "col" in v
+            } or set(upstream.bind.values())
 
             # Commutative condition:
             # Free(node) ∩ Attr(upstream) = ∅ AND Free(upstream) ∩ Attr(node) = ∅

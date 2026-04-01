@@ -115,37 +115,47 @@ class CrossModalProxyRule(TransformRule):
         orig = id_map[node_id]  # original non-text CATALOG node
         spec = _PROXY_TABLE[orig.name]
 
-        # Source column: the first bind value from the original node
-        source_col = next(iter(orig.bind.values()), "image")
+        # Source column: from resolved params or legacy bind
+        resolved = orig.resolved_params()
+        source_col = None
+        for slot, expr in resolved.items():
+            if isinstance(expr, dict) and "col" in expr:
+                source_col = expr["col"]
+                break
+        if source_col is None:
+            source_col = next(iter(orig.bind.values()), "image")
 
         # 1. Conversion node (e.g., OpImageCap: image → caption)
         conv_id = f"{node_id}_conv"
+        conv_params: Dict[str, Any] = {spec.conv_bind_slot: {"col": source_col}}
+        conv_params.update(spec.conv_params)
         conv_node = CatalogNode(
             id=conv_id,
             name=spec.conversion_op,
             input=orig.input,
-            bind={spec.conv_bind_slot: source_col},
-            op_params=dict(spec.conv_params),
+            params=conv_params,
             output_prefix=f"{conv_id}_",
         )
 
         # 2. Text proxy node — reuses original node_id so downstream refs work
-        # Carry over op_params that the proxy op also accepts
+        # Carry over literal params that the proxy op also accepts
         proxy_params: Dict[str, Any] = {}
         proxy_op_spec = catalog.logical_ops.get(spec.proxy_op)
+        orig_literals = {k: v for k, v in resolved.items()
+                         if not (isinstance(v, dict) and ("col" in v or "fn" in v))}
         if proxy_op_spec:
-            for k, v in orig.op_params.items():
+            for k, v in orig_literals.items():
                 if k in proxy_op_spec.const_params:
                     proxy_params[k] = v
 
         # Conversion output column is prefixed: {conv_id}_{output_col}
         prefixed_conv_col = f"{conv_id}_{spec.conv_output_col}"
+        proxy_params[spec.proxy_bind_slot] = {"col": prefixed_conv_col}
         proxy_node = CatalogNode(
             id=node_id,
             name=spec.proxy_op,
             input=conv_id,
-            bind={spec.proxy_bind_slot: prefixed_conv_col},
-            op_params=proxy_params,
+            params=proxy_params,
             output_prefix=orig.output_prefix,
         )
 
