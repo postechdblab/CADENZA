@@ -273,8 +273,8 @@ class CatalogNode(NodeBase):
     input: str
     params: Dict[str, Any] = Field(default_factory=dict)
     # Legacy fields — kept for backward compat during migration
-    bind: Dict[str, str] = Field(default_factory=dict)
-    op_params: Dict[str, Any] = Field(default_factory=dict)
+    bind: Dict[str, str] = Field(default_factory=dict, exclude=True)
+    op_params: Dict[str, Any] = Field(default_factory=dict, exclude=True)
     tune: Dict[str, TuneSpec] = Field(default_factory=dict)
     output_prefix: Optional[str] = None
 
