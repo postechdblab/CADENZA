@@ -116,8 +116,43 @@ class CatalogNode(NodeBase):
 | `planner/logical/parser.py` | plan JSON 파싱: bind+op_params → params |
 | `planner/physical/compiler.py` | data_contract 형식 변경 |
 | 모든 operator | `execute(df, params, rm)` → `execute(df, rm)` |
-| 모든 테스트 | plan JSON 형식 + operator 시그니처 |
+| 모든 테스트 | 아래 참조 |
 | MockLMAdapter | 생성하는 plan JSON 형식 |
+
+### 테스트 변경
+
+**Plan JSON 형식 변경 (모든 테스트에서 CatalogNode 사용하는 곳):**
+```python
+# 현재
+CatalogNode(id="n1", name="Op", input="n0", bind={"input": "text"}, op_params={"labels": ["A"]}, output_prefix="op_")
+
+# 통합 후
+CatalogNode(id="n1", name="Op", input="n0", params={"input": {"col": "text"}, "labels": ["A"]}, output_prefix="op_")
+```
+
+**영향받는 테스트 파일:**
+- `tests/execution/test_plan_validator.py` — CatalogNode 생성 + bind/params 검증 로직
+- `tests/execution/test_oracle.py` — schema_after에서 params 기반 output 컬럼 추론
+- `tests/planner/test_prompt.py` — operator reference 형식 검증
+- `tests/planner/test_physical_compiler.py` — CatalogNode + data_contract 검증
+- `tests/planner/test_router_factory.py` — data_contract 문자열 형식
+- `tests/planner/test_cross_modal.py` — CrossModalProxyRule이 생성하는 CatalogNode
+- `tests/planner/test_enumerator.py` — rule이 CatalogNode를 변형하는 부분
+- `tests/e2e/conftest.py` — _make_catalog 헬퍼
+- `tests/e2e/mock_lm.py` — MockLMAdapter가 생성하는 plan JSON
+- `tests/e2e/test_sample_validation.py` — plan JSON 직접 생성
+- `tests/e2e/test_azure_live.py` — 간접 영향 (LLM 생성 plan 형식 변경)
+- `tests/catalog/test_image_operators.py` — operator unit test 시그니처
+- `tests/catalog/test_execute_contract.py` — execute 호출 시그니처
+
+**새로 추가할 테스트:**
+- `test_eval_expr_col_ref` — `{"col": "X"}` expression이 컬럼 참조로 동작하는지
+- `test_eval_expr_literal_string` — plain string이 항상 리터럴인지 (컬럼명과 같아도)
+- `test_eval_expr_nested` — `{"fn": "concat", "args": [{"col": "a"}, " ", {"col": "b"}]}`
+- `test_eval_expr_list_literal` — `["CAT", "DOG"]`가 broadcast되는지
+- `test_catalog_params_column_ref` — CATALOG node에서 params expression이 df 컬럼으로 resolve되는지
+- `test_catalog_params_mixed` — 리터럴 + 컬럼참조 + expression 혼합
+- `test_validator_params_dtype_check` — params dtype 불일치 시 reject
 
 ---
 
