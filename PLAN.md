@@ -42,6 +42,8 @@
 - **MAP 노드의 `adds`도 동일 규칙 적용** — 일관성을 위해.
   현재: `ExprCall(fn="lower", args=["text"])` — `"text"`가 암시적 컬럼 참조.
   통합 후: `ExprCall(fn="lower", args=[{"col": "text"}])` — 명시적.
+- **FILTER `where`는 scope 밖** — pandas eval 기반이므로 expression 시스템과 별개.
+  `"cls_label == 'CAT'"` 같은 문자열은 현재대로 유지.
 
 ### LLM 프롬프트 (operator reference)
 
