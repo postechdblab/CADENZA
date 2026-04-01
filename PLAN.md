@@ -39,11 +39,73 @@
 - 모든 plain string은 **항상 리터럴**. 컬럼 참조는 반드시 `{"col": "..."}`.
 - `{"fn": "..."}` 의 args 안에서도 동일한 규칙 적용 (재귀적).
 - 기존 `eval_expr`의 ExprCall/ExprLit 구조를 재사용하되, 문자열의 암시적 컬럼 참조 제거.
-- **MAP 노드의 `adds`도 동일 규칙 적용** — 일관성을 위해.
-  현재: `ExprCall(fn="lower", args=["text"])` — `"text"`가 암시적 컬럼 참조.
-  통합 후: `ExprCall(fn="lower", args=[{"col": "text"}])` — 명시적.
-- **FILTER `where`는 scope 밖** — pandas eval 기반이므로 expression 시스템과 별개.
-  `"cls_label == 'CAT'"` 같은 문자열은 현재대로 유지.
+- **모든 노드에서 동일 규칙 적용** — MAP, CATALOG, FILTER 전부 expression tree.
+
+### 전면 Expression Tree 통일
+
+현재 codebase에 4가지 컬럼 참조 방식이 공존:
+- FILTER `where`: pandas eval 문자열 (`"score > 0.5"`)
+- MAP `adds`: ExprCall tree (`ExprCall(fn="lower", args=["text"])`)
+- CATALOG `bind`: plain 문자열 rename (`{"input": "text"}`)
+- SORT/JOIN/REDUCE/PROJECT: plain 문자열 직접 참조
+
+**전부 expression tree로 통일.**
+
+이유:
+- pandas eval 위에 이미 여러 workaround 누적 (`_normalize_eq`, `${threshold}` 치환, 함수 파서, 컬럼 추출 regex)
+- pandas eval은 dtype 검증 불가, 컬럼 존재 검증도 regex 기반으로 불완전
+- expression tree면 파싱 불필요, 컬럼 검증 trivial, dtype 체크 가능
+
+**FILTER 변경:**
+```json
+// 현재 (pandas eval string)
+{"op": "FILTER", "where": "score > 0.5 and label == 'CAT'"}
+
+// 통합 후 (expression tree)
+{"op": "FILTER", "where": {"fn": "and", "args": [
+  {"fn": "gt", "args": [{"col": "score"}, 0.5]},
+  {"fn": "eq", "args": [{"col": "label"}, "CAT"]}
+]}}
+```
+
+**MAP 변경:**
+```json
+// 현재 (암시적 컬럼 참조)
+{"adds": {"low": {"fn": "lower", "args": ["text"]}}}
+
+// 통합 후 (명시적)
+{"adds": {"low": {"fn": "lower", "args": [{"col": "text"}]}}}
+```
+
+**SORT/JOIN/REDUCE/PROJECT:**
+```json
+// 현재
+{"key": "score", "order": "DESC"}
+{"left": "col_a", "right": "col_b", "cmp": "=="}
+
+// 통합 후
+{"key": {"col": "score"}, "order": "DESC"}
+{"left": {"col": "col_a"}, "right": {"col": "col_b"}, "cmp": "=="}
+```
+
+**eval_expr 확장 — 비교/논리 연산자 추가:**
+- `{"fn": "gt", "args": [a, b]}` → a > b
+- `{"fn": "eq", "args": [a, b]}` → a == b
+- `{"fn": "and", "args": [a, b]}` → a & b
+- `{"fn": "or", "args": [a, b]}` → a | b
+- `{"fn": "not", "args": [a]}` → ~a
+
+이러면 `_normalize_eq`, `${threshold}` 치환, `_FILTER_FN_SPECS` 별도 파서가 전부 불필요해짐.
+
+**TuneSpec 변수 표현:**
+```json
+// 현재
+{"where": "score > ${t}", "tune": {"t": {...}}}
+
+// 통합 후
+{"where": {"fn": "gt", "args": [{"col": "score"}, {"tune": "t"}]}, "tune": {"t": {...}}}
+```
+`{"tune": "t"}` — tune dict에서 값을 resolve하는 새 expression 타입.
 
 ### LLM 프롬프트 (operator reference)
 
@@ -115,9 +177,9 @@ class CatalogNode(NodeBase):
 | 영역 | 변경 내용 |
 |------|----------|
 | `common/logical.py` | CatalogNode: bind + op_params → params |
-| `execution/exprs.py` | eval_expr: `{"col": "X"}` 지원, 문자열은 항상 리터럴 |
-| `execution/engine.py` | CATALOG 실행 시 eval_expr로 params → df 컬럼 |
-| `execution/plan_validator.py` | bind + const_params 검증 → params 통합 검증 |
+| `execution/exprs.py` | eval_expr: `{"col": "X"}`, 비교/논리 fn 추가, 문자열은 항상 리터럴, `{"tune": "t"}` 지원 |
+| `execution/engine.py` | CATALOG: eval_expr로 params resolve. FILTER: pandas eval → eval_expr. SORT/JOIN 등: plain string → `{"col": "X"}` |
+| `execution/plan_validator.py` | bind + const_params 검증 → params 통합 검증. FILTER predicate 검증 → expression tree 검증. `_normalize_eq` 제거 |
 | `catalog/catalog.py` | LogicalOpSpec: bindings + const_params → params |
 | `planner/logical/prompt.py` | operator reference + expression syntax 안내 |
 | `planner/logical/parser.py` | plan JSON 파싱: bind+op_params → params |
@@ -154,10 +216,17 @@ CatalogNode bind/op_params → params:
 - `tests/e2e/mock_lm.py` — plan JSON에 params 필드 추가
 
 ExprCall args 암시적 컬럼 참조 → `{"col": "X"}`:
-- `tests/execution/test_engine_inline.py` — MAP adds ExprCall args
+- `tests/execution/test_engine_inline.py` — MAP adds + FILTER where
 - `tests/execution/test_m10_expressions.py` — expression 전체 테스트 (가장 많음)
 - `tests/execution/test_oracle.py` — MAP adds ExprCall args
-- `tests/execution/test_plan_validator.py` — MAP adds validation
+- `tests/execution/test_plan_validator.py` — MAP adds + FILTER where validation
+
+FILTER where string → expression tree:
+- `tests/execution/test_plan_validator.py` — FILTER predicate 검증 로직 전면 변경
+- `tests/execution/test_engine_inline.py` — FILTER where 문자열 → tree
+- `tests/execution/test_engine_parallel.py` — FILTER where 사용
+- `tests/execution/test_engine_pipeline.py` — FILTER where 사용
+- `tests/common/test_logical.py` — FilterNode 모델 테스트
 
 execute(df, params, rm) → execute(df, rm) 시그니처:
 - `tests/catalog/test_execute_contract.py` — execute 시그니처 직접 테스트
@@ -207,6 +276,19 @@ Validator dtype check:
 - `test_validator_params_dtype_mismatch` — image param에 string 컬럼 → reject
 - `test_validator_params_required_missing` — required param 누락 → reject
 - `test_validator_params_literal_type_check` — string param에 int 리터럴 → reject
+
+FILTER expression tree:
+- `test_filter_expr_simple_comparison` — `{"fn": "gt", "args": [{"col": "score"}, 0.5]}`
+- `test_filter_expr_equality` — `{"fn": "eq", "args": [{"col": "label"}, "CAT"]}`
+- `test_filter_expr_and_or` — `{"fn": "and", "args": [expr1, expr2]}`
+- `test_filter_expr_tune_ref` — `{"fn": "gt", "args": [{"col": "score"}, {"tune": "t"}]}`
+- `test_filter_expr_contains` — `{"fn": "contains", "args": [{"col": "text"}, "keyword"]}`
+
+제거할 코드/테스트:
+- `_normalize_eq()` + 관련 테스트
+- `${threshold}` 문자열 치환 로직
+- `_FILTER_FN_SPECS` 별도 파서 (eval_expr의 fn으로 통합)
+- FILTER predicate regex 기반 컬럼 추출
 
 ---
 
