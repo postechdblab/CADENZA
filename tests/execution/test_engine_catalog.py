@@ -171,3 +171,79 @@ def test_validate_plan_raises_when_rm_none():
     )
     with pytest.raises(ExecutionError, match="rm=None"):
         engine.execute(plan, {"docs": pd.DataFrame({"id": [1]})})
+
+
+# ── T31: unified params with {"col": "X"} ───────────────────────────────────
+
+def test_catalog_unified_params_col_ref(tiny_tables, rm):
+    """New params field with {"col": "X"} works like legacy bind."""
+    op = _MockMapOp()
+    catalog = _make_catalog("MockOp", op)
+    engine = CadenzaEngine(catalog=catalog, rm=rm)
+
+    plan = _plan(
+        ScanNode(id="n0", table="docs"),
+        CatalogNode(
+            id="n1", name="MockOp", input="n0",
+            params={"input": {"col": "text"}},
+            output_prefix="op_",
+        ),
+        output="n1",
+    )
+    engine.execute(plan, tiny_tables)
+
+    received = op.received_dfs[0]
+    assert "input" in received.columns
+    assert list(received["input"]) == list(tiny_tables["docs"]["text"])
+
+
+def test_catalog_unified_params_literal(tiny_tables, rm):
+    """Literal params in unified format passed to operator."""
+    op = _MockMapOp()
+    catalog = _make_catalog("MockOp", op)
+    engine = CadenzaEngine(catalog=catalog, rm=rm)
+
+    plan = _plan(
+        ScanNode(id="n0", table="docs"),
+        CatalogNode(
+            id="n1", name="MockOp", input="n0",
+            params={
+                "input": {"col": "text"},
+                "labels": ["pos", "neg"],
+                "lang": "ko",
+            },
+            output_prefix="op_",
+        ),
+        output="n1",
+    )
+    engine.execute(plan, tiny_tables)
+
+    params = op.captured_params[0]
+    assert params["labels"] == ["pos", "neg"]
+    assert params["lang"] == "ko"
+
+
+def test_catalog_unified_params_expression(tiny_tables, rm):
+    """Expression params (fn call) are evaluated per-row into df columns."""
+    op = _MockMapOp()
+    catalog = _make_catalog("MockOp", op)
+    engine = CadenzaEngine(catalog=catalog, rm=rm)
+
+    plan = _plan(
+        ScanNode(id="n0", table="docs"),
+        CatalogNode(
+            id="n1", name="MockOp", input="n0",
+            params={
+                "input": {"fn": "lower", "args": [{"col": "text"}]},
+            },
+            output_prefix="op_",
+        ),
+        output="n1",
+    )
+    engine.execute(plan, tiny_tables)
+
+    received = op.received_dfs[0]
+    assert "input" in received.columns
+    # lower() was applied
+    expected = [t.lower() for t in tiny_tables["docs"]["text"]]
+    assert list(received["input"]) == expected
