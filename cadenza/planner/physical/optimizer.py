@@ -307,32 +307,9 @@ class PhysicalPlanOptimizer:
             for w in warmups[: max(0, self.config.bo_n_trials)]:
                 study.enqueue_trial(w)
 
-            # Early-terminate plans where all startup trials produce Q=0.
-            # These plans are fundamentally broken (e.g. wrong operator for
-            # the task) and additional trials cannot improve them.
-            n_warmup = len(warmups)
-            n_early_check = max(n_warmup, n_startup, 3)
-
-            def _early_stop_callback(study, trial):
-                if trial.number + 1 < n_early_check:
-                    return
-                if trial.number + 1 == n_early_check:
-                    all_zero = all(
-                        (t.user_attrs.get("normalized_metrics") or {}).get("q", 0.0) < 0.01
-                        for t in study.trials
-                        if t.state == optuna.trial.TrialState.COMPLETE
-                    )
-                    if all_zero:
-                        logger.info(
-                            "      Early-stop: first %d trials all Q≈0, skipping remaining.",
-                            n_early_check,
-                        )
-                        study.stop()
-
             study.optimize(
                 objective_scalar,
                 n_trials=self.config.bo_n_trials,
-                callbacks=[_early_stop_callback],
             )
 
             selected_trial = study.best_trial
@@ -361,27 +338,9 @@ class PhysicalPlanOptimizer:
                 sampler=sampler,
             )
 
-            def _pareto_early_stop(study, trial):
-                n_check = 3
-                if trial.number + 1 < n_check:
-                    return
-                if trial.number + 1 == n_check:
-                    all_zero = all(
-                        (t.user_attrs.get("normalized_metrics") or {}).get("q", 0.0) < 0.01
-                        for t in study.trials
-                        if t.state == optuna.trial.TrialState.COMPLETE
-                    )
-                    if all_zero:
-                        logger.info(
-                            "      Early-stop: first %d trials all Q≈0, skipping remaining.",
-                            n_check,
-                        )
-                        study.stop()
-
             study.optimize(
                 objective_pareto,
                 n_trials=self.config.bo_n_trials,
-                callbacks=[_pareto_early_stop],
             )
 
             pareto_trials = list(getattr(study, "best_trials", []))
