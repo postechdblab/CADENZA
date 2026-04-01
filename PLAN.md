@@ -86,7 +86,13 @@
 // 통합 후
 {"key": {"col": "score"}, "order": "DESC"}
 {"left": {"col": "col_a"}, "right": {"col": "col_b"}, "cmp": "=="}
+
+// expression도 허용 (기술적으로 가능, eval_expr 동일)
+{"key": {"fn": "abs", "args": [{"col": "score"}]}, "order": "DESC"}
+{"left": {"fn": "lower", "args": [{"col": "name_a"}]}, "right": {"fn": "lower", "args": [{"col": "name_b"}]}, "cmp": "=="}
 ```
+
+**허용 규칙:** 모든 노드에서 expression은 기술적으로 허용됨. `{"col": "X"}`만 쓸지 `{"fn": ...}`도 쓸지는 LLM/유저 판단. 다만 일반적으로 SORT/JOIN에서 expression이 필요하면 MAP으로 미리 컬럼을 만드는 것을 권장.
 
 **eval_expr 확장 — 비교/논리 연산자 추가:**
 - `{"fn": "gt", "args": [a, b]}` → a > b
