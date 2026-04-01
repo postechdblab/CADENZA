@@ -865,3 +865,86 @@ def test_live_sem_map_images(orchestrator, live_config):
         f"Too few correct labels ({correct}/{len(df)}): "
         f"{list(zip(mapped['id'], mapped['_scene']))}"
     )
+
+
+# ── T-E2E-LIVE-12: sem_join with images (COCO image × text description) ─────
+
+def test_live_sem_join_images(orchestrator, live_config):
+    """Full pipeline: sem_join matching COCO images to text descriptions.
+
+    Left:  4 COCO images (cats, elephant, kitchen, traffic)
+    Right: 4 text descriptions, one per image
+    Instruction: match each image to the description that fits it
+    Expected: diagonal matches (1-A, 2-B, 3-C, 4-D)
+    """
+    from PIL import Image
+    import io
+    import urllib.request
+
+    image_data = [
+        ("000000039769", "cats on couch"),
+        ("000000128476", "elephant in wild"),
+        ("000000397133", "kitchen scene"),
+        ("000000252219", "traffic scene"),
+    ]
+
+    rows = []
+    for img_id, desc in image_data:
+        url = f"http://images.cocodataset.org/val2017/{img_id}.jpg"
+        try:
+            data = urllib.request.urlopen(url, timeout=15).read()
+            img = Image.open(io.BytesIO(data)).convert("RGB")
+            rows.append({"img_id": img_id, "image": img})
+        except Exception:
+            pass
+
+    if len(rows) < 4:
+        pytest.skip("Not enough COCO images accessible")
+
+    images_df = pd.DataFrame(rows)
+
+    descriptions_df = pd.DataFrame({
+        "desc_id": ["A", "B", "C", "D"],
+        "description": [
+            "two cats resting on furniture",
+            "a large animal in the wild",
+            "a room with appliances and countertops",
+            "vehicles on a road",
+        ],
+    })
+
+    # Expected matches: image → description
+    expected_matches = {
+        ("000000039769", "A"),  # cats → cats on furniture
+        ("000000128476", "B"),  # elephant → large animal
+        ("000000397133", "C"),  # kitchen → room with appliances
+        ("000000252219", "D"),  # traffic → vehicles on road
+    }
+
+    joined, stats = orchestrator.sem_join(
+        images_df,
+        descriptions_df,
+        "match each image to the text description that best describes it",
+        left_on_map={"image": "image"},
+        right_on_map={"description": "description"},
+        cadenza_config=live_config,
+    )
+
+    assert len(joined) >= 1, "Expected at least one match"
+
+    # Check that at least 2 of the 4 expected pairs are present
+    matched_pairs = set()
+    for _, row in joined.iterrows():
+        img_id = row.get("img_id:left", row.get("img_id", ""))
+        desc_id = row.get("desc_id:right", row.get("desc_id", ""))
+        matched_pairs.add((str(img_id), str(desc_id)))
+
+    correct = len(matched_pairs & expected_matches)
+    assert correct >= 2, (
+        f"Too few correct matches ({correct}/4). "
+        f"Matched: {matched_pairs}, Expected: {expected_matches}"
+    )
+    # Should not return all 16 pairs
+    assert len(joined) <= 10, (
+        f"Too many matches ({len(joined)}/16) — filter not working"
+    )
