@@ -156,13 +156,24 @@ class PromptBuilder:
         ]
 
         if prior_plans:
-            parts += ["", "## Previously generated plans (produce a structurally DIFFERENT alternative):"]
+            used_ops = set()
+            for p in prior_plans:
+                for n in p.nodes:
+                    if n.op == "CATALOG" and hasattr(n, "name"):
+                        used_ops.add(n.name)
+            parts += [
+                "",
+                "## Previously generated plans — use a DIFFERENT CATALOG operator:",
+            ]
             for i, p in enumerate(prior_plans, 1):
                 ops = " → ".join(
                     f"{n.op}({n.name})" if hasattr(n, "name") and n.op == "CATALOG" else n.op
                     for n in p.nodes
                 )
                 parts.append(f"  Plan {i}: {ops}")
+            if used_ops:
+                parts.append(f"  Already used operators: {sorted(used_ops)}")
+                parts.append(f"  Do NOT reuse these. Pick a different CATALOG operator.")
             parts.append("")
 
         if prior_errors:
