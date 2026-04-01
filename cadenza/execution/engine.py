@@ -390,40 +390,33 @@ class CadenzaEngine:
         resolved = node.resolved_params()
 
         # Separate into: column refs/expressions → df columns, literals → params dict
-        bind_rename = {}
+        col_assigns: Dict[str, str] = {}  # slot → source column name
         literal_params: Dict[str, Any] = {}
-        working_df = in_df
+        expr_assigns: Dict[str, Any] = {}  # slot → expression to evaluate
+        tune_vals = {k: v.effective() for k, v in node.tune.items()} if node.tune else {}
 
         for slot, expr in resolved.items():
             coerced = _coerce_expr(expr)
             if isinstance(coerced, ExprCol):
-                # Column reference: rename col → slot
-                if coerced.col in in_df.columns and slot != coerced.col:
-                    bind_rename[coerced.col] = slot
-                elif coerced.col == slot:
-                    pass  # Same name, no rename needed
-                elif coerced.col not in in_df.columns:
+                if coerced.col not in in_df.columns:
                     raise ExecutionError(
                         f"Column {coerced.col!r} not found for param {slot!r}. "
                         f"Available: {list(in_df.columns)}",
                         node_id=node.id,
                     )
+                col_assigns[slot] = coerced.col
             elif isinstance(coerced, (ExprCall, ExprTune)):
-                # Expression: evaluate into df column
-                from cadenza.execution.exprs import eval_expr
-                tune_vals = {k: v.effective() for k, v in node.tune.items()} if node.tune else {}
-                if working_df is in_df:
-                    working_df = in_df.copy()
-                working_df[slot] = eval_expr(in_df, coerced, tune=tune_vals)
+                expr_assigns[slot] = coerced
             else:
-                # Literal (string, number, list, etc.) → operator params
                 literal_params[slot] = expr
 
-        if bind_rename:
-            if working_df is in_df:
-                working_df = in_df.rename(columns=bind_rename)
-            else:
-                working_df = working_df.rename(columns=bind_rename)
+        # Build working df: copy columns by slot name (safe for duplicate sources)
+        working_df = in_df.copy()
+        for slot, src_col in col_assigns.items():
+            if slot != src_col:
+                working_df[slot] = in_df[src_col]
+        for slot, expr in expr_assigns.items():
+            working_df[slot] = eval_expr(in_df, expr, tune=tune_vals)
         df_view = working_df
 
         # 2. Build params: literal_params + tune.effective() + meta keys
