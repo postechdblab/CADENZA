@@ -41,6 +41,17 @@ from cadenza.common.logical import ExprCall, ExprCol, ExprTune
 from cadenza.execution.result import ExecutionError, ExecutionResult, NodeStat
 
 
+def _resolve_col_name(ref: Any) -> str:
+    """Extract column name from plain string or {"col": "X"} dict."""
+    if isinstance(ref, str):
+        return ref
+    if isinstance(ref, dict) and "col" in ref:
+        return ref["col"]
+    if isinstance(ref, ExprCol):
+        return ref.col
+    return str(ref)
+
+
 class CadenzaEngine:
     """Executes a Cadenza Plan against a set of input tables.
 
@@ -289,7 +300,7 @@ class CadenzaEngine:
             # logical plan.  The LLM never sees it in table_schemas, so it won't
             # include it in 'keep'.  We inject it silently so downstream evaluators
             # and the orchestrator can still match rows back to the original input.
-            keep = list(node.keep)
+            keep = [_resolve_col_name(k) for k in node.keep]
             if TRACK_ID_COL in df.columns and TRACK_ID_COL not in keep:
                 keep.append(TRACK_ID_COL)
             result = df[[c for c in keep if c in df.columns]].copy()
@@ -316,8 +327,8 @@ class CadenzaEngine:
         if op == "JOIN":
             left = buffers[node.left]
             right = buffers[node.right]
-            left_on = [c.left for c in node.on]
-            right_on = [c.right for c in node.on]
+            left_on = [_resolve_col_name(c.left) for c in node.on]
+            right_on = [_resolve_col_name(c.right) for c in node.on]
             suffixes = ("_x", "_y")
             if node.suffixes:
                 suffixes = (
@@ -339,21 +350,23 @@ class CadenzaEngine:
             return _apply_anti_join(buffers[node.left], buffers[node.right], node.on)
 
         if op == "REDUCE":
-            return _apply_reduce(buffers[node.input], node.group_by, node.measures)
+            group_by = [_resolve_col_name(g) for g in node.group_by]
+            return _apply_reduce(buffers[node.input], group_by, node.measures)
 
         if op == "DISTINCT":
             df = buffers[node.input]
-            return df.drop_duplicates(subset=node.subset).reset_index(drop=True)
+            subset = [_resolve_col_name(s) for s in node.subset] if node.subset else None
+            return df.drop_duplicates(subset=subset).reset_index(drop=True)
 
         if op == "SORT":
             df = buffers[node.input]
-            keys = [b.key for b in node.by]
+            keys = [_resolve_col_name(b.key) for b in node.by]
             ascending = [b.order == "ASC" for b in node.by]
             return df.sort_values(by=keys, ascending=ascending).reset_index(drop=True)
 
         if op == "TOPK":
             df = buffers[node.input]
-            keys = [b.key for b in node.by]
+            keys = [_resolve_col_name(b.key) for b in node.by]
             ascending = [b.order == "ASC" for b in node.by]
             return df.sort_values(by=keys, ascending=ascending).head(node.k).reset_index(drop=True)
 
