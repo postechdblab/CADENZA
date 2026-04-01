@@ -10,7 +10,7 @@ parameters from a node.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, Optional
 
 from cadenza.common.logical import CatalogNode, Plan
 
@@ -35,20 +35,23 @@ class PhysicalPlan:
             self.output = self.plan.output
 
 
-def build_catalog_params(node: CatalogNode) -> Dict[str, Any]:
-    """Merge op_params and tune.effective() from a CatalogNode into a flat dict.
+def build_catalog_params(
+    node: CatalogNode,
+    literal_params: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Merge literal params and tune.effective() from a CatalogNode into a flat dict.
 
     This dict is passed as the params argument to operator.execute(df, params, rm).
 
-    Rules:
-    - Raises ValueError if the same key appears in both op_params and tune.
-    - For each tune entry: uses the set value if available, otherwise the default.
-    - Always includes __node_id__ and __op_name__ metadata keys.
+    Args:
+        node: CatalogNode with tune specs.
+        literal_params: Pre-extracted literal params from unified params resolution.
+                        If None, falls back to node.op_params (legacy).
     """
     params: Dict[str, Any] = {}
 
-    # 1. user/LLM-provided semantic parameters
-    params.update(node.op_params)
+    # 1. user/LLM-provided semantic parameters (literals only)
+    params.update(literal_params if literal_params is not None else node.op_params)
 
     # 2. BO-tunable parameters (effective value or default)
     for key, spec in node.tune.items():

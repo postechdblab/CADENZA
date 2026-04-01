@@ -33,9 +33,11 @@ from cadenza.execution.exprs import (
     _apply_flat_map,
     _apply_reduce,
     _apply_semi_join,
+    _coerce as _coerce_expr,
     eval_expr,
 )
 from cadenza.catalog.physical_operator import ResourceBackend
+from cadenza.common.logical import ExprCall, ExprCol, ExprTune
 from cadenza.execution.result import ExecutionError, ExecutionResult, NodeStat
 
 
@@ -384,20 +386,48 @@ class CadenzaEngine:
     ) -> pd.DataFrame:
         in_df = buffers[node.input]
 
-        # 1. Bind slots: rename user columns → operator slot names.
-        # Use rename (not assign) to avoid duplicate columns when
-        # bind maps "text" → "input" and the stage later maps "input" → "text".
-        bind_rename = {}
-        for slot, col in node.bind.items():
-            if col in in_df.columns and slot != col:
-                bind_rename[col] = slot
-        if bind_rename:
-            df_view = in_df.rename(columns=bind_rename)
-        else:
-            df_view = in_df
+        # Resolve unified params (handles both new params and legacy bind/op_params)
+        resolved = node.resolved_params()
 
-        # 2. Build params: op_params + tune.effective() + meta keys
-        params = build_catalog_params(node)
+        # Separate into: column refs/expressions → df columns, literals → params dict
+        bind_rename = {}
+        literal_params: Dict[str, Any] = {}
+        working_df = in_df
+
+        for slot, expr in resolved.items():
+            coerced = _coerce_expr(expr)
+            if isinstance(coerced, ExprCol):
+                # Column reference: rename col → slot
+                if coerced.col in in_df.columns and slot != coerced.col:
+                    bind_rename[coerced.col] = slot
+                elif coerced.col == slot:
+                    pass  # Same name, no rename needed
+                elif coerced.col not in in_df.columns:
+                    raise ExecutionError(
+                        f"Column {coerced.col!r} not found for param {slot!r}. "
+                        f"Available: {list(in_df.columns)}",
+                        node_id=node.id,
+                    )
+            elif isinstance(coerced, (ExprCall, ExprTune)):
+                # Expression: evaluate into df column
+                from cadenza.execution.exprs import eval_expr
+                tune_vals = {k: v.effective() for k, v in node.tune.items()} if node.tune else {}
+                if working_df is in_df:
+                    working_df = in_df.copy()
+                working_df[slot] = eval_expr(in_df, coerced, tune=tune_vals)
+            else:
+                # Literal (string, number, list, etc.) → operator params
+                literal_params[slot] = expr
+
+        if bind_rename:
+            if working_df is in_df:
+                working_df = in_df.rename(columns=bind_rename)
+            else:
+                working_df = working_df.rename(columns=bind_rename)
+        df_view = working_df
+
+        # 2. Build params: literal_params + tune.effective() + meta keys
+        params = build_catalog_params(node, literal_params=literal_params)
 
         # 3. Execute operator
         op = self.catalog.get_operator(node.name)

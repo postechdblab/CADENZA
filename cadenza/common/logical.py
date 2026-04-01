@@ -259,18 +259,35 @@ class UnionNode(NodeBase):
 class CatalogNode(NodeBase):
     """Dispatches to a registered PhysicalOperator via the catalog.
 
-    bind        : {slot → upstream_col}  — column wiring into the operator
-    op_params   : LLM/user-supplied parameters (what the operator should do)
+    params      : {slot → expression} — unified bindings + operator params.
+                  Values are expressions: {"col": "X"} for column refs,
+                  {"fn": ...} for function calls, literals for constants.
     tune        : BO-tunable parameters   (how to optimize the operator)
     output_prefix: prefix applied to new columns produced by the operator
+
+    Legacy fields (bind, op_params) are still accepted for backward compatibility
+    but will be removed. If params is provided, bind/op_params are ignored.
     """
     op: Literal["CATALOG"] = "CATALOG"
     name: str
     input: str
+    params: Dict[str, Any] = Field(default_factory=dict)
+    # Legacy fields — kept for backward compat during migration
     bind: Dict[str, str] = Field(default_factory=dict)
     op_params: Dict[str, Any] = Field(default_factory=dict)
     tune: Dict[str, TuneSpec] = Field(default_factory=dict)
     output_prefix: Optional[str] = None
+
+    def resolved_params(self) -> Dict[str, Any]:
+        """Return unified params, merging legacy bind/op_params if needed."""
+        if self.params:
+            return self.params
+        # Legacy: convert bind to {"col": "X"} + merge op_params as literals
+        merged: Dict[str, Any] = {}
+        for slot, col in self.bind.items():
+            merged[slot] = {"col": col}
+        merged.update(self.op_params)
+        return merged
 
 
 # ── Node union (discriminated by `op`) ────────────────────────────────────────
