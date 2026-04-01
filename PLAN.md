@@ -140,21 +140,49 @@ CatalogNode(id="n1", name="Op", input="n0", params={"input": {"col": "text"}, "l
 ```
 
 **영향받는 테스트 파일:**
-- `tests/execution/test_plan_validator.py` — CatalogNode bind/op_params → params + dtype 검증
-- `tests/execution/test_engine_inline.py` — MAP adds에서 암시적 컬럼 참조 → `{"col": "X"}`
-- `tests/execution/test_oracle.py` — MAP adds의 ExprCall args 형식 변경
+
+CatalogNode bind/op_params → params:
+- `tests/execution/test_plan_validator.py` — bind/op_params 직접 사용 + 검증 로직
+- `tests/execution/test_engine_catalog.py` — CatalogNode bind/op_params 사용
+- `tests/common/test_logical.py` — CatalogNode 모델 테스트
+- `tests/common/test_physical.py` — CatalogNode 모델 테스트
 - `tests/planner/test_physical_compiler.py` — CatalogNode 생성 2곳
 - `tests/planner/test_cross_modal.py` — CatalogNode 생성/검증 9곳
 - `tests/planner/test_enumerator.py` — CatalogNode 변형 5곳
-- `tests/e2e/mock_lm.py` — plan JSON에 params 필드 추가 필요
-- `tests/e2e/test_sample_validation.py` — mock operator execute 시그니처 + LogicalOpSpec bindings
-- `tests/catalog/test_image_operators.py` — operator post-process 테스트 (execute 시그니처 변경 시)
-- `tests/catalog/test_execute_contract.py` — execute(df, params, rm) 시그니처 직접 테스트
+- `tests/e2e/mock_lm.py` — plan JSON에 params 필드 추가
+
+ExprCall args 암시적 컬럼 참조 → `{"col": "X"}`:
+- `tests/execution/test_engine_inline.py` — MAP adds ExprCall args
+- `tests/execution/test_m10_expressions.py` — expression 전체 테스트 (가장 많음)
+- `tests/execution/test_oracle.py` — MAP adds ExprCall args
+- `tests/execution/test_plan_validator.py` — MAP adds validation
+
+execute(df, params, rm) → execute(df, rm) 시그니처:
+- `tests/catalog/test_execute_contract.py` — execute 시그니처 직접 테스트
+- `tests/catalog/test_physical_operator.py` — operator execute 호출
+- `tests/e2e/mock_ops.py` — MockBatteryFilter 등 execute 시그니처
+- `tests/e2e/test_sample_validation.py` — mock operator execute 시그니처
+- `tests/execution/test_engine_parallel.py` — parallel execute 호출
+- `tests/execution/test_engine_pin_unpin.py` — pin/unpin execute 호출
+
+LogicalOpSpec bindings= → params=:
+- `tests/e2e/conftest.py` — _make_catalog에서 LogicalOpSpec 생성
+- `tests/e2e/test_sample_validation.py` — LogicalOpSpec bindings
+- `tests/execution/conftest.py` — LogicalOpSpec 생성
+- `tests/execution/test_engine_parallel.py` — LogicalOpSpec 생성
+- `tests/execution/test_engine_pin_unpin.py` — LogicalOpSpec 생성
+- `tests/planner/conftest.py` — LogicalOpSpec 생성
+- `tests/planner/test_cross_modal.py` — LogicalOpSpec 생성
+- `tests/planner/test_decompose.py` — LogicalOpSpec 생성
+- `tests/planner/test_engine_router_fns.py` — LogicalOpSpec 생성
+- `tests/planner/test_enumerator.py` — LogicalOpSpec 생성
+- `tests/planner/test_filter_pushdown.py` — LogicalOpSpec 생성
+- `tests/planner/test_physical_compiler.py` — LogicalOpSpec 생성
+- `tests/planner/test_physical_planner.py` — LogicalOpSpec 생성
+- `tests/planner/test_prompt.py` — LogicalOpSpec 생성 (bindings 사용)
 
 **영향 안 받는 파일:**
-- `tests/planner/test_prompt.py` — operator reference는 _operator_reference()가 자동 생성
 - `tests/planner/test_router_factory.py` — data_contract 문자열 직접 전달, 형식 무관
-- `tests/e2e/conftest.py` — catalog 등록만, CatalogNode 안 만듦
 - `tests/e2e/test_azure_live.py` — LLM이 plan 생성, 테스트에 직접 참조 없음
 
 **새로 추가할 테스트:**
