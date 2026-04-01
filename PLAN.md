@@ -132,17 +132,20 @@ CatalogNode(id="n1", name="Op", input="n0", params={"input": {"col": "text"}, "l
 
 **영향받는 테스트 파일:**
 - `tests/execution/test_plan_validator.py` — CatalogNode 생성 + bind/params 검증 로직
-- `tests/execution/test_oracle.py` — schema_after에서 params 기반 output 컬럼 추론
-- `tests/planner/test_prompt.py` — operator reference 형식 검증
-- `tests/planner/test_physical_compiler.py` — CatalogNode + data_contract 검증
-- `tests/planner/test_cross_modal.py` — CrossModalProxyRule이 생성하는 CatalogNode
-- `tests/planner/test_enumerator.py` — rule이 CatalogNode를 변형하는 부분
-- `tests/e2e/conftest.py` — _make_catalog 헬퍼
-- `tests/e2e/mock_lm.py` — MockLMAdapter가 생성하는 plan JSON
-- `tests/e2e/test_sample_validation.py` — plan JSON 직접 생성
-- `tests/e2e/test_azure_live.py` — 간접 영향 (LLM 생성 plan 형식 변경)
-- `tests/catalog/test_image_operators.py` — operator unit test 시그니처
-- `tests/catalog/test_execute_contract.py` — execute 호출 시그니처
+- `tests/planner/test_physical_compiler.py` — CatalogNode 생성 2곳
+- `tests/planner/test_cross_modal.py` — CatalogNode 생성/검증 9곳
+- `tests/planner/test_enumerator.py` — CatalogNode 변형 5곳
+- `tests/e2e/mock_lm.py` — plan JSON에 params 필드 추가 필요
+- `tests/e2e/test_sample_validation.py` — mock operator execute 시그니처 + LogicalOpSpec bindings
+- `tests/catalog/test_image_operators.py` — operator post-process 테스트 (execute 시그니처 변경 시)
+- `tests/catalog/test_execute_contract.py` — execute(df, params, rm) 시그니처 직접 테스트
+
+**영향 안 받는 파일:**
+- `tests/execution/test_oracle.py` — CatalogNode import만, 생성 안 함
+- `tests/planner/test_prompt.py` — operator reference는 _operator_reference()가 자동 생성
+- `tests/planner/test_router_factory.py` — data_contract 문자열 직접 전달, 형식 무관
+- `tests/e2e/conftest.py` — catalog 등록만, CatalogNode 안 만듦
+- `tests/e2e/test_azure_live.py` — LLM이 plan 생성, 테스트에 직접 참조 없음
 
 **새로 추가할 테스트:**
 - `test_eval_expr_col_ref` — `{"col": "X"}` expression이 컬럼 참조로 동작하는지
