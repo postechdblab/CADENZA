@@ -30,7 +30,6 @@ from cadenza.resource.tasks import VisionLanguage, ZeroShotImageClassification
 
 def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Wrap the 'right' text query as a single-element candidate_labels list for CLIP."""
-    params = df.attrs.get("_params", {})
     df = df.copy()
     df["candidate_labels"] = [[str(r)] for r in df["right"]]
     return df
@@ -38,7 +37,6 @@ def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Extract the top (and only) prediction score from CLIP predictions."""
-    params = result.attrs.get("_params", {})
     scores = []
     for preds in raw.get("predictions", pd.Series(dtype=object)):
         if isinstance(preds, list) and preds:
@@ -59,7 +57,6 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build VisionLanguage prompt for image–query relevance scoring."""
-    params = df.attrs.get("_params", {})
     df = df.copy()
 
     def _build(row):
@@ -79,7 +76,6 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse VisionLanguage JSON response into a relevance score."""
-    params = result.attrs.get("_params", {})
     scores = []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         try:

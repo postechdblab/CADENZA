@@ -33,7 +33,6 @@ _EXPLODE_COL = "_coref_rows"
 
 def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Convert coreference clusters into list-of-dicts for explode_col."""
-    params = result.attrs.get("_params", {})
     rows = []
     for (clusters, text) in zip(
         raw.get("clusters", pd.Series(dtype=object)),
@@ -81,7 +80,6 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build LLM prompt for coreference resolution."""
-    params = df.attrs.get("_params", {})
     def _build(row):
         return (
             "Identify all coreference clusters in the following text. "
@@ -100,7 +98,6 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse LLM JSON array of coreference mentions into list-of-dicts."""
-    params = result.attrs.get("_params", {})
     rows = []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         try:

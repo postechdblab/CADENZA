@@ -33,7 +33,6 @@ _EXPLODE_COL = "_rel_rows"
 
 def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Convert REBEL triplets to the standard _rel_rows format."""
-    params = result.attrs.get("_params", {})
     rows = []
     for triplets in raw.get("triplets", pd.Series(dtype=object)):
         if not isinstance(triplets, list) or not triplets:
@@ -64,7 +63,6 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build LLM prompt for relation extraction."""
-    params = df.attrs.get("_params", {})
     def _build(row):
         return (
             "Extract all binary relations from the following text. "
@@ -83,7 +81,6 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse LLM JSON array of relations into list-of-dicts for explode_col."""
-    params = result.attrs.get("_params", {})
     rows = []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         try:

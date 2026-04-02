@@ -172,7 +172,6 @@ def _spec_fn(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build LLM prompt for extracting tabular data from unstructured text."""
-    params = df.attrs.get("_params", {})
     def _build(row):
         return (
             "Extract all tabular data from the following text, including unstructured tables "
@@ -194,7 +193,6 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse LLM JSON array of cell records into _table_rows."""
-    params = result.attrs.get("_params", {})
     rows = []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         try:

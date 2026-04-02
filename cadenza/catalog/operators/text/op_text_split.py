@@ -96,10 +96,9 @@ def _do_split(text: str, strategy: str) -> list[str]:
 
 def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Inject strategy and max_segments params as columns for FnBackend access."""
-    params = df.attrs.get("_params", {})
     df = df.copy()
-    df["_strategy"] = str(params.get("strategy", "auto"))
-    df["_max_segments"] = int(params.get("max_segments", 10000))
+    df["_strategy"] = str((df["strategy"].iloc[0] if "strategy" in df.columns else "auto"))
+    df["_max_segments"] = int((df["max_segments"].iloc[0] if "max_segments" in df.columns else 10000))
     return df
 
 
@@ -123,8 +122,7 @@ def _spec_fn(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build LLM prompt for semantic text segmentation."""
-    params = df.attrs.get("_params", {})
-    max_segs = int(params.get("max_segments", 10))
+    max_segs = int((df["max_segments"].iloc[0] if "max_segments" in df.columns else 10))
     if max_segs > 20:
         max_segs = 20
 
@@ -146,7 +144,6 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse LLM JSON array of segments into list-of-dicts for explode_col."""
-    params = result.attrs.get("_params", {})
     rows = []
     for i, resp in enumerate(raw.get("response", pd.Series(dtype=str)).fillna("")):
         try:

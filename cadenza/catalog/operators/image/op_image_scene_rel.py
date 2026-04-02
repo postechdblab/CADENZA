@@ -45,9 +45,8 @@ def _enrich_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build VisionLanguage prompt for scene graph extraction, enriched by BLIP-2 caption."""
-    params = df.attrs.get("_params", {})
-    max_relations = int(params.get("max_relations", 10))
-    min_score = float(params.get("min_score", 0.3))
+    max_relations = int((df["max_relations"].iloc[0] if "max_relations" in df.columns else 10))
+    min_score = float((df["min_score"].iloc[0] if "min_score" in df.columns else 0.3))
 
     def _build(row):
         caption = str(row.get("_caption", "")).strip()
@@ -72,9 +71,8 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse VisionLanguage JSON array of scene relations."""
-    params = result.attrs.get("_params", {})
-    min_score = float(params.get("min_score", 0.3))
-    max_relations = int(params.get("max_relations", 10))
+    min_score = float((result["min_score"].iloc[0] if "min_score" in result.columns else 0.3))
+    max_relations = int((result["max_relations"].iloc[0] if "max_relations" in result.columns else 10))
     explode_rows = []
 
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):

@@ -81,8 +81,7 @@ def _enrich_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 
 def _trans_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build src_lang (from _src_lang) and tgt_lang (from target_lang param)."""
-    params = df.attrs.get("_params", {})
-    target_lang = str(params.get("target_lang", "en")).lower()
+    target_lang = str((df["target_lang"].iloc[0] if "target_lang" in df.columns else "en")).lower()
     tgt_flores = _LANG_TO_FLORES.get(target_lang, _DEFAULT_FLORES)
 
     df = df.copy()
@@ -106,8 +105,7 @@ def _trans_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build LLM translation prompt with target language."""
-    params = df.attrs.get("_params", {})
-    target_lang = str(params.get("target_lang", "en")).lower()
+    target_lang = str((df["target_lang"].iloc[0] if "target_lang" in df.columns else "en")).lower()
     lang_name = _LANG_NAMES.get(target_lang, target_lang.upper())
 
     def _build(row):
@@ -129,7 +127,6 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Extract translation from LLM response."""
-    params = result.attrs.get("_params", {})
     result["translation"] = (
         raw.get("response", pd.Series(dtype=str))
         .fillna("")

@@ -36,15 +36,10 @@ _ENTAILMENT_LABELS = frozenset({"entailment", "ENTAILMENT"})
 def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Inject the query as the 'hypothesis' column for NLI model.
 
-    If 'query' is a df column (from expression evaluation), use per-row values.
-    Otherwise fall back to params dict (constant for all rows).
+    All params are in df columns (literal or expression-evaluated).
     """
-    params = df.attrs.get("_params", {})
     df = df.copy()
-    if "query" in df.columns:
-        df["hypothesis"] = df["query"]
-    else:
-        df["hypothesis"] = params.get("query", "")
+    df["hypothesis"] = df["query"] if "query" in df.columns else ""
     return df
 
 
@@ -60,7 +55,6 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     high-confidence contradictions a HIGH score, causing the cascade to
     accept wrong NLI predictions without LLM verification.
     """
-    params = result.attrs.get("_params", {})
     relevant_list = []
     score_list = []
     for label, scores_dict in zip(raw["label"], raw["scores"]):
@@ -83,13 +77,10 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build LLM prompt for relevance judgment.
 
-    If 'query' is a df column (from expression evaluation), use per-row values.
+    All params are in df columns (literal or expression-evaluated).
     """
-    params = df.attrs.get("_params", {})
-    default_query = params.get("query", "")
-
     def _build(row):
-        q = row.get("query", default_query) if "query" in df.columns else default_query
+        q = row["query"] if "query" in df.columns else ""
         return (
             f"Determine whether the following text is relevant to the criterion.\n"
             f"Criterion: {q}\n"
@@ -108,7 +99,6 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse LLM JSON response into relevant and score columns."""
-    params = result.attrs.get("_params", {})
     relevants, scores = [], []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         try:

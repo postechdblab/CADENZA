@@ -34,8 +34,7 @@ _EXPLODE_COL = "_region_rows"
 
 def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Convert Mask2Former segments to explode-col format."""
-    params = result.attrs.get("_params", {})
-    min_ratio = float(params.get("min_pixel_ratio", 0.01))
+    min_ratio = float((result["min_pixel_ratio"].iloc[0] if "min_pixel_ratio" in result.columns else 0.01))
     explode_rows = []
 
     for segments in raw.get("segments", pd.Series(dtype=object)):
@@ -68,8 +67,7 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build VisionLanguage prompt for image region description."""
-    params = df.attrs.get("_params", {})
-    min_ratio = float(params.get("min_pixel_ratio", 0.01))
+    min_ratio = float((df["min_pixel_ratio"].iloc[0] if "min_pixel_ratio" in df.columns else 0.01))
     df = df.copy()
     df["prompt"] = (
         "Describe all major semantic regions visible in the image. "
@@ -87,8 +85,7 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse VisionLanguage JSON array of image regions."""
-    params = result.attrs.get("_params", {})
-    min_ratio = float(params.get("min_pixel_ratio", 0.01))
+    min_ratio = float((result["min_pixel_ratio"].iloc[0] if "min_pixel_ratio" in result.columns else 0.01))
     explode_rows = []
 
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):

@@ -33,8 +33,7 @@ _SCORE_COL = "_kpt_score"
 
 def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Extract YOLO-Pose keypoints from the primary (highest-confidence) person."""
-    params = result.attrs.get("_params", {})
-    max_points = int(params.get("max_points", 17))
+    max_points = int((result["max_points"].iloc[0] if "max_points" in result.columns else 17))
     all_keypoints, all_scores = [], []
 
     kpt_series = raw.get("keypoints", pd.Series(dtype=object))
@@ -88,8 +87,7 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build VisionLanguage prompt for keypoint description."""
-    params = df.attrs.get("_params", {})
-    max_points = int(params.get("max_points", 17))
+    max_points = int((df["max_points"].iloc[0] if "max_points" in df.columns else 17))
     df = df.copy()
     df["prompt"] = (
         f"Identify up to {max_points} salient keypoints or landmarks in the image. "
@@ -107,8 +105,7 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse VisionLanguage JSON array of keypoints."""
-    params = result.attrs.get("_params", {})
-    max_points = int(params.get("max_points", 17))
+    max_points = int((result["max_points"].iloc[0] if "max_points" in result.columns else 17))
     all_keypoints, all_scores = [], []
 
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):

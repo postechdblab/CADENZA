@@ -27,8 +27,7 @@ from cadenza.resource.tasks import VisualQA, VisionLanguage
 
 def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Inject question from params as a column for BLIP-2."""
-    params = df.attrs.get("_params", {})
-    question = str(params.get("question", "What is in this image?"))
+    question = str((df["question"].iloc[0] if "question" in df.columns else "What is in this image?"))
     df = df.copy()
     df["question"] = question
     return df
@@ -38,8 +37,7 @@ def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build VisionLanguage prompt for visual question answering."""
-    params = df.attrs.get("_params", {})
-    question = str(params.get("question", "What is in this image?"))
+    question = str((df["question"].iloc[0] if "question" in df.columns else "What is in this image?"))
     df = df.copy()
     df["prompt"] = f"Answer the following question about the image: {question}"
     df["system_message"] = "You are a precise visual question answering assistant. Provide a concise, accurate answer."
@@ -48,7 +46,6 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Extract answer from VisionLanguage response."""
-    params = result.attrs.get("_params", {})
     answers = []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         answer = str(resp).strip() or "Unknown."

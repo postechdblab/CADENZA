@@ -27,8 +27,7 @@ from cadenza.resource.tasks import OCR, VisionLanguage
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build VisionLanguage prompt for OCR."""
-    params = df.attrs.get("_params", {})
-    mode = str(params.get("mode", "document"))
+    mode = str((df["mode"].iloc[0] if "mode" in df.columns else "document"))
     mode_hint = {
         "printed": "printed text",
         "handwritten": "handwritten text",
@@ -49,7 +48,6 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Extract transcribed text from VisionLanguage response."""
-    params = result.attrs.get("_params", {})
     texts = []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         texts.append(str(resp).strip())

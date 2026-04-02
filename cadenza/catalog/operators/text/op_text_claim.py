@@ -56,9 +56,8 @@ def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
     Creates premise (full text) and hypothesis (each sentence) columns.
     Since this is a 1→N expansion at the prepare stage, we tile the dataframe.
     """
-    params = df.attrs.get("_params", {})
-    min_chars = int(params.get("min_chars", 12))
-    max_claims = int(params.get("max_claims", 5))
+    min_chars = int((df["min_chars"].iloc[0] if "min_chars" in df.columns else 12))
+    max_claims = int((df["max_claims"].iloc[0] if "max_claims" in df.columns else 5))
 
     all_premises, all_hypotheses, all_sources = [], [], []
     for idx, row in df.iterrows():
@@ -84,7 +83,6 @@ def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Map NLI output to verdict/score and aggregate back per original row."""
-    params = result.attrs.get("_params", {})
     # raw has per-sentence NLI results (expanded by _spec_prepare)
     # result is the original-shape DataFrame
     # We need to group by _src_idx and build list-of-dicts per original row
@@ -127,8 +125,7 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build LLM prompt for claim extraction and verification."""
-    params = df.attrs.get("_params", {})
-    max_claims = int(params.get("max_claims", 5))
+    max_claims = int((df["max_claims"].iloc[0] if "max_claims" in df.columns else 5))
 
     def _build(row):
         return (
@@ -151,7 +148,6 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse LLM JSON array of claims into list-of-dicts for explode_col."""
-    params = result.attrs.get("_params", {})
     _VALID_VERDICTS = {"SUPPORTED", "REFUTED", "NOT_ENOUGH_EVIDENCE"}
     rows = []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):

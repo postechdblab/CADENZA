@@ -65,8 +65,7 @@ _VALID_POLARITY = {
 
 def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Map 5-class sentiment label to granularity-specific polarity string."""
-    params = result.attrs.get("_params", {})
-    granularity = str(params.get("granularity", "trinary")).lower()
+    granularity = str((result["granularity"].iloc[0] if "granularity" in result.columns else "trinary")).lower()
     label_map = _LABEL_MAPS.get(granularity, _TRINARY)
 
     result["polarity"] = (
@@ -82,8 +81,7 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build LLM prompt for sentiment classification."""
-    params = df.attrs.get("_params", {})
-    granularity = str(params.get("granularity", "trinary")).lower()
+    granularity = str((df["granularity"].iloc[0] if "granularity" in df.columns else "trinary")).lower()
     valid = sorted(_VALID_POLARITY.get(granularity, _VALID_POLARITY["trinary"]))
     labels_str = ", ".join(f'"{lbl}"' for lbl in valid)
 
@@ -105,8 +103,7 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse LLM JSON response into polarity and score."""
-    params = result.attrs.get("_params", {})
-    granularity = str(params.get("granularity", "trinary")).lower()
+    granularity = str((result["granularity"].iloc[0] if "granularity" in result.columns else "trinary")).lower()
     valid = _VALID_POLARITY.get(granularity, _VALID_POLARITY["trinary"])
     default_polarity = "NEUTRAL" if "NEUTRAL" in valid else next(iter(sorted(valid)))
 

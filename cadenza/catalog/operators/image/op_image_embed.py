@@ -30,7 +30,6 @@ from cadenza.resource.tasks import ImageEmbedding, TextEmbedding
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Convert image to compact metadata text for text embedding fallback."""
-    params = df.attrs.get("_params", {})
     def _img_to_text(img) -> str:
         try:
             from PIL import Image

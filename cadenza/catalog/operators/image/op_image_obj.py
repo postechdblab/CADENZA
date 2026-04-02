@@ -37,10 +37,9 @@ _AVG_SCORE_COL = "_avg_score"
 
 def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Convert YOLO object list to explode-col + avg score."""
-    params = result.attrs.get("_params", {})
-    min_score = float(params.get("min_score", 0.3))
-    max_objects = int(params.get("max_objects", 20))
-    filter_labels = {str(l).lower() for l in params.get("labels", [])}
+    min_score = float((result["min_score"].iloc[0] if "min_score" in result.columns else 0.3))
+    max_objects = int((result["max_objects"].iloc[0] if "max_objects" in result.columns else 20))
+    filter_labels = {str(l).lower() for l in (result["labels"].iloc[0] if "labels" in result.columns else [])}
 
     explode_rows, avg_scores = [], []
 
@@ -91,10 +90,9 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build VisionLanguage prompt for object detection."""
-    params = df.attrs.get("_params", {})
-    min_score = float(params.get("min_score", 0.3))
-    max_objects = int(params.get("max_objects", 20))
-    labels = list(params.get("labels", []))
+    min_score = float((df["min_score"].iloc[0] if "min_score" in df.columns else 0.3))
+    max_objects = int((df["max_objects"].iloc[0] if "max_objects" in df.columns else 20))
+    labels = list((df["labels"].iloc[0] if "labels" in df.columns else []))
     label_hint = f" Focus on: {labels}." if labels else ""
 
     df = df.copy()
@@ -115,10 +113,9 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse VisionLanguage JSON array of detections."""
-    params = result.attrs.get("_params", {})
-    min_score = float(params.get("min_score", 0.3))
-    max_objects = int(params.get("max_objects", 20))
-    filter_labels = {str(l).lower() for l in params.get("labels", [])}
+    min_score = float((result["min_score"].iloc[0] if "min_score" in result.columns else 0.3))
+    max_objects = int((result["max_objects"].iloc[0] if "max_objects" in result.columns else 20))
+    filter_labels = {str(l).lower() for l in (result["labels"].iloc[0] if "labels" in result.columns else [])}
 
     explode_rows, avg_scores = [], []
 

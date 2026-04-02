@@ -30,9 +30,8 @@ _EXPLODE_COL = "_asr_rows"
 
 def _asr_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Pass the `lang` param to WhisperInput as the `language` field."""
-    params = df.attrs.get("_params", {})
     df = df.copy()
-    lang = params.get("lang", "auto")
+    lang = (df["lang"].iloc[0] if "lang" in df.columns else "auto")
     df["language"] = None if lang == "auto" else str(lang)
     return df
 

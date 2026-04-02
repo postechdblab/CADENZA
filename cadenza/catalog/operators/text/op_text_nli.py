@@ -36,7 +36,6 @@ _VALID_LABELS = frozenset(_LABEL_MAP.values())
 
 def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Map raw NLI labels to UPPER_CASE and extract per-label confidence score."""
-    params = result.attrs.get("_params", {})
     result["label"] = (
         raw["label"]
         .map(_LABEL_MAP)
@@ -57,7 +56,6 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build LLM prompt for NLI classification."""
-    params = df.attrs.get("_params", {})
     def _build(row):
         return (
             "Determine the logical relationship between the following two sentences.\n"
@@ -77,7 +75,6 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse LLM JSON response into label and score columns."""
-    params = result.attrs.get("_params", {})
     labels, scores = [], []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         try:

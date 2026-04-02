@@ -125,7 +125,6 @@ def _spec_fn(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build LLM prompt for document outline extraction."""
-    params = df.attrs.get("_params", {})
     def _build(row):
         return (
             "Extract the outline structure of the following document. "
@@ -146,7 +145,6 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse LLM JSON array of sections into list-of-dicts for explode_col."""
-    params = result.attrs.get("_params", {})
     rows = []
     for i, resp in enumerate(raw.get("response", pd.Series(dtype=str)).fillna("")):
         try:

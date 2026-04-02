@@ -33,8 +33,7 @@ _EXPLODE_COL = "_ner_rows"
 
 def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Convert NER entities list into list-of-dicts for explode_col."""
-    params = result.attrs.get("_params", {})
-    min_score = float(params.get("min_score", 0.0))
+    min_score = float((result["min_score"].iloc[0] if "min_score" in result.columns else 0.0))
     rows = []
     for entities in raw.get("entities", pd.Series(dtype=object)):
         if not isinstance(entities, list) or len(entities) == 0:
@@ -62,7 +61,6 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build LLM prompt for named entity recognition."""
-    params = df.attrs.get("_params", {})
     def _build(row):
         return (
             "Extract all named entities from the following text. "
@@ -83,7 +81,6 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse LLM JSON array of entities into list-of-dicts for explode_col."""
-    params = result.attrs.get("_params", {})
     rows = []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         try:

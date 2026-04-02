@@ -33,7 +33,6 @@ _EXPLODE_COL = "_keyphrase_rows"
 
 def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Convert keyphrases + scores lists into list-of-dicts for explode_col."""
-    params = result.attrs.get("_params", {})
     rows = []
     kp_series = raw.get("keyphrases", pd.Series(dtype=object))
     sc_series = raw.get("scores", pd.Series(dtype=object))

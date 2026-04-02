@@ -423,14 +423,14 @@ class TestAudioASRUnit:
 
     def test_asr_prepare_auto_sets_none_language(self):
         df = pd.DataFrame({"audio": ["audio.wav"]})
-        df.attrs["_params"] = {"lang": "auto"}
+        df["lang"] = ['auto'] * len(df)
 
         out = _asr_prepare(df)
         assert out["language"].iloc[0] is None
 
     def test_asr_prepare_explicit_lang(self):
         df = pd.DataFrame({"audio": ["audio.wav"]})
-        df.attrs["_params"] = {"lang": "ko"}
+        df["lang"] = ['ko'] * len(df)
 
         out = _asr_prepare(df)
         assert out["language"].iloc[0] == "ko"

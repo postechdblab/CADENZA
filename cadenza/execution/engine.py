@@ -402,10 +402,12 @@ class CadenzaEngine:
         # Resolve unified params (handles both new params and legacy bind/op_params)
         resolved = node.resolved_params()
 
-        # Separate into: column refs/expressions → df columns, literals → params dict
-        col_assigns: Dict[str, str] = {}  # slot → source column name
-        literal_params: Dict[str, Any] = {}
-        expr_assigns: Dict[str, Any] = {}  # slot → expression to evaluate
+        # Resolve ALL params into df columns — operators read everything from df.
+        # Column refs → copy column, expressions → eval, literals → broadcast.
+        col_assigns: Dict[str, str] = {}
+        literal_params: Dict[str, Any] = {}  # still passed to build_catalog_params for metadata
+        expr_assigns: Dict[str, Any] = {}
+        literal_assigns: Dict[str, Any] = {}  # literals also go into df
         tune_vals = {k: v.effective() for k, v in node.tune.items()} if node.tune else {}
 
         for slot, expr in resolved.items():
@@ -422,14 +424,18 @@ class CadenzaEngine:
                 expr_assigns[slot] = coerced
             else:
                 literal_params[slot] = expr
+                literal_assigns[slot] = expr
 
-        # Build working df: copy columns by slot name (safe for duplicate sources)
+        # Build working df: ALL params become columns
         working_df = in_df.copy()
         for slot, src_col in col_assigns.items():
             if slot != src_col:
                 working_df[slot] = in_df[src_col]
         for slot, expr in expr_assigns.items():
             working_df[slot] = eval_expr(in_df, expr, tune=tune_vals)
+        for slot, val in literal_assigns.items():
+            if slot not in working_df.columns:
+                working_df[slot] = [val] * len(working_df)
         df_view = working_df
 
         # 2. Build params: literal_params + tune.effective() + meta keys

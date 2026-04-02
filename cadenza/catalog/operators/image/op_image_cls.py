@@ -28,8 +28,7 @@ from cadenza.resource.tasks import VisionLanguage, ZeroShotImageClassification
 
 def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Inject candidate_labels from params for CLIP."""
-    params = df.attrs.get("_params", {})
-    labels = list(params.get("labels", []))
+    labels = list((df["labels"].iloc[0] if "labels" in df.columns else []))
     df = df.copy()
     df["candidate_labels"] = [labels] * len(df)
     return df
@@ -37,8 +36,7 @@ def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Extract top label and score from CLIP predictions list."""
-    params = result.attrs.get("_params", {})
-    valid_labels = set(params.get("labels", []))
+    valid_labels = set((result["labels"].iloc[0] if "labels" in result.columns else []))
     labels, scores = [], []
     for preds in raw.get("predictions", pd.Series(dtype=object)):
         if isinstance(preds, list) and preds:
@@ -62,8 +60,7 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build VisionLanguage prompt for zero-shot image classification."""
-    params = df.attrs.get("_params", {})
-    labels = list(params.get("labels", []))
+    labels = list((df["labels"].iloc[0] if "labels" in df.columns else []))
     labels_str = ", ".join(f'"{l}"' for l in labels)
     df = df.copy()
     df["prompt"] = (
@@ -78,8 +75,7 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse VisionLanguage JSON response into label and score."""
-    params = result.attrs.get("_params", {})
-    valid_labels = set(params.get("labels", []))
+    valid_labels = set((result["labels"].iloc[0] if "labels" in result.columns else []))
     labels, scores = [], []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         try:

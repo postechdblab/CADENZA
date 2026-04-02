@@ -28,8 +28,7 @@ from cadenza.resource.tasks import QuestionAnswering, TextGeneration
 
 def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Inject question column from params for extractive QA."""
-    params = df.attrs.get("_params", {})
-    question = str(params.get("question", ""))
+    question = str((df["question"].iloc[0] if "question" in df.columns else ""))
     df = df.copy()
     df["question"] = question
     return df
@@ -37,7 +36,6 @@ def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Extract answer, evidence_text, and score from QA resource output."""
-    params = result.attrs.get("_params", {})
     result["answer"] = (
         raw.get("answer", pd.Series(dtype=str))
         .fillna("")
@@ -60,8 +58,7 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build LLM prompt for question answering."""
-    params = df.attrs.get("_params", {})
-    question = str(params.get("question", ""))
+    question = str((df["question"].iloc[0] if "question" in df.columns else ""))
 
     def _build(row):
         return (
@@ -82,7 +79,6 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Parse LLM JSON response into answer, evidence_text, score."""
-    params = result.attrs.get("_params", {})
     answers, evidences, scores = [], [], []
     for resp in raw.get("response", pd.Series(dtype=str)).fillna(""):
         try:
