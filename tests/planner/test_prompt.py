@@ -147,7 +147,7 @@ def test_user_prompt_prior_reasonings_included(builder):
         "find docs", {"docs": ["id", "text"]},
         prior_reasonings=["Measured text similarity directly."],
     )
-    assert "Previous reasoning" in user
+    assert "Previous approaches" in user
     assert "different" in user.lower()
     assert "Measured text similarity directly." in user
 
@@ -155,7 +155,7 @@ def test_user_prompt_prior_reasonings_included(builder):
 def test_user_prompt_no_prior_reasonings_no_diversity_section(builder):
     """Without prior_reasonings, the diversity section is absent."""
     user = builder.user_prompt("find docs", {"docs": ["id", "text"]}, prior_reasonings=None)
-    assert "Previous reasoning" not in user
+    assert "Previous approaches" not in user
 
 
 # ── T-PB-07: data_samples rendering ─────────────────────────────────────────

@@ -158,15 +158,16 @@ class PromptBuilder:
         if prior_reasonings:
             parts += [
                 "",
-                "## Previous reasoning approaches (try a DIFFERENT decomposition):",
+                "## IMPORTANT — Previous approaches already tried:",
             ]
             for i, r in enumerate(prior_reasonings, 1):
                 parts.append(f'  {i}. "{r}"')
-            parts.append(
-                "  Decompose the problem differently — assume a fundamentally "
-                "different reasoning path to solve the task."
-            )
-            parts.append("")
+            parts += [
+                "",
+                "  Decompose the intent into different implicit reasoning steps.",
+                "  Using a different operator name with the same reasoning approach does NOT count.",
+                "",
+            ]
 
         if prior_errors:
             parts += ["", "## Errors in your previous plan — fix these:"]

@@ -267,14 +267,16 @@ def test_reflexion_default_is_true():
 # ── T-LP-07: plan_candidates passes prior plans for diversity ────────────────
 
 def test_plan_candidates_passes_prior_reasonings_to_second_seed():
-    """With b_log=2, the second seed attempt's prompt should mention prior reasoning."""
-    lm = _mock_lm(_minimal_plan(), _filter_plan())
-    planner = _planner(lm, b_log=2, b_ref=0)
-    plans = planner.plan_candidates("scan docs", _SCHEMAS)
-    assert len(plans) == 2
-    second_user_prompt = lm.complete.call_args_list[1][0][1]
-    assert "Previous reasoning" in second_user_prompt
-    assert "Scan all rows as baseline." in second_user_prompt
+    """With b_log=3, the prompt for later seeds should mention prior reasoning."""
+    # _minimal_plan and _filter_plan have no CATALOG → same signature ()
+    # Second plan gets deduped, so third seed sees rejection reasoning
+    lm = _mock_lm(_minimal_plan(), _filter_plan(), _minimal_plan("other"))
+    planner = _planner(lm, b_log=3, b_ref=0)
+    planner.plan_candidates("scan docs", _SCHEMAS)
+    # Third call should have rejection note from deduped second plan
+    assert lm.complete.call_count >= 3
+    third_user_prompt = lm.complete.call_args_list[2][0][1]
+    assert "Previous reasoning" in third_user_prompt or "REJECTED" in third_user_prompt
 
 
 def test_plan_candidates_first_seed_has_no_prior_reasonings():

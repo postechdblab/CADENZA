@@ -40,6 +40,15 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _plan_signature(plan: Plan) -> tuple:
+    """Compute a semantic signature for a plan based on its CATALOG operators.
+
+    Plans with the same CATALOG operator sequence have the same semantic intent,
+    regardless of differences in FILTER/MAP/PROJECT nodes.
+    """
+    return tuple(n.name for n in plan.nodes if n.op == "CATALOG")
+
+
 # ── LMAdapter Protocol ────────────────────────────────────────────────────────
 
 @runtime_checkable
@@ -153,6 +162,7 @@ class LogicalPlanner:
         system = self._prompt_builder.system_prompt()
         seeds: List[Plan] = []
         prior_reasonings: List[str] = []
+        seen_signatures: set = set()
         self._last_errors: List[ValidationError] = []
         self._last_raw: str = ""
 
@@ -163,6 +173,22 @@ class LogicalPlanner:
                 prior_reasonings=prior_reasonings, data_samples=data_samples,
             )
             if plan is not None:
+                sig = _plan_signature(plan)
+                if sig in seen_signatures:
+                    logger.info(
+                        "[planner] seed=%d duplicate signature %s, skipping",
+                        seed_idx, sig,
+                    )
+                    # Tell next seed WHY this was rejected
+                    ops_str = " → ".join(sig) if sig else "no CATALOG"
+                    reject_note = (
+                        f"{reasoning} "
+                        f"[REJECTED: same operators as a previous plan ({ops_str}). "
+                        f"Use different CATALOG operators.]"
+                    )
+                    prior_reasonings.append(reject_note)
+                    continue
+                seen_signatures.add(sig)
                 seeds.append(plan)
                 if reasoning:
                     prior_reasonings.append(reasoning)
