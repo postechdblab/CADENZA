@@ -492,11 +492,11 @@ class PhysicalPlanOptimizer:
     def _collect_param_space(
         self, pp: PhysicalPlan
     ) -> Dict[str, Dict[str, Any]]:
-        """node_id → {param_name: FloatParamSpec|IntParamSpec} for CATALOG nodes with tune."""
+        """node_id → {param_name: FloatParamSpec|IntParamSpec} for any node with tune."""
         from cadenza.common.params import IntParamSpec as _IntPS, FloatParamSpec as _FloatPS
         result: Dict[str, Dict[str, Any]] = {}
         for node in pp.plan.nodes:
-            if node.op != "CATALOG" or not node.tune:
+            if not getattr(node, "tune", None):
                 continue
             specs: Dict[str, Any] = {}
             for k, v in node.tune.items():
@@ -513,7 +513,7 @@ class PhysicalPlanOptimizer:
         """node_id → {param_name: default_float}."""
         result: Dict[str, Dict[str, Any]] = {}
         for node in pp.plan.nodes:
-            if node.op != "CATALOG" or not node.tune:
+            if not getattr(node, "tune", None):
                 continue
             result[node.id] = {k: v.default for k, v in node.tune.items()}
         return result
