@@ -166,20 +166,25 @@ class LogicalPlanner:
         self._last_errors: List[ValidationError] = []
         self._last_raw: str = ""
 
-        for seed_idx in range(self._b_log):
-            logger.info("[planner] synthesis attempt %d/%d", seed_idx + 1, self._b_log)
+        _MAX_DEDUP_RETRIES = 3  # max extra attempts for dedup rejections
+        max_attempts = self._b_log + _MAX_DEDUP_RETRIES
+        attempt = 0
+        dedup_retries = 0
+        while len(seeds) < self._b_log and attempt < max_attempts:
+            attempt += 1
+            logger.info("[planner] synthesis attempt %d (seeds=%d/%d)", attempt, len(seeds), self._b_log)
             plan, reasoning = self._synthesize_one(
-                system, intent, table_schemas, seed_idx,
+                system, intent, table_schemas, attempt - 1,
                 prior_reasonings=prior_reasonings, data_samples=data_samples,
             )
             if plan is not None:
                 sig = _plan_signature(plan)
                 if sig in seen_signatures:
+                    dedup_retries += 1
                     logger.info(
-                        "[planner] seed=%d duplicate signature %s, skipping",
-                        seed_idx, sig,
+                        "[planner] duplicate signature %s, retry %d/%d",
+                        sig, dedup_retries, _MAX_DEDUP_RETRIES,
                     )
-                    # Tell next seed WHY this was rejected
                     ops_str = " → ".join(sig) if sig else "no CATALOG"
                     reject_note = (
                         f"{reasoning} "
@@ -190,8 +195,12 @@ class LogicalPlanner:
                     continue
                 seen_signatures.add(sig)
                 seeds.append(plan)
+                dedup_retries = 0  # reset on success
                 if reasoning:
                     prior_reasonings.append(reasoning)
+            else:
+                # synthesis failed (parse/validation error) — counts as attempt
+                dedup_retries += 1
 
         logger.info("[planner] %d/%d seed plans produced", len(seeds), self._b_log)
         return seeds

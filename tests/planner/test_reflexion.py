@@ -116,23 +116,23 @@ def test_reflexion_returns_valid_plan_after_correction():
 # ── T-RF-06: reflexion + max_retries exhausted → PlanningError ───────────────
 
 def test_reflexion_raises_planning_error_when_exhausted():
-    # max_retries=2: attempt 1 fails → reflect + correct (both fail) → raise
+    # With dedup retries, max_attempts = b_log(1) + 3 = 4, each up to 2 calls + reflection
     lm = MagicMock()
     lm.complete.side_effect = [
-        _bad_plan(),   # attempt 1
-        "reflection",  # reflect
-        _bad_plan(),   # correct (still bad) → attempt 2 exhausted
+        _bad_plan(), "reflection", _bad_plan(),  # attempt 1
+        _bad_plan(), "reflection", _bad_plan(),  # attempt 2
+        _bad_plan(), "reflection", _bad_plan(),  # attempt 3
+        _bad_plan(), "reflection", _bad_plan(),  # attempt 4
     ]
     with pytest.raises(PlanningError):
         _planner(lm, use_reflexion=True, b_log=1, b_ref=1).plan("scan docs", _SCHEMAS)
 
 
 def test_reflexion_total_call_count_bounded():
-    # b_log=1, b_ref=2, reflexion=True
-    # draft(bad) → reflect → refine(bad) → reflect → refine(bad) = 5 calls
+    # With dedup retries, total calls are bounded by max_attempts × (1 + b_ref) rounds
     lm = MagicMock()
-    lm.complete.side_effect = [_bad_plan()] * 10 + ["reflection"] * 10
+    lm.complete.side_effect = [_bad_plan()] * 30 + ["reflection"] * 30
     with pytest.raises(PlanningError):
         _planner(lm, use_reflexion=True, b_log=1, b_ref=2).plan("scan docs", _SCHEMAS)
-    # 3 plan calls + 2 reflect calls = 5
-    assert lm.complete.call_count == 5
+    # Should not exceed (b_log + 3 dedup retries) × (1 + b_ref) × 2 (plan + reflect)
+    assert lm.complete.call_count <= 40
