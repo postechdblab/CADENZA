@@ -135,31 +135,30 @@ _FILTER = NodeCapability(
     description="Keeps rows where the predicate evaluates to True.",
     syntax_rules=[
         "'input' (string) — node ID of the upstream data source.",
-        "'where' (string) — a single predicate string.",
-        "Arithmetic comparisons (via pandas eval): score > 0.5, a >= 1 and b < 10.",
-        # ← auto-generated from _FILTER_FN_SPECS
-        f"Supported single-function predicates: {_filter_fn_list()}.",
-        "Tunable variables use ${var} syntax; var must be a key in the 'tune' dict.",
-        "When filtering on a CATALOG output score (float), prefer ${var} over a "
+        "'where' — an expression tree that evaluates to a boolean per row.",
+        "Column references: {\"col\": \"column_name\"}.",
+        "Comparisons: {\"fn\": \"gt\", \"args\": [{\"col\": \"score\"}, 0.5]} for score > 0.5.",
+        "Equality: {\"fn\": \"eq\", \"args\": [{\"col\": \"label\"}, \"CAT\"]}.",
+        "Boolean column: {\"fn\": \"eq\", \"args\": [{\"col\": \"relevant\"}, true]}.",
+        "Logical: {\"fn\": \"and\", \"args\": [expr1, expr2]}, {\"fn\": \"or\"}, {\"fn\": \"not\"}.",
+        f"String functions: {_filter_fn_list()}.",
+        "Tunable threshold: use {\"tune\": \"t\"} with a 'tune' dict on the node.",
+        "When filtering on a CATALOG output score (float), prefer {\"tune\": \"t\"} over a "
         "hardcoded number — the optimizer will find the best threshold from data.",
-        "UNSUPPORTED: combining a function call with arithmetic using AND/OR.",
-        "UNSUPPORTED: combining two function calls using AND/OR.",
+        "Supported comparison fns: eq, ne, gt, ge, lt, le.",
+        "Supported string fns: contains, icontains, not_contains, startswith, endswith, "
+        "regex_match, is_null, not_null, isin, not_isin.",
     ],
     valid_examples=[
-        'where: "score > ${t}", tune: {"t": {"default": 0.5, "range": [0.0, 1.0]}}  -- score threshold tuned by optimizer',
-        'where: "label == \'ENTAILMENT\'"  -- categorical: no tune needed',
-        'where: "relevant == True"  -- boolean: no tune needed',
-        "where: \"contains(text, 'spam')\"",
-        'where: "is_null(email)"',
-        "where: \"isin(label, ['pos', 'neg'])\"",
+        'where: {"fn": "gt", "args": [{"col": "score"}, {"tune": "t"}]}, tune: {"t": {"default": 0.5, "range": [0.0, 1.0]}}  -- tunable threshold',
+        'where: {"fn": "eq", "args": [{"col": "label"}, "ENTAILMENT"]}  -- categorical',
+        'where: {"fn": "eq", "args": [{"col": "relevant"}, true]}  -- boolean',
+        'where: {"fn": "contains", "args": [{"col": "text"}, "spam"]}  -- substring',
+        'where: {"fn": "isin", "args": [{"col": "label"}, ["pos", "neg"]]}  -- membership',
+        'where: {"fn": "and", "args": [{"fn": "gt", "args": [{"col": "score"}, 0.5]}, {"fn": "eq", "args": [{"col": "label"}, "CAT"]}]}  -- combined',
     ],
     invalid_examples=[
-        "where: \"contains(text, 'spam') and score > 0.5\""
-        "  -- INVALID: function + arithmetic AND is not supported."
-        "  FIX: split into two FILTER nodes, or MAP a boolean flag then filter on it.",
-        'where: "is_null(a) or is_null(b)"'
-        "  -- INVALID: two function calls combined with OR."
-        "  FIX: use two chained FILTER nodes.",
+        'where: "score > 0.5"  -- INVALID: use expression tree, not string.',
     ],
     validator_fn=validate_filter_predicate,
 )
@@ -172,17 +171,21 @@ _MAP = NodeCapability(
     ),
     syntax_rules=[
         "'input' (string) — node ID of the upstream data source.",
-        "'adds' (dict) — maps new_column_name → Expr.",
-        "Expr types: column ref (string), scalar literal (int/float/bool/null), "
-        "ExprLit {'lit': value}, ExprCall {'fn': ..., 'args': [...]}.",
-        # ← auto-generated from _MAP_FN_SPECS
-        f"Supported ExprCall functions: {_map_fn_list()}.",
-        "ExprCall args are column names (strings) or literals ({'lit': value}).",
-        "Nested ExprCall is supported: {'fn':'lower','args':[{'fn':'strip','args':['text']}]}.",
+        "'adds' (dict) — maps new_column_name → expression.",
+        "Column reference: {\"col\": \"column_name\"}.",
+        "Literal: plain string, number, bool, null, or {\"lit\": value}.",
+        "Function call: {\"fn\": \"name\", \"args\": [...]}.",
+        f"Supported functions: {_map_fn_list()}.",
+        "Args can be column refs ({\"col\": \"X\"}), literals, or nested fn calls.",
+        "Nested: {'fn':'lower','args':[{'fn':'strip','args':[{'col':'text'}]}]}.",
         "UNSUPPORTED: arithmetic string expressions like 'score + 1' or 'a * b'.",
     ],
-    # ← auto-generated from _MAP_FN_SPECS
-    valid_examples=[s.example for s in _MAP_FN_SPECS.values()],
+    valid_examples=[
+        'adds: {"low": {"fn": "lower", "args": [{"col": "text"}]}}',
+        'adds: {"full": {"fn": "concat", "args": [{"col": "first"}, " ", {"col": "last"}]}}',
+        'adds: {"flag": {"fn": "contains", "args": [{"col": "text"}, "spam"]}}',
+        'adds: {"map_output": {"col": "some_column"}}  -- copy column',
+    ],
     invalid_examples=[
         'adds: {"scaled": "score * 0.5"}'
         "  -- INVALID: arithmetic string expression not supported."

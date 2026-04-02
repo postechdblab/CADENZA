@@ -119,14 +119,11 @@ class PromptBuilder:
             "Example: output_prefix='cls_' + output 'label' → column 'cls_label'. "
             "Downstream FILTER/MAP/PROJECT must reference the prefixed column names. "
             "This prevents column name collisions when multiple CATALOG nodes are used.",
-            "- FILTER 'where' must use '==' for equality (not '='). "
-            "Example: where: \"label == 'positive'\" (correct), "
-            "where: \"label = 'positive'\" (incorrect).",
-            "- FILTER 'where' supports: (1) arithmetic comparisons (score > 0.5), "
-            "(2) a SINGLE function call (contains, isin), "
-            "(3) boolean column reference (relevant == True). "
-            "Do NOT combine multiple function calls with AND/OR in a single FILTER. "
-            "Instead, use separate FILTER nodes or a MAP node to compute a boolean column.",
+            "- FILTER 'where' uses an expression tree (not a string). "
+            "Column refs: {\"col\": \"name\"}. Comparisons: {\"fn\": \"eq\", \"args\": [{\"col\": \"label\"}, \"CAT\"]}. "
+            "Boolean: {\"fn\": \"eq\", \"args\": [{\"col\": \"relevant\"}, true]}. "
+            "Score threshold: {\"fn\": \"gt\", \"args\": [{\"col\": \"score\"}, {\"tune\": \"t\"}]} with tune dict. "
+            "Logical: {\"fn\": \"and\", \"args\": [expr1, expr2]}.",
         ]
 
         return "\n".join(parts)
