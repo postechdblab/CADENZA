@@ -30,63 +30,74 @@ prior_plans에 plan 구조만 보여주고 "다른 거 만들어" → LLM이 이
 ```
 prior_reasonings = []
 for seed_idx in range(b_log):
-    plan = LLM(instruction, prior_reasonings=prior_reasonings)
-    reasoning = LLM("이 plan의 reasoning을 한 줄로 설명해", plan)
+    plan, reasoning = LLM(instruction, prior_reasonings=prior_reasonings)
+    # reasoning은 plan과 한 번에 생성 (추가 호출 없음)
     prior_reasonings.append(reasoning)
     seeds.append(plan)
 ```
 
-**Step 1**: Plan 생성 후, LLM에게 reasoning 요약 요청
+**LLM Output Format (기존 plan JSON을 감싸는 형태):**
+```json
+{
+  "reasoning": "I assume relevance can be determined by direct text-pair similarity.",
+  "plan": {
+    "version": "cadenza_plan_v1",
+    "nodes": [...]
+  }
+}
 ```
-"Your plan uses OpTextPairScore to compare left and right columns.
-In one sentence, what reasoning assumption does this plan make
-about how to determine if a ticket is about a product?"
 
-→ "I assumed relevance can be determined by direct text-pair similarity."
+프롬프트에 추가:
+```
+Output a JSON object with two keys:
+  "reasoning": one sentence explaining your approach assumption
+  "plan": the plan object
 ```
 
-**Step 2**: 다음 seed 생성 시 reasoning 히스토리 전달
+**다음 seed 생성 시 reasoning 히스토리 전달:**
 ```
 ## Previous reasoning approaches (decompose the problem DIFFERENTLY):
   1. "Measured direct text-pair similarity between description and issue."
   2. "Checked if the issue text entails the product description via NLI."
 
-These approaches share similar assumptions. For the next plan,
+These share similar assumptions. For the next plan,
 decompose the intent into different reasoning steps — assume a
-fundamentally different way to determine if a ticket is about a product.
+fundamentally different way to solve the task.
 ```
 
 ### 구현 위치
+
+**`prompt.py` — `system_prompt()`:**
+Output format 변경:
+```
+Output a JSON object with:
+  "reasoning": one sentence explaining your reasoning approach
+  "plan": { "version": "cadenza_plan_v1", "nodes": [...], "output": "..." }
+```
+
+**`parser.py` — `PlanParser.parse()`:**
+```python
+data = json.loads(cleaned)
+if "plan" in data and "reasoning" in data:
+    reasoning = data["reasoning"]
+    plan = Plan.model_validate(data["plan"])
+    return plan, reasoning
+else:
+    # Backward compat: bare plan without reasoning
+    return Plan.model_validate(data), ""
+```
 
 **`logical_planner.py` — `plan_candidates()`:**
 ```python
 prior_reasonings: List[str] = []
 for seed_idx in range(self._b_log):
-    plan = self._synthesize_one(
-        system, intent, table_schemas, seed_idx,
-        prior_reasonings=prior_reasonings,
-    )
+    plan, reasoning = self._synthesize_one(...)
     if plan is not None:
-        reasoning = self._reflect_reasoning(system, plan, intent)
         prior_reasonings.append(reasoning)
         seeds.append(plan)
 ```
 
-**`logical_planner.py` — `_reflect_reasoning()` (새 메서드):**
-```python
-def _reflect_reasoning(self, system, plan, intent):
-    ops = " → ".join(n.op for n in plan.nodes)
-    prompt = (
-        f"Your plan: {ops}\n"
-        f"Intent: {intent}\n"
-        "In one sentence, what reasoning assumption does this plan make "
-        "about how to solve the task? Focus on the approach, not the operators."
-    )
-    return self._lm.complete(system, prompt)
-```
-
 **`prompt.py` — `user_prompt()`:**
-prior_plans 대신 prior_reasonings를 보여줌:
 ```python
 if prior_reasonings:
     parts += [
@@ -96,8 +107,8 @@ if prior_reasonings:
     for i, r in enumerate(prior_reasonings, 1):
         parts.append(f'  {i}. "{r}"')
     parts.append(
-        "  These share similar assumptions. Decompose the problem "
-        "differently — assume a fundamentally different reasoning path."
+        "  Decompose the problem differently — assume a fundamentally "
+        "different reasoning path."
     )
 ```
 
@@ -107,8 +118,8 @@ if prior_reasonings:
 - BO가 다양한 plan을 비교할 수 있어서 best plan 선택 확률 증가
 
 ### 비용
-- LLM 호출 추가: plan당 1번 reflection (짧은 응답)
-- b_log=3이면 3번 추가 호출 (총 6→9 정도)
+- 추가 LLM 호출 없음 (reasoning + plan을 한 번에 생성)
+- Parser 변경 최소 (wrapper JSON 처리)
 
 ---
 
