@@ -1,6 +1,6 @@
 # PLAN
 
-## Next: Reasoning-Based Plan Diversity
+## Completed: Reasoning-Based Plan Diversity ✅
 
 ### Problem
 LLM이 b_log번 plan을 생성할 때 같은 접근 방식을 반복함 (e.g., 3개 모두 pair scoring).
@@ -161,7 +161,7 @@ if prior_reasonings:
 |--------|------|
 | test_live_sem_filter | **PASS** (Q=0.95) |
 | test_live_sem_map | **PASS** (Q=1.0) |
-| test_live_sem_join | **PASS** (Q=0.86, 간헐적 실패) |
+| test_live_sem_join | **PASS** (Q=0.6+, improved stability) |
 | test_live_sem_filter_images | **PASS** (간헐적 실패) |
 | test_live_sem_map_images | **PASS** (Q=1.0) |
 | test_live_sem_join_images | **FAIL** (cross-modal bugs) |
