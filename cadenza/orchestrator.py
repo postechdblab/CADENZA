@@ -982,6 +982,19 @@ class CadenzaOrchestrator:
                 f"Could not produce any valid plan after "
                 f"{self.config.logical.b_log} synthesis attempts."
             )
+        # Dump seed plans for debugging if log_path is configured
+        if self.config.common.log_path:
+            from cadenza.execution.plan_io import dump_plan
+            from pathlib import Path
+            log_dir = Path(self.config.common.log_path)
+            for i, seed in enumerate(seed_plans):
+                dump_plan(
+                    log_dir / f"seed_plan_{i}.json",
+                    seed,
+                    instruction=instruction,
+                    table_schemas=table_schemas,
+                )
+
         logical_latency = round(time.perf_counter() - t0, 4)
         stats["logical_planning"] = {
             "latency_sec": logical_latency,
