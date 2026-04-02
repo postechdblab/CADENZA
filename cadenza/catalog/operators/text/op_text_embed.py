@@ -7,7 +7,7 @@ op_type:   MAP
 
 Stages:
   BinaryStage  (specialized)    : TextEmbedding.bge_m3      — BGE-M3, MTEB top-tier multilingual
-  AlwaysStage  (general_purpose): TextEmbedding.multilingual — MiniLM multilingual fallback
+  AlwaysStage  (general_purpose): TextEmbedding.bge_m3 — MiniLM multilingual fallback
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def make_op_text_embed() -> PhysicalOperator:
             ),
             AlwaysStage(
                 role="general_purpose",
-                backend=ResourceBackend(spec=TextEmbedding.multilingual),
+                backend=ResourceBackend(spec=TextEmbedding.bge_m3),
                 input_col_map={"input": "text"},
                 output_col_map={"embedding": "vector"},
             ),

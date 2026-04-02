@@ -100,14 +100,11 @@ class TestSentimentToolsSmoke:
 
 
 class TestEmbeddingToolsSmoke:
-    def test_minilm_multilingual(self):
-        from cadenza.resource.tools.minilm_multilingual_embedding import MultilingualEmbeddingResource
-        res = MultilingualEmbeddingResource()
+    def test_bge_m3(self):
+        from cadenza.resource.tools.bge_m3_embedding import BgeM3EmbeddingResource
+        res = BgeM3EmbeddingResource()
         assert not res._is_initialized
         assert "embedding" in res.output_schema.model_fields
-
-    # Removed: resource disabled
-    # def test_ms_marco_cross_encoder(self): pass
 
 class TestGenerationToolsSmoke:
     def test_nllb_translation(self):

@@ -7,7 +7,7 @@ op_type:   MAP
 
 Stages:
   BinaryStage  (specialized)    : ImageEmbedding.clip — CLIP ViT-B/32 image encoder (512-dim)
-  AlwaysStage  (general_purpose): TextEmbedding.multilingual — MiniLM multilingual fallback
+  AlwaysStage  (general_purpose): TextEmbedding.bge_m3 — MiniLM multilingual fallback
                                    (image → BLIP-2 caption text → text embedding)
 
 The CLIP image encoder produces true semantic image embeddings capturing visual content.
@@ -69,7 +69,7 @@ def make_op_image_embed() -> PhysicalOperator:
             ),
             AlwaysStage(
                 role="general_purpose",
-                backend=ResourceBackend(spec=TextEmbedding.multilingual),
+                backend=ResourceBackend(spec=TextEmbedding.bge_m3),
                 prepare_input_fn=_gp_prepare,
                 output_col_map={"embedding": "vector"},
             ),
