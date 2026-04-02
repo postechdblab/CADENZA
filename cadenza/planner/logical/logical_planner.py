@@ -259,7 +259,11 @@ class LogicalPlanner:
             # Validate
             errors = self._validator.validate(candidate, table_schemas)
             if not errors:
-                logger.info("[planner] seed=%d %s → valid plan", seed_idx, phase)
+                ops = " → ".join(
+                    f"CATALOG({n.name})" if n.op == "CATALOG" and hasattr(n, "name") else n.op
+                    for n in candidate.nodes
+                )
+                logger.info("[planner] seed=%d %s → valid plan: %s", seed_idx, phase, ops)
                 return candidate, reasoning
 
             logger.warning(

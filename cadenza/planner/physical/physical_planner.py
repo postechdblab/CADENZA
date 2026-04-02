@@ -111,9 +111,13 @@ class PhysicalPlanner:
         self.last_plan_results: List[Dict] = []
 
         for i, pp in enumerate(physical_plans):
+            ops = " → ".join(
+                f"CATALOG({n.name})" if n.op == "CATALOG" and hasattr(n, "name") else n.op
+                for n in pp.plan.nodes
+            )
             logger.info(
-                "[PhysicalPlanner] Plan %d/%d: output=%r, n_nodes=%d",
-                i + 1, len(physical_plans), pp.output, len(pp.plan.nodes),
+                "[PhysicalPlanner] Plan %d/%d: %s",
+                i + 1, len(physical_plans), ops,
             )
             result = self.optimizer.optimize(
                 pp, validation_data, ground_truth_data, tables=tables
@@ -130,6 +134,18 @@ class PhysicalPlanner:
                 best_idx = i
 
         self.last_best_idx = best_idx
-        logger.info("[PhysicalPlanner] Best score=%.4f", best_score)
+        winner_ops = " → ".join(
+            f"CATALOG({n.name})" if n.op == "CATALOG" and hasattr(n, "name") else n.op
+            for n in best_pp.plan.nodes
+        )
+        best_metrics = self.last_plan_results[best_idx].get("metrics", {})
+        logger.info(
+            "[PhysicalPlanner] Winner: Plan %d/%d (score=%.4f, Q=%.4f, cost=$%.6f, lat=%.2fs) → %s",
+            best_idx + 1, len(physical_plans), best_score,
+            best_metrics.get("quality", 0.0),
+            best_metrics.get("cost", 0.0),
+            best_metrics.get("latency", 0.0),
+            winner_ops,
+        )
         assert best_pp is not None  # guaranteed: physical_plans is non-empty (checked above)
         return best_pp

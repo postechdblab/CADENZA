@@ -18,6 +18,7 @@ Usage:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 from collections import OrderedDict
@@ -27,6 +28,8 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 import pandas as pd
 
+logger = logging.getLogger(__name__)
+
 
 # ── Data containers ──────────────────────────────────────────────────────────
 
@@ -35,9 +38,8 @@ class OracleRecord:
     model: str = ""
     sample_size: int = 0
     total_rows: int = 0
-    n_positive: int = 0
-    n_negative: int = 0
-    positive_ids: List[Any] = field(default_factory=list)
+    ground_truth_size: int = 0
+    ground_truth_ids: List[Any] = field(default_factory=list)
     latency_sec: float = 0.0
 
 
@@ -84,6 +86,8 @@ class BOTrialRecord:
     quality: float = 0.0
     cost: float = 0.0
     latency: float = 0.0
+    llm_calls: int = 0
+    llm_ratio: float = 0.0
     score: float = 0.0
     selected: bool = False
 
@@ -121,9 +125,19 @@ class CascadeStageStats:
 
 
 @dataclass
+class NodeStatRecord:
+    node_id: str = ""
+    node_label: str = ""  # e.g. "CATALOG(OpTextSim)"
+    rows_in: int = 0
+    rows_out: int = 0
+    wall_sec: float = 0.0
+
+
+@dataclass
 class ExecutionRecord:
     plan_summary: str = ""
     params: Dict[str, float] = field(default_factory=dict)
+    node_stats: List[NodeStatRecord] = field(default_factory=list)
     cascade_stages: List[CascadeStageStats] = field(default_factory=list)
     total_llm_calls: int = 0
     total_rows: int = 0
@@ -169,37 +183,108 @@ class PipelineReport:
         model: str,
         sample_size: int,
         total_rows: int,
-        n_positive: int,
-        positive_ids: List[Any],
-        latency_sec: float,
+        ground_truth_size: int,
+        ground_truth_ids: Optional[List[Any]] = None,
+        latency_sec: float = 0.0,
     ) -> None:
         self.oracle = OracleRecord(
             model=model,
             sample_size=sample_size,
             total_rows=total_rows,
-            n_positive=n_positive,
-            n_negative=total_rows - n_positive,
-            positive_ids=positive_ids,
+            ground_truth_size=ground_truth_size,
+            ground_truth_ids=ground_truth_ids or [],
             latency_sec=latency_sec,
+        )
+        logger.info(
+            "[Oracle] model=%s | sample=%d/%d | GT=%d rows | %.1fs",
+            model, sample_size, total_rows, ground_truth_size, latency_sec,
         )
 
     def record_logical_planning(self, record: LogicalPlanningRecord) -> None:
         self.logical = record
+        for s in record.seeds:
+            status = "valid" if s.success else "FAILED"
+            logger.info(
+                "[LogicalPlanning] seed=%d %s: %s",
+                s.seed_idx, status, s.final_plan_summary or "(no plan)",
+            )
+        logger.info(
+            "[LogicalPlanning] %d/%d plans produced | %d LLM calls | %.1fs",
+            record.n_produced, record.b_log, record.n_llm_calls, record.latency_sec,
+        )
 
     def record_rule_exploration(self, record: RuleExplorationRecord) -> None:
         self.exploration = record
+        logger.info(
+            "[RuleExploration] %d total candidates from %d seeds",
+            record.total_candidates, len(record.seed_candidates),
+        )
 
     def record_compilation(self, entries: List[PhysicalCompilationEntry]) -> None:
         self.compilation = entries
+        for e in entries:
+            logger.info(
+                "[Compilation] Plan %d: %s | router=%s | stages=%s",
+                e.plan_idx, e.operator_name, e.router_strategy,
+                " → ".join(e.stages),
+            )
 
     def record_optimization(self, record: OptimizationRecord) -> None:
         self.optimization = record
+        for pr in record.plans:
+            logger.info(
+                "[BO] Plan %d (%s): %d trials",
+                pr.plan_idx, pr.operator_name, len(pr.trials),
+            )
+            for t in pr.trials:
+                marker = " ← SELECTED" if t.selected else ""
+                logger.info(
+                    "[BO]   Trial %d: Q=%.3f cost=$%.6f lat=%.2fs LLM=%d(%.0f%%) score=%.4f%s",
+                    t.trial_id, t.quality, t.cost, t.latency,
+                    t.llm_calls, t.llm_ratio * 100, t.score, marker,
+                )
+        logger.info(
+            "[BO] Winner: Plan %d (score=%.4f) | %.1fs",
+            record.winner_idx, record.winner_score, record.total_latency_sec,
+        )
 
     def record_execution(self, record: ExecutionRecord) -> None:
         self.execution = record
+        # Per-node stats
+        for ns in record.node_stats:
+            logger.info(
+                "[Execution] Node %s (%s): %d → %d rows, %.3fs",
+                ns.node_id, ns.node_label, ns.rows_in, ns.rows_out, ns.wall_sec,
+            )
+        # Cascade stages
+        for cs in record.cascade_stages:
+            logger.info(
+                "[Execution] Stage %d (%s): in=%d accepted=%d cascaded=%d",
+                cs.stage_idx, cs.stage_role, cs.rows_in,
+                cs.rows_accepted, cs.rows_cascaded,
+            )
+        # Summary line
+        total_rows = record.total_rows
+        llm_ratio = record.total_llm_calls / total_rows if total_rows else 0
+        logger.info(
+            "[Execution] Plan: %s | rows=%d → %d | LLM calls=%d (%.0f%%) | %.2fs",
+            record.plan_summary, total_rows, record.filter_out,
+            record.total_llm_calls, llm_ratio * 100, record.latency_sec,
+        )
 
-    def record_summary(self, record: SummaryRecord) -> None:
+    def record_summary(self, record: SummaryRecord, *, silent: bool = False) -> None:
         self.summary = record
+        if silent:
+            return
+        q = record.quality_vs_oracle
+        q_str = ""
+        if q:
+            q_str = f" | F1={q.get('f1', 0):.3f} P={q.get('precision', 0):.3f} R={q.get('recall', 0):.3f}"
+        logger.info(
+            "[Summary] %s: %d → %d rows | %.1fs%s",
+            self.operation, record.input_rows, record.output_rows,
+            record.total_latency_sec, q_str,
+        )
 
     # ── Render: plain text ───────────────────────────────────────────────
 
@@ -229,9 +314,9 @@ class PipelineReport:
             o = self.oracle
             lines.append(f"  Model       : {o.model}")
             lines.append(f"  Sample      : {o.sample_size} / {o.total_rows} rows")
-            lines.append(f"  Ground truth: {o.n_positive} positive, {o.n_negative} negative")
-            if o.positive_ids:
-                lines.append(f"  Positive IDs: {o.positive_ids}")
+            lines.append(f"  Ground truth: {o.ground_truth_size} rows")
+            if o.ground_truth_ids:
+                lines.append(f"  GT IDs      : {o.ground_truth_ids}")
             lines.append(f"  Latency     : {o.latency_sec:.1f}s")
 
         # 2. Logical Planning
@@ -299,7 +384,7 @@ class PipelineReport:
                 header_parts = ["  │  trial"]
                 for pn in param_names:
                     header_parts.append(f"{pn:>10s}")
-                header_parts.extend([f"{'Q':>8s}", f"{'Cost($)':>10s}", f"{'Lat(s)':>8s}", f"{'Score':>8s}"])
+                header_parts.extend([f"{'Q':>8s}", f"{'Cost($)':>10s}", f"{'Lat(s)':>8s}", f"{'LLM%':>6s}", f"{'Score':>8s}"])
                 lines.append("".join(header_parts))
 
                 for t in pr.trials:
@@ -311,6 +396,7 @@ class PipelineReport:
                         f"{t.quality:>8.3f}",
                         f"{t.cost:>10.6f}",
                         f"{t.latency:>8.1f}",
+                        f"{t.llm_ratio * 100:>5.0f}%",
                         f"{t.score:>8.3f}",
                     ])
                     lines.append("".join(row_parts) + marker)
@@ -331,13 +417,19 @@ class PipelineReport:
                 ps_str = ", ".join(f"{k}={v:.3f}" for k, v in ex.params.items())
                 lines.append(f"  Params : {{{ps_str}}}")
             lines.append("")
+            if ex.node_stats:
+                lines.append("  Node breakdown:")
+                for ns in ex.node_stats:
+                    lines.append(f"    {ns.node_id} ({ns.node_label}): "
+                                 f"{ns.rows_in} → {ns.rows_out} rows, {ns.wall_sec:.3f}s")
             if ex.cascade_stages:
                 lines.append("  Cascade breakdown:")
                 for cs in ex.cascade_stages:
                     lines.append(f"    Stage {cs.stage_idx} ({cs.stage_role}): "
                                  f"{cs.rows_in} in → {cs.rows_accepted} accepted, "
                                  f"{cs.rows_cascaded} cascaded")
-                lines.append(f"    Total LLM calls: {ex.total_llm_calls} / {ex.total_rows}")
+                llm_ratio = ex.total_llm_calls / ex.total_rows * 100 if ex.total_rows else 0
+                lines.append(f"    LLM calls: {ex.total_llm_calls} / {ex.total_rows} ({llm_ratio:.0f}%)")
             lines.append("")
             lines.append(f"  FILTER : {ex.filter_in} rows in → {ex.filter_out} rows out")
             lines.append(f"  Output IDs: {ex.output_ids}")

@@ -270,7 +270,11 @@ class PhysicalPlanOptimizer:
             )
             q, cost_raw, lat_raw, c_norm, l_norm = compute_norms(metrics)
             hv_pt = to_hv_point(q, c_norm, l_norm)
-            trial.set_user_attr("metrics", {"quality": q, "cost": cost_raw, "latency": lat_raw})
+            trial.set_user_attr("metrics", {
+                "quality": q, "cost": cost_raw, "latency": lat_raw,
+                "llm_calls": metrics.get("llm_calls", 0),
+                "llm_ratio": metrics.get("llm_ratio", 0.0),
+            })
             trial.set_user_attr("normalized_metrics", {"q": q, "c": c_norm, "l": l_norm})
             trial.set_user_attr("hv_point", {"q": hv_pt[0], "l_u": hv_pt[1], "c_u": hv_pt[2]})
             return {
@@ -738,7 +742,19 @@ class PhysicalPlanOptimizer:
             if self.config.quality_evaluator is not None:
                 quality = float(self.config.quality_evaluator(result.output, gt_df))
 
-            return {"quality": quality, "cost": cost, "latency": latency}
+            # Collect cascade stats for reporting
+            total_rows = len(val_df)
+            llm_calls = 0
+            for _nid, stage_list in getattr(result, "cascade_stats", {}).items():
+                for cs in stage_list:
+                    if cs["role"] == "general_purpose":
+                        llm_calls += cs["rows_in"]
+            llm_ratio = llm_calls / total_rows if total_rows else 0.0
+
+            return {
+                "quality": quality, "cost": cost, "latency": latency,
+                "llm_calls": llm_calls, "llm_ratio": llm_ratio,
+            }
 
         except Exception as e:
             logger.warning("      [Fail] Plan execution failed: %s", e)

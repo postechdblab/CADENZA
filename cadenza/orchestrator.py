@@ -28,7 +28,7 @@ from cadenza.common.report import (
     PipelineReport, LogicalPlanningRecord, SeedAttempt,
     RuleExplorationRecord, PhysicalCompilationEntry,
     OptimizationRecord, BOPlanRecord, BOTrialRecord,
-    ExecutionRecord, CascadeStageStats, SummaryRecord,
+    ExecutionRecord, NodeStatRecord, CascadeStageStats, SummaryRecord,
 )
 from cadenza.common.config import CadenzaConfig
 from cadenza.common.constants import TRACK_ID_COL
@@ -289,8 +289,8 @@ class CadenzaOrchestrator:
                 model=getattr(oracle_model, "model", "unknown") if oracle_model else "none",
                 sample_size=len(validation_data),
                 total_rows=len(df),
-                n_positive=len(gt_ids),
-                positive_ids=gt_ids,
+                ground_truth_size=len(gt_ids),
+                ground_truth_ids=gt_ids,
                 latency_sec=oracle_latency,
             )
 
@@ -402,8 +402,7 @@ class CadenzaOrchestrator:
                 model=getattr(oracle_model, "model", "unknown") if oracle_model else "none",
                 sample_size=len(validation_data),
                 total_rows=len(df),
-                n_positive=len(ground_truth_data),
-                positive_ids=[],
+                ground_truth_size=len(ground_truth_data),
                 latency_sec=oracle_latency,
             )
 
@@ -569,14 +568,14 @@ class CadenzaOrchestrator:
             .reset_index(drop=True)
         )
 
-        # Update report summary with join-specific info
+        # Overwrite summary with join-level info (sem_filter already logged its own)
         if report is not None:
             report.record_summary(SummaryRecord(
                 total_latency_sec=stats.get("summary", {}).get("total_latency_sec", 0),
                 latency_breakdown={k: v["latency_sec"] for k, v in stats.items() if isinstance(v, dict) and "latency_sec" in v},
                 output_rows=len(final_df),
                 input_rows=len(cartesian_df),
-            ))
+            ), silent=True)
 
         return final_df, stats
 
@@ -1019,11 +1018,9 @@ class CadenzaOrchestrator:
             seed_candidate_counts.append((seed_idx, len(expanded), []))
             candidates.extend(expanded)
 
-        # 2b. Sample-based semantic validation
-        if operation_type and validation_data is not None and not validation_data.empty:
-            candidates = self._validate_candidates_on_sample(
-                candidates, validation_data, table_schemas, operation_type,
-            )
+        # 2b. Sample-based semantic validation — disabled.
+        # Canary-based validation was unreliable for similarity/score-based
+        # operators (e.g. OpTextSim) and caused valid plans to be rejected.
 
         if report is not None:
             report.record_rule_exploration(RuleExplorationRecord(
@@ -1075,94 +1072,6 @@ class CadenzaOrchestrator:
         return exec_result.output, stats
 
     # ── Sample-based semantic plan validation ────────────────────────────────
-
-    _CANARY_TRACK_ID = -999
-
-    def _validate_candidates_on_sample(
-        self,
-        candidates: List[Plan],
-        validation_data: pd.DataFrame,
-        table_schemas: Dict[str, List[str]],
-        operation_type: str,
-    ) -> List[Plan]:
-        """Run each candidate plan on a small sample and check semantic constraints.
-
-        Returns only candidates that satisfy the operation_type's contract:
-          - filter: a canary row (empty/irrelevant) must be dropped.
-                    Any real filter should reject the canary; passthrough plans keep it.
-          - map:    output has new columns, row count preserved
-        """
-        _MAX_SAMPLE = 5
-        sample = validation_data.head(_MAX_SAMPLE).copy()
-        input_cols = set(sample.columns)
-
-        # For filter: inject a canary row that any reasonable filter should reject.
-        if operation_type == "filter":
-            canary = {col: "" for col in sample.columns}
-            canary[TRACK_ID_COL] = self._CANARY_TRACK_ID
-            sample = pd.concat(
-                [sample, pd.DataFrame([canary])], ignore_index=True,
-            )
-
-        n_input = len(sample)
-        valid: List[Plan] = []
-
-        for plan in candidates:
-            try:
-                scan_tables = {n.table for n in plan.nodes if n.op == "SCAN"}
-                tables_map = {name: sample for name in scan_tables}
-                result = self.execution_engine.execute(plan, tables_map)
-                output = result.output
-                n_output = len(output)
-                output_cols = set(output.columns)
-
-                if operation_type == "filter":
-                    # Check if canary row was dropped
-                    canary_survived = (
-                        TRACK_ID_COL in output.columns
-                        and self._CANARY_TRACK_ID in output[TRACK_ID_COL].values
-                    )
-                    if not canary_survived:
-                        valid.append(plan)
-                    else:
-                        ops = " → ".join(n.op for n in plan.nodes)
-                        logger.warning(
-                            "[SampleValidation] Rejected plan (%s): "
-                            "filter did not drop canary row (%d → %d)",
-                            ops, n_input, n_output,
-                        )
-                elif operation_type == "map":
-                    new_cols = output_cols - input_cols
-                    if new_cols and n_output == n_input:
-                        valid.append(plan)
-                    else:
-                        ops = " → ".join(n.op for n in plan.nodes)
-                        logger.warning(
-                            "[SampleValidation] Rejected plan (%s): "
-                            "map must add columns (new=%s) and preserve rows (%d → %d)",
-                            ops, new_cols, n_input, n_output,
-                        )
-                else:
-                    valid.append(plan)
-            except Exception as e:
-                ops = " → ".join(n.op for n in plan.nodes)
-                logger.warning(
-                    "[SampleValidation] Plan (%s) execution failed: %s", ops, e,
-                )
-
-        if not valid:
-            logger.warning(
-                "[SampleValidation] All %d candidates rejected, "
-                "falling back to original candidates.",
-                len(candidates),
-            )
-            return candidates
-
-        logger.info(
-            "[SampleValidation] %d/%d candidates passed %s validation.",
-            len(valid), len(candidates), operation_type,
-        )
-        return valid
 
     # ── Oracle validation synthesis ───────────────────────────────────────────
 
@@ -1409,6 +1318,8 @@ class CadenzaOrchestrator:
                     quality=metrics.get("quality", 0),
                     cost=metrics.get("cost", 0),
                     latency=metrics.get("latency", 0),
+                    llm_calls=int(metrics.get("llm_calls", 0)),
+                    llm_ratio=float(metrics.get("llm_ratio", 0)),
                     score=h.get("score", 0),
                     selected=(h.get("trial_id") == result.get("selected_trial_id")),
                 ))
@@ -1455,6 +1366,19 @@ class CadenzaOrchestrator:
             for n in physical_plan.plan.nodes
         )
 
+        # Collect per-node execution stats
+        node_stats = []
+        for ns in exec_result.stats:
+            node_label = ns.op
+            for n in physical_plan.plan.nodes:
+                if n.id == ns.node_id and n.op == "CATALOG" and hasattr(n, "name"):
+                    node_label = f"CATALOG({n.name})"
+                    break
+            node_stats.append(NodeStatRecord(
+                node_id=ns.node_id, node_label=node_label,
+                rows_in=ns.rows_in, rows_out=ns.rows_out, wall_sec=ns.wall_sec,
+            ))
+
         # Collect cascade stats from execution result
         cascade_stages = []
         total_llm_calls = 0
@@ -1481,9 +1405,11 @@ class CadenzaOrchestrator:
         output_df = exec_result.output
         output_ids = output_df[TRACK_ID_COL].tolist() if TRACK_ID_COL in output_df.columns else []
 
+        # record_execution logs automatically via PipelineReport
         report.record_execution(ExecutionRecord(
             plan_summary=plan_summary,
             params=params,
+            node_stats=node_stats,
             cascade_stages=cascade_stages,
             total_llm_calls=total_llm_calls,
             total_rows=len(input_df),
