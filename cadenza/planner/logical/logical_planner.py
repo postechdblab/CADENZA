@@ -152,17 +152,20 @@ class LogicalPlanner:
 
         system = self._prompt_builder.system_prompt()
         seeds: List[Plan] = []
+        prior_reasonings: List[str] = []
         self._last_errors: List[ValidationError] = []
         self._last_raw: str = ""
 
         for seed_idx in range(self._b_log):
             logger.info("[planner] synthesis attempt %d/%d", seed_idx + 1, self._b_log)
-            plan = self._synthesize_one(
+            plan, reasoning = self._synthesize_one(
                 system, intent, table_schemas, seed_idx,
-                prior_plans=seeds, data_samples=data_samples,
+                prior_reasonings=prior_reasonings, data_samples=data_samples,
             )
             if plan is not None:
                 seeds.append(plan)
+                if reasoning:
+                    prior_reasonings.append(reasoning)
 
         logger.info("[planner] %d/%d seed plans produced", len(seeds), self._b_log)
         return seeds
@@ -175,12 +178,12 @@ class LogicalPlanner:
         intent: str,
         table_schemas: Dict[str, List[str]],
         seed_idx: int,
-        prior_plans: Optional[List[Plan]] = None,
+        prior_reasonings: Optional[List[str]] = None,
         data_samples: Optional[Dict[str, "pd.DataFrame"]] = None,
-    ) -> Optional[Plan]:
+    ) -> tuple[Optional[Plan], str]:
         """Run one synthesis attempt: draft + up to b_ref refinement rounds.
 
-        Returns a valid Plan or None if all rounds fail.
+        Returns (valid Plan, reasoning) or (None, "") if all rounds fail.
         """
         prior_errors: List[ValidationError] = []
         last_raw = ""
@@ -190,11 +193,10 @@ class LogicalPlanner:
 
         for round_idx in range(total_rounds):
             is_draft = (round_idx == 0)
-            # Only show prior plans on draft (not during refinement)
-            plans_for_prompt = prior_plans if is_draft else None
+            reasonings_for_prompt = prior_reasonings if is_draft else None
             user = self._prompt_builder.user_prompt(
                 intent, table_schemas, prior_errors or None,
-                prior_plans=plans_for_prompt,
+                prior_reasonings=reasonings_for_prompt,
                 data_samples=data_samples,
             )
 
@@ -208,7 +210,7 @@ class LogicalPlanner:
 
             # Parse
             try:
-                candidate = self._parser.parse(raw)
+                candidate, reasoning = self._parser.parse(raw)
             except ParseError as e:
                 logger.warning(
                     "[planner] seed=%d %s parse error: %s",
@@ -223,7 +225,7 @@ class LogicalPlanner:
             errors = self._validator.validate(candidate, table_schemas)
             if not errors:
                 logger.info("[planner] seed=%d %s → valid plan", seed_idx, phase)
-                return candidate
+                return candidate, reasoning
 
             logger.warning(
                 "[planner] seed=%d %s validation errors: %s",
@@ -242,7 +244,7 @@ class LogicalPlanner:
         )
         self._last_errors = prior_errors
         self._last_raw = last_raw
-        return None
+        return None, ""
 
     # ── Reflexion ─────────────────────────────────────────────────────────
 

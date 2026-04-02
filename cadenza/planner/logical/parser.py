@@ -60,9 +60,14 @@ class PlanParser:
         plan = parser.parse(llm_output)
     """
 
-    def parse(self, raw: str) -> Plan:
-        """Parse raw LLM output → Plan.
+    def parse(self, raw: str) -> tuple[Plan, str]:
+        """Parse raw LLM output → (Plan, reasoning).
 
+        Supports two formats:
+          - Wrapper: {"reasoning": "...", "plan": {...}}
+          - Bare plan: {"version": "cadenza_plan_v1", "nodes": [...], ...}
+
+        Returns (plan, reasoning) where reasoning is "" for bare plans.
         Raises ParseError if the string cannot be converted to a valid Plan.
         """
         cleaned = _strip_fence(raw)
@@ -78,7 +83,13 @@ class PlanParser:
                 f"Expected a JSON object, got {type(data).__name__}.", raw=raw
             )
 
+        # Wrapper format: {"reasoning": "...", "plan": {...}}
+        reasoning = ""
+        if "reasoning" in data and "plan" in data:
+            reasoning = str(data.get("reasoning", ""))
+            data = data["plan"]
+
         try:
-            return Plan.model_validate(data)
+            return Plan.model_validate(data), reasoning
         except Exception as e:
             raise ParseError(f"Plan schema validation failed: {e}", raw=raw) from e

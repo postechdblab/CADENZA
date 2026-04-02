@@ -158,7 +158,7 @@ class TestFilterValidation:
         engine = CadenzaEngine(catalog=cat, rm=MagicMock())
 
         parser = PlanParser()
-        plan = parser.parse(_plan_json("NoopOp"))
+        plan, _ = parser.parse(_plan_json("NoopOp"))
 
         orch = CadenzaOrchestrator.__new__(CadenzaOrchestrator)
         orch.execution_engine = engine
@@ -178,7 +178,7 @@ class TestFilterValidation:
         engine = CadenzaEngine(catalog=cat, rm=MagicMock())
 
         parser = PlanParser()
-        plan = parser.parse(_plan_json("FilterOp"))
+        plan, _ = parser.parse(_plan_json("FilterOp"))
 
         orch = CadenzaOrchestrator.__new__(CadenzaOrchestrator)
         orch.execution_engine = engine
@@ -212,7 +212,7 @@ class TestFilterValidation:
         cat = _make_catalog("KeepAllOp", KeepAllOp())
         engine = CadenzaEngine(catalog=cat, rm=MagicMock())
         parser = PlanParser()
-        plan = parser.parse(_plan_json("KeepAllOp"))
+        plan, _ = parser.parse(_plan_json("KeepAllOp"))
 
         orch = CadenzaOrchestrator.__new__(CadenzaOrchestrator)
         orch.execution_engine = engine
@@ -247,8 +247,8 @@ class TestFilterValidation:
 
         engine = CadenzaEngine(catalog=cat, rm=MagicMock())
         parser = PlanParser()
-        bad_plan = parser.parse(_plan_json("NoopOp"))
-        good_plan = parser.parse(_plan_json("FilterOp"))
+        bad_plan, _ = parser.parse(_plan_json("NoopOp"))
+        good_plan, _ = parser.parse(_plan_json("FilterOp"))
 
         orch = CadenzaOrchestrator.__new__(CadenzaOrchestrator)
         orch.execution_engine = engine
@@ -273,7 +273,7 @@ class TestMapValidation:
         engine = CadenzaEngine(catalog=cat, rm=MagicMock())
 
         parser = PlanParser()
-        plan = parser.parse(_plan_json("NoNewCols"))
+        plan, _ = parser.parse(_plan_json("NoNewCols"))
 
         orch = CadenzaOrchestrator.__new__(CadenzaOrchestrator)
         orch.execution_engine = engine
@@ -301,7 +301,7 @@ class TestMapValidation:
         engine = CadenzaEngine(catalog=cat, rm=MagicMock())
 
         parser = PlanParser()
-        plan = parser.parse(_plan_json("MapOp"))
+        plan, _ = parser.parse(_plan_json("MapOp"))
 
         orch = CadenzaOrchestrator.__new__(CadenzaOrchestrator)
         orch.execution_engine = engine
@@ -320,7 +320,7 @@ class TestMapValidation:
         engine = CadenzaEngine(catalog=cat, rm=MagicMock())
 
         parser = PlanParser()
-        plan = parser.parse(_plan_json("FilterOp"))
+        plan, _ = parser.parse(_plan_json("FilterOp"))
 
         orch = CadenzaOrchestrator.__new__(CadenzaOrchestrator)
         orch.execution_engine = engine
@@ -346,7 +346,7 @@ class TestSampleValidationEdgeCases:
         engine = CadenzaEngine(catalog=cat, rm=MagicMock())
 
         parser = PlanParser()
-        plan = parser.parse(_plan_json("NoopOp"))
+        plan, _ = parser.parse(_plan_json("NoopOp"))
 
         orch = CadenzaOrchestrator.__new__(CadenzaOrchestrator)
         orch.execution_engine = engine
@@ -376,8 +376,8 @@ class TestSampleValidationEdgeCases:
             ],
             "output": "n1",
         })
-        bad_plan = parser.parse(bad_json)
-        good_plan = parser.parse(_plan_json("FilterOp"))
+        bad_plan, _ = parser.parse(bad_json)
+        good_plan, _ = parser.parse(_plan_json("FilterOp"))
 
         orch = CadenzaOrchestrator.__new__(CadenzaOrchestrator)
         orch.execution_engine = engine
@@ -397,7 +397,7 @@ class TestSampleValidationEdgeCases:
         engine = CadenzaEngine(catalog=cat, rm=MagicMock())
 
         parser = PlanParser()
-        plan = parser.parse(_plan_json("NoopOp"))
+        plan, _ = parser.parse(_plan_json("NoopOp"))
 
         orch = CadenzaOrchestrator.__new__(CadenzaOrchestrator)
         orch.execution_engine = engine

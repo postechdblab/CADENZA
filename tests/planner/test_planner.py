@@ -20,20 +20,26 @@ from cadenza.planner.logical.logical_planner import LMAdapter, LogicalPlanner, P
 
 def _minimal_plan(table: str = "docs") -> str:
     return json.dumps({
-        "version": "cadenza_plan_v1",
-        "nodes": [{"id": "n0", "op": "SCAN", "table": table}],
-        "output": "n0",
+        "reasoning": "Scan all rows as baseline.",
+        "plan": {
+            "version": "cadenza_plan_v1",
+            "nodes": [{"id": "n0", "op": "SCAN", "table": table}],
+            "output": "n0",
+        },
     })
 
 
 def _filter_plan() -> str:
     return json.dumps({
-        "version": "cadenza_plan_v1",
-        "nodes": [
-            {"id": "n0", "op": "SCAN", "table": "docs"},
-            {"id": "n1", "op": "FILTER", "input": "n0", "where": "score > 0.5"},
-        ],
-        "output": "n1",
+        "reasoning": "Filter rows by score threshold.",
+        "plan": {
+            "version": "cadenza_plan_v1",
+            "nodes": [
+                {"id": "n0", "op": "SCAN", "table": "docs"},
+                {"id": "n1", "op": "FILTER", "input": "n0", "where": "score > 0.5"},
+            ],
+            "output": "n1",
+        },
     })
 
 
@@ -260,21 +266,21 @@ def test_reflexion_default_is_true():
 
 # ── T-LP-07: plan_candidates passes prior plans for diversity ────────────────
 
-def test_plan_candidates_passes_prior_plans_to_second_seed():
-    """With b_log=2, the second seed attempt's prompt should mention the first plan."""
+def test_plan_candidates_passes_prior_reasonings_to_second_seed():
+    """With b_log=2, the second seed attempt's prompt should mention prior reasoning."""
     lm = _mock_lm(_minimal_plan(), _filter_plan())
     planner = _planner(lm, b_log=2, b_ref=0)
     plans = planner.plan_candidates("scan docs", _SCHEMAS)
     assert len(plans) == 2
-    # The second call's user prompt should contain "Previously generated plans"
     second_user_prompt = lm.complete.call_args_list[1][0][1]
-    assert "Previously generated plans" in second_user_prompt
+    assert "Previous reasoning" in second_user_prompt
+    assert "Scan all rows as baseline." in second_user_prompt
 
 
-def test_plan_candidates_first_seed_has_no_prior_plans():
+def test_plan_candidates_first_seed_has_no_prior_reasonings():
     """The first seed attempt should NOT contain the diversity section."""
     lm = _mock_lm(_minimal_plan(), _filter_plan())
     planner = _planner(lm, b_log=2, b_ref=0)
     planner.plan_candidates("scan docs", _SCHEMAS)
     first_user_prompt = lm.complete.call_args_list[0][0][1]
-    assert "Previously generated plans" not in first_user_prompt
+    assert "Previous reasoning" not in first_user_prompt

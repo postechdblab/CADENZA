@@ -141,19 +141,21 @@ def test_user_prompt_multiple_errors_all_listed(builder):
 
 # ── T-PB-06: prior_plans section for diversity ──────────────────────────────
 
-def test_user_prompt_prior_plans_included(builder):
-    """When prior_plans is provided, the prompt contains the diversity section."""
-    from cadenza.planner.logical.parser import PlanParser
-    prior = PlanParser().parse('{"version":"cadenza_plan_v1","nodes":[{"id":"n0","op":"SCAN","table":"docs"},{"id":"n1","op":"FILTER","input":"n0","where":"score > 0.5"}],"output":"n1"}')
-    user = builder.user_prompt("find docs", {"docs": ["id", "text"]}, prior_plans=[prior])
-    assert "Previously generated plans" in user
-    assert "DIFFERENT" in user
+def test_user_prompt_prior_reasonings_included(builder):
+    """When prior_reasonings is provided, the prompt contains the diversity section."""
+    user = builder.user_prompt(
+        "find docs", {"docs": ["id", "text"]},
+        prior_reasonings=["Measured text similarity directly."],
+    )
+    assert "Previous reasoning" in user
+    assert "different" in user.lower()
+    assert "Measured text similarity directly." in user
 
 
-def test_user_prompt_no_prior_plans_no_diversity_section(builder):
-    """Without prior_plans, the diversity section is absent."""
-    user = builder.user_prompt("find docs", {"docs": ["id", "text"]}, prior_plans=None)
-    assert "Previously generated plans" not in user
+def test_user_prompt_no_prior_reasonings_no_diversity_section(builder):
+    """Without prior_reasonings, the diversity section is absent."""
+    user = builder.user_prompt("find docs", {"docs": ["id", "text"]}, prior_reasonings=None)
+    assert "Previous reasoning" not in user
 
 
 # ── T-PB-07: data_samples rendering ─────────────────────────────────────────

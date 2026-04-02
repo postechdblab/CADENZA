@@ -71,10 +71,13 @@ class PromptBuilder:
         """Build the static system prompt (node types + operators)."""
         parts = [
             "You are a data pipeline planner for a tabular data processing engine.",
-            "Given a natural language intent and table schemas, output a single JSON plan.",
+            "Given a natural language intent and table schemas, output a JSON object.",
             "Output ONLY the JSON object — no explanation, no markdown, no code fences.",
             "",
             "## Output format",
+            '{"reasoning": "<one sentence: your approach assumption>", "plan": <plan_object>}',
+            "",
+            "Plan object format:",
             _PLAN_SCHEMA,
             "",
             "## Node types",
@@ -133,17 +136,17 @@ class PromptBuilder:
         intent: str,
         table_schemas: Dict[str, List[str]],
         prior_errors: Optional[List[ValidationError]] = None,
-        prior_plans: Optional[List["Plan"]] = None,
+        prior_reasonings: Optional[List[str]] = None,
         data_samples: Optional[Dict[str, "pd.DataFrame"]] = None,
     ) -> str:
         """Build the user prompt for one planning attempt.
 
         Args:
-            intent        : natural language task description.
-            table_schemas : {table_name: [col1, col2, ...]}
-            prior_errors  : ValidationErrors from the previous attempt (retry only).
-            prior_plans   : Previously accepted seed plans (for diversity).
-            data_samples  : {table_name: DataFrame} — small sample rows per table.
+            intent           : natural language task description.
+            table_schemas    : {table_name: [col1, col2, ...]}
+            prior_errors     : ValidationErrors from the previous attempt (retry only).
+            prior_reasonings : Reasoning summaries from previous seeds (for diversity).
+            data_samples     : {table_name: DataFrame} — small sample rows per table.
         """
         parts = [
             "## Tables",
@@ -152,25 +155,17 @@ class PromptBuilder:
             f"## Intent\n{intent.strip()}",
         ]
 
-        if prior_plans:
-            used_ops = set()
-            for p in prior_plans:
-                for n in p.nodes:
-                    if n.op == "CATALOG" and hasattr(n, "name"):
-                        used_ops.add(n.name)
+        if prior_reasonings:
             parts += [
                 "",
-                "## Previously generated plans — use a DIFFERENT CATALOG operator:",
+                "## Previous reasoning approaches (try a DIFFERENT decomposition):",
             ]
-            for i, p in enumerate(prior_plans, 1):
-                ops = " → ".join(
-                    f"{n.op}({n.name})" if hasattr(n, "name") and n.op == "CATALOG" else n.op
-                    for n in p.nodes
-                )
-                parts.append(f"  Plan {i}: {ops}")
-            if used_ops:
-                parts.append(f"  Already used operators: {sorted(used_ops)}")
-                parts.append(f"  Do NOT reuse these. Pick a different CATALOG operator.")
+            for i, r in enumerate(prior_reasonings, 1):
+                parts.append(f'  {i}. "{r}"')
+            parts.append(
+                "  Decompose the problem differently — assume a fundamentally "
+                "different reasoning path to solve the task."
+            )
             parts.append("")
 
         if prior_errors:

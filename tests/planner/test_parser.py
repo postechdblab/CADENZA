@@ -28,7 +28,7 @@ def _minimal_plan_json(**overrides) -> str:
 # ── T-PP-01: valid JSON → Plan ────────────────────────────────────────────────
 
 def test_parse_valid_json(parser):
-    plan = parser.parse(_minimal_plan_json())
+    plan, _ = parser.parse(_minimal_plan_json())
     assert isinstance(plan, Plan)
     assert len(plan.nodes) == 1
     assert plan.output == "n0"
@@ -38,19 +38,19 @@ def test_parse_valid_json(parser):
 
 def test_parse_json_in_code_fence(parser):
     raw = f"```json\n{_minimal_plan_json()}\n```"
-    plan = parser.parse(raw)
+    plan, _ = parser.parse(raw)
     assert isinstance(plan, Plan)
 
 
 def test_parse_json_in_plain_fence(parser):
     raw = f"```\n{_minimal_plan_json()}\n```"
-    plan = parser.parse(raw)
+    plan, _ = parser.parse(raw)
     assert isinstance(plan, Plan)
 
 
 def test_parse_json_with_leading_prose(parser):
     raw = f"Here is the plan:\n{_minimal_plan_json()}\nDone."
-    plan = parser.parse(raw)
+    plan, _ = parser.parse(raw)
     assert isinstance(plan, Plan)
 
 
