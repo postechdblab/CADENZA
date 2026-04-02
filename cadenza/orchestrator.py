@@ -349,17 +349,7 @@ class CadenzaOrchestrator:
             input_rows=len(df),
         ))
 
-        # Save report if log_path configured
-        log_path = config.common.log_path
-        if log_path:
-            import os
-            ts = time.strftime("%Y%m%d_%H%M%S")
-            report.save(os.path.join(log_path, f"pipeline_report_{ts}.txt"), fmt="text")
-            report.save(os.path.join(log_path, f"pipeline_report_{ts}.json"), fmt="json")
-
-        # Attach report to stats for programmatic access
         stats["report"] = report
-
         return final_df, stats
 
     def sem_map(
@@ -485,14 +475,6 @@ class CadenzaOrchestrator:
             output_rows=len(final_df),
             input_rows=len(df),
         ))
-
-        # Save report if log_path configured
-        log_path = config.common.log_path
-        if log_path:
-            import os
-            ts = time.strftime("%Y%m%d_%H%M%S")
-            report.save(os.path.join(log_path, f"pipeline_report_{ts}.txt"), fmt="text")
-            report.save(os.path.join(log_path, f"pipeline_report_{ts}.json"), fmt="json")
 
         stats["report"] = report
         return final_df.reset_index(drop=True), stats
@@ -982,14 +964,19 @@ class CadenzaOrchestrator:
                 f"Could not produce any valid plan after "
                 f"{self.config.logical.b_log} synthesis attempts."
             )
-        # Dump seed plans for debugging if log_path is configured
+        # Create run directory for logging if log_path configured
+        run_dir = None
         if self.config.common.log_path:
+            import os
+            ts = time.strftime("%Y%m%d_%H%M%S")
+            op_label = operation_type or "pipeline"
+            run_dir = os.path.join(self.config.common.log_path, f"{ts}_{op_label}")
+            os.makedirs(run_dir, exist_ok=True)
+
             from cadenza.execution.plan_io import dump_plan
-            from pathlib import Path
-            log_dir = Path(self.config.common.log_path)
             for i, seed in enumerate(seed_plans):
                 dump_plan(
-                    log_dir / f"seed_plan_{i}.json",
+                    os.path.join(run_dir, f"seed_plan_{i}.json"),
                     seed,
                     instruction=instruction,
                     table_schemas=table_schemas,
@@ -1078,6 +1065,13 @@ class CadenzaOrchestrator:
         total = sum(v["latency_sec"] for v in stats.values())
         stats["summary"] = {"total_latency_sec": round(total, 4)}
 
+        # Save report to run directory
+        if run_dir and report is not None:
+            import os
+            report.save(os.path.join(run_dir, "pipeline_report.txt"), fmt="text")
+            report.save(os.path.join(run_dir, "pipeline_report.json"), fmt="json")
+
+        stats["run_dir"] = run_dir
         return exec_result.output, stats
 
     # ── Sample-based semantic plan validation ────────────────────────────────
