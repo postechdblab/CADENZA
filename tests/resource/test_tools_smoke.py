@@ -19,12 +19,8 @@ import pytest
 
 
 class TestNerToolsSmoke:
-    def test_biomedical_ner(self):
-        from cadenza.resource.tools.biomedical_ner_all import BiomedicalNerResource
-        res = BiomedicalNerResource()
-        assert not res._is_initialized
-        assert "text" in res.input_schema.model_fields
-        assert "entities" in res.output_schema.model_fields
+    # Removed: resource disabled
+    # def test_biomedical_ner(self): pass
 
     def test_wikineural_ner(self):
         from cadenza.resource.tools.wikineural_ner import WikiNeuralNerResource
@@ -33,12 +29,8 @@ class TestNerToolsSmoke:
         assert "text" in res.input_schema.model_fields
         assert "entities" in res.output_schema.model_fields
 
-    def test_openmed_disease_ner(self):
-        from cadenza.resource.tools.openmed_disease_ner import OpenMedDiseaseNerResource
-        res = OpenMedDiseaseNerResource()
-        assert not res._is_initialized
-        assert "text" in res.input_schema.model_fields
-        assert "entities" in res.output_schema.model_fields
+    # Removed: resource disabled
+    # def test_openmed_disease_ner(self): pass
 
 
 # ---------------------------------------------------------------------------
@@ -74,14 +66,8 @@ class TestInferenceToolsSmoke:
 
 
 class TestSentimentToolsSmoke:
-    def test_go_emotions(self):
-        from cadenza.resource.tools.go_emotions import GoEmotionsResource
-        res = GoEmotionsResource()
-        assert not res._is_initialized
-        assert "text" in res.input_schema.model_fields
-        assert "top_label" in res.output_schema.model_fields
-        assert "top_score" in res.output_schema.model_fields
-        assert "active_emotions" in res.output_schema.model_fields
+    # Removed: resource disabled
+    # def test_go_emotions(self): pass
 
     def test_multilingual_sentiment(self):
         from cadenza.resource.tools.multilingual_sentiment import MultilingualSentimentResource
@@ -94,12 +80,8 @@ class TestSentimentToolsSmoke:
         assert res.id_to_label[0] == "Very Negative"
         assert res.id_to_label[4] == "Very Positive"
 
-    def test_twitter_sarcasm(self):
-        from cadenza.resource.tools.twitter_sarcasm import TwitterSarcasmResource
-        res = TwitterSarcasmResource()
-        assert not res._is_initialized
-        assert "label" in res.output_schema.model_fields
-        assert "raw_label" in res.output_schema.model_fields
+    # Removed: resource disabled
+    # def test_twitter_sarcasm(self): pass
 
     def test_toxic_bert(self):
         from cadenza.resource.tools.toxic_bert_resource import ToxicBertResource
@@ -124,19 +106,8 @@ class TestEmbeddingToolsSmoke:
         assert not res._is_initialized
         assert "embedding" in res.output_schema.model_fields
 
-    def test_ms_marco_cross_encoder(self):
-        from cadenza.resource.tools.ms_marco_minilm_l6_v2 import MsMarcoMiniLmL6V2Resource
-        res = MsMarcoMiniLmL6V2Resource()
-        assert not res._is_initialized
-        assert "query" in res.input_schema.model_fields
-        assert "document" in res.input_schema.model_fields
-        assert "score" in res.output_schema.model_fields
-
-
-# ---------------------------------------------------------------------------
-# Text generation / transformation (4)
-# ---------------------------------------------------------------------------
-
+    # Removed: resource disabled
+    # def test_ms_marco_cross_encoder(self): pass
 
 class TestGenerationToolsSmoke:
     def test_nllb_translation(self):
@@ -206,14 +177,8 @@ class TestVisionToolsSmoke:
         assert "instruction" in res.input_schema.model_fields
         assert "edited_image" in res.output_schema.model_fields
 
-    def test_layoutlm_document_qa(self):
-        from cadenza.resource.tools.layoutlm_document_qa import LayoutLmDocumentQaResource
-        res = LayoutLmDocumentQaResource()
-        assert not res._is_initialized
-        assert "image" in res.input_schema.model_fields
-        assert "question" in res.input_schema.model_fields
-        assert "answer" in res.output_schema.model_fields
-        assert "score" in res.output_schema.model_fields
+    # Removed: resource disabled
+    # def test_layoutlm_document_qa(self): pass
 
     def test_trocr(self):
         from cadenza.resource.tools.trocr_base_printed import TrOcrResource
@@ -222,21 +187,8 @@ class TestVisionToolsSmoke:
         assert "image" in res.input_schema.model_fields
         assert "text" in res.output_schema.model_fields
 
-    def test_tapas_sqa(self):
-        from cadenza.resource.tools.tapas_sqa_resource import TapasSqaResource
-        res = TapasSqaResource()
-        assert not res._is_initialized
-        assert "question" in res.input_schema.model_fields
-        assert "table_data" in res.input_schema.model_fields
-        assert "answer" in res.output_schema.model_fields
-        assert "coordinates" in res.output_schema.model_fields
-        assert "cells" in res.output_schema.model_fields
-
-
-# ---------------------------------------------------------------------------
-# New resources (10)
-# ---------------------------------------------------------------------------
-
+    # Removed: resource disabled
+    # def test_tapas_sqa(self): pass
 
 class TestNewResourcesSmoke:
     def test_whisper(self):
@@ -349,24 +301,8 @@ class TestNewResourcesSmoke:
         assert res.base_description
         assert "handwritten" in res.name.lower()
 
-    def test_tapas_wtq(self):
-        from cadenza.resource.tools.tapas_wtq_resource import TapasWtqResource
-        res = TapasWtqResource()
-        assert not res._is_initialized
-        assert "question" in res.input_schema.model_fields
-        assert "table_data" in res.input_schema.model_fields
-        assert "answer" in res.output_schema.model_fields
-        assert "coordinates" in res.output_schema.model_fields
-        assert "cells" in res.output_schema.model_fields
-        assert "aggregation" in res.output_schema.model_fields
-        assert res.base_description
-        assert "wtq" in res.name.lower()
-
-
-# ---------------------------------------------------------------------------
-# New resources (Phase 1 + 3 additions)
-# ---------------------------------------------------------------------------
-
+    # Removed: resource disabled
+    # def test_tapas_wtq(self): pass
 
 class TestNewResourcesPhase2Smoke:
     """Smoke tests for the 10 new resource files added in the resource additions."""

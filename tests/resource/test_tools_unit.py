@@ -53,30 +53,8 @@ def _run(res, records: list[dict]) -> pd.DataFrame:
 
 
 
-class TestBiomedicalNerUnit:
-    """BiomedicalNerResource: entity_group/word/score fields (no start/end)."""
-
-    def setup_method(self):
-        from cadenza.resource.tools.biomedical_ner_all import BiomedicalNerResource
-        self.cls = BiomedicalNerResource
-
-    def test_disease_entity_extracted(self):
-        mock = MagicMock(return_value=[[
-            {"entity_group": "Symptom_sign", "word": "fever", "score": 0.98}
-        ]])
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [{"text": "Patient has fever."}])
-        entities = result["entities"].iloc[0]
-        assert len(entities) == 1
-        assert entities[0]["entity_group"] == "Symptom_sign"
-        assert entities[0]["word"] == "fever"
-
-    def test_empty_entities(self):
-        mock = MagicMock(return_value=[[]])
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [{"text": "Normal vitals."}])
-        assert result["entities"].iloc[0] == []
-
+# Removed: resource disabled
+# class TestBiomedicalNerUnit: pass
 
 class TestWikiNeuralNerUnit:
     def setup_method(self):
@@ -138,48 +116,8 @@ class TestMultilingualSentimentUnit:
 
 
 
-class TestGoEmotionsUnit:
-    """GoEmotionsResource: top_k=None → selects top from all label scores."""
-
-    def setup_method(self):
-        from cadenza.resource.tools.go_emotions import GoEmotionsResource
-        self.cls = GoEmotionsResource
-
-    def test_top_label_selected_correctly(self):
-        mock = MagicMock(return_value=[[
-            {"label": "joy", "score": 0.9},
-            {"label": "admiration", "score": 0.7},
-            {"label": "neutral", "score": 0.3},
-        ]])
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [{"text": "amazing!"}])
-        assert result["top_label"].iloc[0] == "joy"
-        assert abs(result["top_score"].iloc[0] - 0.9) < 1e-6
-
-    def test_all_emotions_in_active_emotions(self):
-        emotions = [
-            {"label": "joy", "score": 0.9},
-            {"label": "admiration", "score": 0.7},
-        ]
-        mock = MagicMock(return_value=[emotions])
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [{"text": "great"}])
-        active = result["active_emotions"].iloc[0]
-        assert "joy" in active
-        assert "admiration" in active
-        assert abs(active["joy"] - 0.9) < 1e-6
-
-    def test_top_is_max_score(self):
-        """top_label must be the label with the highest score."""
-        mock = MagicMock(return_value=[[
-            {"label": "sadness", "score": 0.4},
-            {"label": "grief", "score": 0.85},
-            {"label": "remorse", "score": 0.6},
-        ]])
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [{"text": "I lost my friend."}])
-        assert result["top_label"].iloc[0] == "grief"
-
+# Removed: resource disabled
+# class TestGoEmotionsUnit: pass
 
 class TestToxicBertUnit:
     """ToxicBertResource: top_k=None → determines is_toxic + full scores dict."""
@@ -303,46 +241,8 @@ class TestBartZeroShotUnit:
 # ===========================================================================
 
 
-class TestCrossEncoderUnit:
-    def setup_method(self):
-        from cadenza.resource.tools.ms_marco_minilm_l6_v2 import MsMarcoMiniLmL6V2Resource
-        self.cls = MsMarcoMiniLmL6V2Resource
-
-    def test_score_extracted(self):
-        mock = MagicMock()
-        mock.predict.return_value = np.array([0.87])
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [{"query": "what is ML?", "document": "ML is machine learning."}])
-        assert abs(result["score"].iloc[0] - 0.87) < 1e-6
-
-    def test_batch_scores(self):
-        mock = MagicMock()
-        mock.predict.return_value = np.array([0.9, 0.3])
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [
-            {"query": "q", "document": "relevant doc"},
-            {"query": "q", "document": "irrelevant doc"},
-        ])
-        assert abs(result["score"].iloc[0] - 0.9) < 1e-6
-        assert abs(result["score"].iloc[1] - 0.3) < 1e-6
-
-    def test_pairs_passed_correctly(self):
-        """Verifies that [query, document] pairs are passed correctly."""
-        captured = {}
-        def capture(pairs, **kwargs):
-            captured["pairs"] = pairs
-            return np.array([0.5])
-        mock = MagicMock()
-        mock.predict.side_effect = capture
-        res = _make_resource(self.cls, mock)
-        _run(res, [{"query": "python", "document": "snake"}])
-        assert captured["pairs"] == [["python", "snake"]]
-
-
-# ===========================================================================
-# Translation (NLLB)
-# ===========================================================================
-
+# Removed: ms-marco resource disabled
+# class TestCrossEncoderUnit: pass
 
 class TestNllbTranslationUnit:
     def setup_method(self):
@@ -447,52 +347,8 @@ class TestGrammarCorrectionUnit:
 # ===========================================================================
 
 
-class TestTwitterSarcasmUnit:
-    """TwitterSarcasmResource: generates 'derison' via seq2seq → maps to 'Sarcastic'."""
-
-    def setup_method(self):
-        from cadenza.resource.tools.twitter_sarcasm import TwitterSarcasmResource
-        self.cls = TwitterSarcasmResource
-
-    def _make_mock(self, decoded: list[str]):
-        mock_tokenizer = MagicMock()
-        mock_encoding = MagicMock()
-        mock_encoding.input_ids = torch.ones(len(decoded), 5, dtype=torch.long)
-        mock_tokenizer.return_value = mock_encoding
-        mock_tokenizer.batch_decode.return_value = decoded
-
-        mock_model = MagicMock()
-        mock_model.generate.return_value = torch.zeros(len(decoded), 5, dtype=torch.long)
-
-        return {"tokenizer": mock_tokenizer, "model": mock_model}
-
-    def test_derison_maps_to_sarcastic(self):
-        res = _make_resource(self.cls, self._make_mock(["derison"]))
-        result = _run(res, [{"text": "Oh great, another Monday."}])
-        assert result["label"].iloc[0] == "Sarcastic"
-        assert result["raw_label"].iloc[0] == "derison"
-
-    def test_normal_maps_to_normal(self):
-        res = _make_resource(self.cls, self._make_mock(["normal"]))
-        result = _run(res, [{"text": "I love this!"}])
-        assert result["label"].iloc[0] == "Normal"
-
-    def test_unknown_output_maps_to_normal(self):
-        """If 'derison' is absent, defaults to 'Normal'."""
-        res = _make_resource(self.cls, self._make_mock(["something_else"]))
-        result = _run(res, [{"text": "whatever"}])
-        assert result["label"].iloc[0] == "Normal"
-
-    def test_raw_label_preserved(self):
-        res = _make_resource(self.cls, self._make_mock(["derison"]))
-        result = _run(res, [{"text": "yeah right."}])
-        assert result["raw_label"].iloc[0] == "derison"
-
-
-# ===========================================================================
-# NLI DeBERTa (raw model + self.tokenizer)
-# ===========================================================================
-
+# Removed: resource disabled
+# class TestTwitterSarcasmUnit: pass
 
 class TestNliDebertaUnit:
     """NliDebertaResource: tokenizer stored in self.tokenizer, model stored in self._model."""
@@ -563,54 +419,8 @@ class TestNliDebertaUnit:
 # ===========================================================================
 
 
-class TestTapasSqaUnit:
-    def setup_method(self):
-        from cadenza.resource.tools.tapas_sqa_resource import TapasSqaResource
-        self.cls = TapasSqaResource
-
-    def test_answer_extracted(self):
-        mock = MagicMock(return_value={
-            "answer": "30",
-            "coordinates": [(0, 1)],
-            "cells": ["30"],
-        })
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [{
-            "question": "What is the age of Alice?",
-            "table_data": {"name": ["Alice", "Bob"], "age": [30, 25]}
-        }])
-        assert result["answer"].iloc[0] == "30"
-
-    def test_coordinates_extracted(self):
-        mock = MagicMock(return_value={
-            "answer": "Alice",
-            "coordinates": [(0, 0)],
-            "cells": ["Alice"],
-        })
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [{
-            "question": "Who is the first person?",
-            "table_data": {"name": ["Alice", "Bob"]}
-        }])
-        assert result["coordinates"].iloc[0] == [(0, 0)]
-        assert result["cells"].iloc[0] == ["Alice"]
-
-    def test_table_passed_as_dataframe(self):
-        """Internally converts table_data dict to a DataFrame before passing to the pipeline."""
-        captured = {}
-        def capture(table, query):
-            captured["table_type"] = type(table).__name__
-            return {"answer": "ok", "coordinates": [], "cells": []}
-        mock = MagicMock(side_effect=capture)
-        res = _make_resource(self.cls, mock)
-        _run(res, [{"question": "q", "table_data": {"col": ["val"]}}])
-        assert captured["table_type"] == "DataFrame"
-
-
-# ===========================================================================
-# SAM (mask generation pipeline, image passing verification)
-# ===========================================================================
-
+# Removed: resource disabled
+# class TestTapasSqaUnit: pass
 
 class TestSamUnit:
     """SamVitBaseResource: passes image directly to pipeline, extracts mask/bbox/score."""
@@ -659,51 +469,8 @@ class TestSamUnit:
 # ===========================================================================
 
 
-class TestLayoutLmUnit:
-    """LayoutLmDocumentQaResource: _load_image + pipeline(image=, question=) → answer/score."""
-
-    def setup_method(self):
-        from cadenza.resource.tools.layoutlm_document_qa import LayoutLmDocumentQaResource
-        self.cls = LayoutLmDocumentQaResource
-
-    def test_answer_and_score_extracted(self):
-        mock_pipeline = MagicMock(return_value=[{"answer": "INV-001", "score": 0.99}])
-        res = _make_resource(self.cls, mock_pipeline)
-        res._load_image = MagicMock(return_value=MagicMock())  # PIL Image mock
-
-        result = _run(res, [{"image": "http://example.com/doc.png", "question": "What is the invoice number?"}])
-        assert result["answer"].iloc[0] == "INV-001"
-        assert abs(result["score"].iloc[0] - 0.99) < 1e-6
-
-    def test_image_loaded_for_each_input(self):
-        """_load_image is called once per input."""
-        mock_pipeline = MagicMock(return_value=[{"answer": "ans", "score": 0.9}])
-        res = _make_resource(self.cls, mock_pipeline)
-        res._load_image = MagicMock(return_value=MagicMock())
-
-        _run(res, [
-            {"image": "img1.png", "question": "q1"},
-            {"image": "img2.png", "question": "q2"},
-        ])
-        assert res._load_image.call_count == 2
-
-    def test_question_passed_to_pipeline(self):
-        captured = {}
-        def capture(image, question):
-            captured["question"] = question
-            return [{"answer": "result", "score": 0.8}]
-        mock_pipeline = MagicMock(side_effect=capture)
-        res = _make_resource(self.cls, mock_pipeline)
-        res._load_image = MagicMock(return_value=MagicMock())
-
-        _run(res, [{"image": "doc.png", "question": "When was this issued?"}])
-        assert captured["question"] == "When was this issued?"
-
-
-# ---------------------------------------------------------------------------
-# New resource unit tests (Phase 1 + 3 additions)
-# ---------------------------------------------------------------------------
-
+# Removed: resource disabled
+# class TestLayoutLmUnit: pass
 
 class TestRebelUnit:
     """Unit tests for REBEL relation extraction — focuses on _parse_rebel_output()."""
