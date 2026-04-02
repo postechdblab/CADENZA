@@ -569,7 +569,7 @@ def build_default_catalog() -> CadenzaCatalog:
     ))
 
     cat.register_logical(LogicalOpSpec(
-        name="OpTextRel",
+        name="OpTextRelEx",
         op_type="FLAT_MAP",
         modality="text",
         category="ASSOCIATIVE",

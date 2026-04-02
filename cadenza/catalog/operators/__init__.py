@@ -68,7 +68,7 @@ _OPERATOR_REGISTRY: Dict[str, Callable] = {
     "OpTextOutline":   make_op_text_outline,
     # OpTextPairScore removed
     "OpTextQA":        make_op_text_qa,
-    "OpTextRel":       make_op_text_rel,
+    "OpTextRelEx":       make_op_text_rel,
     "OpTextRew":       make_op_text_rew,
     "OpTextSenti":     make_op_text_senti,
     "OpTextSim":       make_op_text_sim,
