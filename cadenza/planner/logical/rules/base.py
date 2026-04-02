@@ -30,16 +30,34 @@ _EXPR_KEYWORDS = frozenset({
 })
 
 
-def extract_col_refs(predicate: str) -> set:
-    """Return the set of column names referenced in a predicate string.
+def _extract_col_refs_from_tree(expr) -> set:
+    """Recursively extract column names from an expression tree."""
+    if isinstance(expr, dict):
+        if "col" in expr and len(expr) == 1:
+            return {expr["col"]}
+        if "fn" in expr:
+            cols = set()
+            for arg in expr.get("args", []):
+                cols |= _extract_col_refs_from_tree(arg)
+            return cols
+    return set()
 
-    Strips single- and double-quoted string literals, then collects all
-    identifier tokens that are not expression keywords or numeric literals.
+
+def extract_col_refs(predicate) -> set:
+    """Return the set of column names referenced in a predicate.
+
+    Supports both expression tree (dict) and legacy string format.
     """
-    # Remove quoted string literals
+    # Expression tree
+    if isinstance(predicate, dict):
+        return _extract_col_refs_from_tree(predicate)
+
+    if not isinstance(predicate, str):
+        return set()
+
+    # Legacy string path
     cleaned = re.sub(r"'[^']*'", " ", predicate)
     cleaned = re.sub(r'"[^"]*"', " ", cleaned)
-    # Remove numeric literals
     cleaned = re.sub(r"\b\d+(\.\d+)?\b", " ", cleaned)
     tokens = re.findall(r"\b[a-zA-Z_]\w*\b", cleaned)
     return {t for t in tokens if t.lower() not in _EXPR_KEYWORDS}
