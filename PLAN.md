@@ -208,7 +208,7 @@ query = df["query"] if "query" in df.columns else params.get("query", "")
 |--------|------|
 | test_live_sem_filter | **PASS** (Q=0.95) |
 | test_live_sem_map | **PASS** (Q=1.0) |
-| test_live_sem_join | **PASS** (Q=0.6+, improved stability) |
+| test_live_sem_join | **PASS** (Q=0.94, expression params enabled OpTextRelevance) |
 | test_live_sem_filter_images | **PASS** (간헐적 실패) |
 | test_live_sem_map_images | **PASS** (Q=1.0) |
 | test_live_sem_join_images | **FAIL** (cross-modal bugs) |
