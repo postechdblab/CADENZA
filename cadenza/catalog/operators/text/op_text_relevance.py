@@ -34,11 +34,17 @@ _ENTAILMENT_LABELS = frozenset({"entailment", "ENTAILMENT"})
 # ── specialized prepare / post-process ───────────────────────────────────────
 
 def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
-    """Inject the query from params as the 'hypothesis' column for NLI model."""
+    """Inject the query as the 'hypothesis' column for NLI model.
+
+    If 'query' is a df column (from expression evaluation), use per-row values.
+    Otherwise fall back to params dict (constant for all rows).
+    """
     params = df.attrs.get("_params", {})
-    query = params.get("query", "")
     df = df.copy()
-    df["hypothesis"] = query
+    if "query" in df.columns:
+        df["hypothesis"] = df["query"]
+    else:
+        df["hypothesis"] = params.get("query", "")
     return df
 
 
@@ -75,14 +81,18 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 # ── GP prepare / post-process ────────────────────────────────────────────────
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
-    """Build LLM prompt for relevance judgment."""
+    """Build LLM prompt for relevance judgment.
+
+    If 'query' is a df column (from expression evaluation), use per-row values.
+    """
     params = df.attrs.get("_params", {})
-    query = params.get("query", "")
+    default_query = params.get("query", "")
 
     def _build(row):
+        q = row.get("query", default_query) if "query" in df.columns else default_query
         return (
             f"Determine whether the following text is relevant to the criterion.\n"
-            f"Criterion: {query}\n"
+            f"Criterion: {q}\n"
             f"Text: {row['input']}\n\n"
             'Respond ONLY with JSON: {"relevant": true/false, "score": <0.0-1.0>}'
         )

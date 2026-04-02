@@ -143,6 +143,53 @@ if prior_reasonings:
 
 ---
 
+## Operator Param Analysis — Expression Support Gap
+
+### 문제
+Engine은 params에 expression을 넣으면 df 컬럼으로 resolve하지만,
+operator의 prepare 함수는 `params.get("key")` (literal dict)에서만 읽음.
+Expression result가 df 컬럼에 있어도 operator가 무시함.
+
+### Operator별 const_params 현황
+
+**Expression이 필요할 수 있는 params (행마다 달라야 하는 경우):**
+
+| Operator | Param | 현재 | sem_join에서 필요한 것 |
+|----------|-------|------|----------------------|
+| OpTextRelevance | `query` | const (전체 고정) | `{"fn": "concat", "args": ["about: ", {"col": "left_desc"}]}` → 행마다 다른 query |
+| OpTextQA | `question` | const | 행마다 다른 question (VQA도 동일) |
+| OpImageVQA | `question` | const | 동일 |
+| OpImageEdit | `instruction` | const | 가능하지만 드문 case |
+| OpTextRew | `instruction` | const | 동일 |
+
+**Expression이 불필요한 params (전체 고정이 맞는 경우):**
+
+| Operator | Param | 이유 |
+|----------|-------|------|
+| OpTextCls | `labels` | 분류 카테고리는 전체 동일 |
+| OpImageCls | `labels` | 동일 |
+| OpTextSenti | `granularity` | 설정 |
+| OpTextTrans | `target_lang` | 설정 |
+| OpTextSplit | `strategy` | 설정 |
+| OpAudioASR | `lang` | 설정 |
+
+### 해결 방향
+`query`, `question`, `instruction` 같은 **의미적 파라미터**는 df 컬럼 우선, params dict fallback.
+`labels`, `lang`, `strategy` 같은 **설정 파라미터**는 params dict 그대로.
+
+수정 패턴:
+```python
+# Before
+query = params.get("query", "")
+
+# After
+query = df["query"] if "query" in df.columns else params.get("query", "")
+```
+
+영향받는 operator: OpTextRelevance, OpTextQA, OpImageVQA, OpImageEdit, OpTextRew (5개)
+
+---
+
 ## Recent Fixes
 
 - BO가 FILTER tune (${t}) 수집 안 하던 버그 수정 → Q=0.0 → Q=0.6+
