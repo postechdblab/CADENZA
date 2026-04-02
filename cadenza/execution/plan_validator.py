@@ -41,15 +41,32 @@ _KEYWORDS = frozenset({
 })
 
 
-def _extract_filter_columns(where: str, available: Set[str]) -> Set[str]:
+def _extract_expr_tree_columns(expr: Any) -> Set[str]:
+    """Extract column names from an expression tree (dict/nested)."""
+    if isinstance(expr, dict):
+        if "col" in expr and len(expr) == 1:
+            return {expr["col"]}
+        if "fn" in expr:
+            cols: Set[str] = set()
+            for arg in expr.get("args", []):
+                cols |= _extract_expr_tree_columns(arg)
+            return cols
+    return set()
+
+
+def _extract_filter_columns(where: Any, available: Set[str]) -> Set[str]:
     """Best-effort extraction of column names referenced in a FILTER where clause.
 
-    Only returns identifiers that look like they could be column references.
-    Uses the available column set to avoid false positives on arbitrary text.
-    Returns only the subset of referenced identifiers that are NOT in available
-    but ARE plausible column names (i.e., look like identifiers and appear in
-    a comparison or function-call context).
+    Supports both expression tree (dict) and legacy string format.
     """
+    # Expression tree path
+    if isinstance(where, dict):
+        return _extract_expr_tree_columns(where)
+
+    if not isinstance(where, str):
+        return set()
+
+    # Legacy string path
     # Remove tunable placeholders
     s = _TUNABLE_RE.sub("0", where)
 

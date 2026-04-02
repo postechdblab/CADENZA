@@ -46,6 +46,10 @@ def validate_filter_predicate(where: str, tune_keys: Set[str]) -> List[str]:
     """
     errors: List[str] = []
 
+    # Expression tree: skip legacy string validation
+    if not isinstance(where, str):
+        return errors
+
     # 1. Check tunable references
     for key in _TUNABLE_RE.findall(where):
         if key not in tune_keys:
