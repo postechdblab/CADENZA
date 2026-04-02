@@ -121,7 +121,8 @@ def _plan_json(op_name):
         "nodes": [
             {"id": "n0", "op": "SCAN", "table": "input"},
             {"id": "n1", "op": "CATALOG", "name": op_name,
-             "input": "n0", "output_prefix": "m_"},
+             "input": "n0", "params": {"input": {"col": "text"}},
+             "output_prefix": "m_"},
         ],
         "output": "n1",
     })

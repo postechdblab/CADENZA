@@ -61,11 +61,12 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build a simplified rewrite prompt as fallback."""
-    instruction = str((df["instruction"].iloc[0] if "instruction" in df.columns else "Rewrite the following text to improve clarity."))
+    default_instr = "Rewrite the following text to improve clarity."
 
     def _build(row):
+        instr = row["instruction"] if "instruction" in df.columns else default_instr
         return (
-            f"{instruction}\n\n"
+            f"{instr}\n\n"
             f"Text: {row['input']}"
         )
 

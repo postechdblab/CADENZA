@@ -34,12 +34,17 @@ class MockLMAdapter:
 
     def generate(self, batch: list, **kwargs) -> GenerateResult:
         plan = {
-            "version": "cadenza_plan_v1",
-            "nodes": [
-                {"id": "n0", "op": "SCAN", "table": "input"},
-                {"id": "n1", "op": "CATALOG", "name": self.op_name, "input": "n0", "output_prefix": "m_"},
-            ],
-            "output": "n1",
+            "reasoning": f"Apply {self.op_name} to the input.",
+            "plan": {
+                "version": "cadenza_plan_v1",
+                "nodes": [
+                    {"id": "n0", "op": "SCAN", "table": "input"},
+                    {"id": "n1", "op": "CATALOG", "name": self.op_name, "input": "n0",
+                     "params": {},  # mock operator ignores bindings
+                     "output_prefix": "m_"},
+                ],
+                "output": "n1",
+            },
         }
         plan_json = json.dumps(plan)
         return GenerateResult(

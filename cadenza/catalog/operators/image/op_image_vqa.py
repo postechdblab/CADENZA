@@ -26,10 +26,10 @@ from cadenza.resource.tasks import VisualQA, VisionLanguage
 # ── specialized prepare ───────────────────────────────────────────────────────
 
 def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
-    """Inject question from params as a column for BLIP-2."""
-    question = str((df["question"].iloc[0] if "question" in df.columns else "What is in this image?"))
+    """Inject question column for BLIP-2. Preserves per-row values."""
     df = df.copy()
-    df["question"] = question
+    if "question" not in df.columns:
+        df["question"] = "What is in this image?"
     return df
 
 
@@ -37,9 +37,9 @@ def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build VisionLanguage prompt for visual question answering."""
-    question = str((df["question"].iloc[0] if "question" in df.columns else "What is in this image?"))
     df = df.copy()
-    df["prompt"] = f"Answer the following question about the image: {question}"
+    q_col = df["question"] if "question" in df.columns else "What is in this image?"
+    df["prompt"] = "Answer the following question about the image: " + q_col.astype(str)
     df["system_message"] = "You are a precise visual question answering assistant. Provide a concise, accurate answer."
     return df
 

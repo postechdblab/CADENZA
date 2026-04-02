@@ -27,10 +27,13 @@ from cadenza.resource.tasks import QuestionAnswering, TextGeneration
 # ── specialized prepare / post-process ───────────────────────────────────────
 
 def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
-    """Inject question column from params for extractive QA."""
-    question = str((df["question"].iloc[0] if "question" in df.columns else ""))
+    """Inject question column from params for extractive QA.
+
+    Preserves per-row values if question was an expression.
+    """
     df = df.copy()
-    df["question"] = question
+    if "question" not in df.columns:
+        df["question"] = ""
     return df
 
 

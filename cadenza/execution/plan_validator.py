@@ -272,19 +272,16 @@ class PlanValidator:
                 ))
                 continue
 
-            # Validate binding params exist in operator spec
-            resolved = node.resolved_params()
-            for slot in resolved:
-                # Only validate column-ref params against binding slots
-                expr = resolved[slot]
-                is_col_ref = (isinstance(expr, dict) and "col" in expr and len(expr) == 1)
-                if is_col_ref and slot not in logical_op.bindings:
-                    errors.append(ValidationError(
-                        stage=3, node_id=node.id,
-                        error_code="INVALID_BIND_SLOT",
-                        detail=f"Bind slot {slot!r} is not declared in operator "
-                               f"{node.name!r} bindings {sorted(logical_op.bindings)}.",
-                    ))
+            # Legacy bind check — only when using old-style bind field
+            if not node.params:
+                for slot in node.bind:
+                    if slot not in logical_op.bindings:
+                        errors.append(ValidationError(
+                            stage=3, node_id=node.id,
+                            error_code="INVALID_BIND_SLOT",
+                            detail=f"Bind slot {slot!r} is not declared in operator "
+                                   f"{node.name!r} bindings {sorted(logical_op.bindings)}.",
+                        ))
 
             # Validate const_params constraints
             from cadenza.common.params import StringListParamSpec
