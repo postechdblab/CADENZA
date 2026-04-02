@@ -285,6 +285,7 @@ class PlanValidator:
 
             # Validate const_params constraints
             from cadenza.common.params import StringListParamSpec
+            resolved = node.resolved_params()
             for pname, pspec in logical_op.const_params.items():
                 # Get value from resolved params (handles both new and legacy)
                 val = resolved.get(pname, node.op_params.get(pname, []))
