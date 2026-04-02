@@ -331,9 +331,9 @@ class TestNewResourcesSmoke:
         assert "scores" in res.output_schema.model_fields
         assert res.base_description
 
-    def test_sts_crossencoder(self):
-        from cadenza.resource.tools.sts_crossencoder_resource import StsCrossEncoderResource
-        res = StsCrossEncoderResource()
+    def test_bge_reranker(self):
+        from cadenza.resource.tools.bge_reranker_resource import BgeRerankerResource
+        res = BgeRerankerResource()
         assert not res._is_initialized
         assert "sentence1" in res.input_schema.model_fields
         assert "sentence2" in res.input_schema.model_fields

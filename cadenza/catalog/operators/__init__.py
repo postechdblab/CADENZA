@@ -40,7 +40,7 @@ from cadenza.catalog.operators.text.op_text_ner import make_op_text_ner
 from cadenza.catalog.operators.text.op_text_nli import make_op_text_nli
 from cadenza.catalog.operators.text.op_text_relevance import make_op_text_relevance
 from cadenza.catalog.operators.text.op_text_outline import make_op_text_outline
-from cadenza.catalog.operators.text.op_text_pair_score import make_op_text_pair_score
+# OpTextPairScore removed — merged into OpTextSim
 from cadenza.catalog.operators.text.op_text_qa import make_op_text_qa
 from cadenza.catalog.operators.text.op_text_rel import make_op_text_rel
 from cadenza.catalog.operators.text.op_text_rew import make_op_text_rew
@@ -66,7 +66,7 @@ _OPERATOR_REGISTRY: Dict[str, Callable] = {
     "OpTextNLI":       make_op_text_nli,
     "OpTextRelevance": make_op_text_relevance,
     "OpTextOutline":   make_op_text_outline,
-    "OpTextPairScore": make_op_text_pair_score,
+    # OpTextPairScore removed
     "OpTextQA":        make_op_text_qa,
     "OpTextRel":       make_op_text_rel,
     "OpTextRew":       make_op_text_rew,

@@ -656,20 +656,8 @@ def build_default_catalog() -> CadenzaCatalog:
         ],
     ))
 
-    cat.register_logical(LogicalOpSpec(
-        name="OpTextPairScore",
-        op_type="MAP",
-        modality="text",
-        category="ASSOCIATIVE",
-        description=(
-            "Asymmetric query-to-document relevance score. "
-            "left = query (short), right = candidate document (longer passage). "
-            "Use when ranking search results or judging how well a document answers a query. "
-            "For symmetric sentence-pair similarity, use OpTextSim instead."
-        ),
-        bindings={"left": "string", "right": "string"},
-        outputs=[SCORE],
-    ))
+    # OpTextPairScore removed — use OpTextSim for pair scoring
+    # or OpTextRelevance with query={"col": "..."} for criterion-based matching.
 
     # --- Generative ---
     cat.register_logical(LogicalOpSpec(
@@ -745,10 +733,11 @@ def build_default_catalog() -> CadenzaCatalog:
         modality="text",
         category="ASSOCIATIVE",
         description=(
-            "Symmetric sentence-pair similarity score. "
-            "Both left and right are treated as equal-length sentences or short passages. "
-            "Use for paraphrase detection, duplicate finding, or semantic clustering. "
-            "For asymmetric query-to-document relevance, use OpTextPairScore instead."
+            "Text pair similarity score using a domain-agnostic cross-encoder. "
+            "Scores the semantic relevance between left and right texts on a [0, 1] scale. "
+            "Use for paraphrase detection, duplicate finding, semantic matching, or any "
+            "task that requires comparing two texts without an external criterion. "
+            "For criterion-based judgment, use OpTextRelevance instead."
         ),
         bindings={"left": "string", "right": "string"},
         outputs=[
@@ -1155,8 +1144,8 @@ def build_default_catalog() -> CadenzaCatalog:
         ],
     ))
 
-    if len(cat.logical_ops) != 41:
-        raise ValueError(f"Expected 41 logical ops, got {len(cat.logical_ops)}: {sorted(cat.logical_ops.keys())}")
+    if len(cat.logical_ops) != 40:
+        raise ValueError(f"Expected 40 logical ops, got {len(cat.logical_ops)}: {sorted(cat.logical_ops.keys())}")
 
     return cat
 
