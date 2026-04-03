@@ -461,14 +461,14 @@ class PhysicalOperator:
 
                 try:
                     out_df, quality = stage.run(eligible_df, params, rm)
-                except Exception:
+                except Exception as exc:
                     if is_last:
                         raise  # last stage failure must propagate
                     # Stage failed (e.g. missing local model resource).
                     # Cascade all eligible rows to the next stage.
                     logger.warning(
-                        "Stage %d (%s) failed, cascading %d rows to next stage.",
-                        stage_idx, stage.role, len(eligible),
+                        "Stage %d (%s) failed, cascading %d rows to next stage.\n%s",
+                        stage_idx, stage.role, len(eligible), exc,
                     )
                     cascade_stats.append({
                         "stage_idx": stage_idx, "role": stage.role,

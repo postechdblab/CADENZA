@@ -6,8 +6,6 @@ returns a continuous relevance score for any image-text pair.
 
 Model: google/siglip-so400m-patch14-384
 """
-from __future__ import annotations
-
 import logging
 from typing import Any, List, Type
 
