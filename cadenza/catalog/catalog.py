@@ -1064,6 +1064,27 @@ def build_default_catalog() -> CadenzaCatalog:
         ],
     ))
 
+    cat.register_logical(LogicalOpSpec(
+        name="OpImageTextSim",
+        op_type="MAP",
+        modality="image",
+        category="ASSOCIATIVE",
+        description=(
+            "Cross-modal image-text similarity. "
+            "Compares an image directly against a text query and returns a relevance score. "
+            "Use for image-text matching, cross-modal retrieval, and image×text semantic join. "
+            "Unlike OpImageCls (fixed labels), the query can be a per-row column reference."
+        ),
+        bindings={"image": "image", "query": "string"},
+        outputs=[
+            ColumnSpec(
+                "score", "float",
+                description="Image-text relevance score in [0, 1].",
+                range=(0.0, 1.0),
+            ),
+        ],
+    ))
+
     # ============================================================
     # AUDIO (4)
     # ============================================================
@@ -1171,8 +1192,8 @@ def build_default_catalog() -> CadenzaCatalog:
         ],
     ))
 
-    if len(cat.logical_ops) != 39:
-        raise ValueError(f"Expected 39 logical ops, got {len(cat.logical_ops)}: {sorted(cat.logical_ops.keys())}")
+    if len(cat.logical_ops) != 40:
+        raise ValueError(f"Expected 40 logical ops, got {len(cat.logical_ops)}: {sorted(cat.logical_ops.keys())}")
 
     return cat
 

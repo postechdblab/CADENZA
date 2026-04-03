@@ -118,6 +118,11 @@ class ImageSimilarity:
     clip = TaskSpec("image-similarity", "general", "clip")
 
 
+class ImageTextSimilarity:
+    """Image-text cross-modal similarity via SigLIP."""
+    default = TaskSpec("image-text-similarity", "general", "default")
+
+
 class VisionLanguage:
     """Vision-language LLMs (image + text → text). variant = quality tier."""
     default = TaskSpec("vision-language", "general", "default")

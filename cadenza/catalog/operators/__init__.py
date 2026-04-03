@@ -27,6 +27,7 @@ from cadenza.catalog.operators.image.op_image_depth import make_op_image_depth
 from cadenza.catalog.operators.image.op_image_face import make_op_image_face
 from cadenza.catalog.operators.image.op_image_scene_rel import make_op_image_scene_rel
 from cadenza.catalog.operators.image.op_image_sim import make_op_image_sim
+from cadenza.catalog.operators.image.op_image_text_sim import make_op_image_text_sim
 from cadenza.catalog.operators.image.op_image_vqa import make_op_image_vqa
 from cadenza.catalog.operators.text.op_text_claim import make_op_text_claim
 from cadenza.catalog.operators.text.op_text_cls import make_op_text_cls
@@ -90,6 +91,7 @@ _OPERATOR_REGISTRY: Dict[str, Callable] = {
     "OpImageRegion":    make_op_image_region,
     "OpImageSceneRel":  make_op_image_scene_rel,
     "OpImageSim":       make_op_image_sim,
+    "OpImageTextSim":   make_op_image_text_sim,
     "OpImageVQA":       make_op_image_vqa,
     # ── audio ─────────────────────────────────────────────────────────────
     "OpAudioASR":   make_op_audio_asr,
