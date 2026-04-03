@@ -1,6 +1,6 @@
-"""CLIP image-image similarity resource.
+"""SigLIP image-image similarity resource.
 
-Encodes two images with CLIP ViT-B/32 and returns their cosine similarity.
+Encodes two images with SigLIP-so400m and returns their cosine similarity.
 """
 import logging
 from typing import Any, List, Type
@@ -26,9 +26,9 @@ class ClipImageSimilarityOutput(DictCompatibleModel):
 class ClipImageSimilarityResource(
     BaseResource[ClipImageSimilarityInput, ClipImageSimilarityOutput]
 ):
-    """Image–image semantic similarity using CLIP ViT-B/32.
+    """Image–image semantic similarity using SigLIP-so400m.
 
-    Encodes both images into the CLIP embedding space and returns their
+    Encodes both images into the SigLIP embedding space and returns their
     cosine similarity (0 = unrelated, 1 = identical).
     """
 
@@ -36,7 +36,7 @@ class ClipImageSimilarityResource(
 
     def __init__(
         self,
-        name: str = "openai/clip-vit-base-patch32",
+        name: str = "google/siglip-so400m-patch14-384",
         resource_manager: Any = None,
     ) -> None:
         super().__init__(name, resource_manager)
@@ -52,19 +52,24 @@ class ClipImageSimilarityResource(
     @property
     def base_description(self) -> str:
         return (
-            "Image-image semantic similarity using CLIP ViT-B/32. "
+            "Image-image semantic similarity using SigLIP-so400m. "
             "Returns cosine similarity (0–1) between two image embeddings. "
             "Useful for near-duplicate detection, visual search, and ranking."
         )
 
     def _load_model(self) -> Any:
-        from transformers import CLIPModel, CLIPProcessor  # type: ignore[import-untyped]
+        import torch
 
-        logger.info(f"[{self.name}] Loading CLIP model for image similarity...")
-        processor = CLIPProcessor.from_pretrained(self.name)
-        model = CLIPModel.from_pretrained(self.name)
+        logger.info(f"[{self.name}] Loading model for image similarity...")
+        if "siglip" in self.name.lower():
+            from transformers import SiglipModel, SiglipProcessor
+            processor = SiglipProcessor.from_pretrained(self.name)
+            model = SiglipModel.from_pretrained(self.name)
+        else:
+            from transformers import CLIPModel, CLIPProcessor
+            processor = CLIPProcessor.from_pretrained(self.name)
+            model = CLIPModel.from_pretrained(self.name)
         if self.device >= 0:
-            import torch
             model = model.to(torch.device(f"cuda:{self.device}"))
         return processor, model
 

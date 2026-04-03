@@ -1,17 +1,16 @@
-"""CLIP image embedding resource.
+"""SigLIP image embedding resource.
 
-Encodes images into dense semantic vectors using the CLIP ViT-B/32 image encoder.
+Encodes images into dense semantic vectors using the SigLIP-so400m image encoder.
 The resulting embeddings capture visual semantics and are comparable across images
 (e.g. for image similarity search or clustering).
 
-Model: openai/clip-vit-base-patch32  (output dim=512)
+Model: google/siglip-so400m-patch14-384  (output dim=1152)
 """
 import logging
 from typing import Any, List, Type
 
 import torch
 from pydantic import Field
-from transformers import CLIPProcessor, CLIPModel
 
 from cadenza.resource.base_resource import BaseResource, DictCompatibleModel
 from cadenza.resource.tasks import ImageEmbedding
@@ -29,22 +28,21 @@ class ClipImageEmbedInput(DictCompatibleModel):
 class ClipImageEmbedOutput(DictCompatibleModel):
     embedding: List[float] = Field(
         ...,
-        description="L2-normalised CLIP image embedding vector (dim=512 for ViT-B/32).",
+        description="L2-normalised image embedding vector.",
     )
-    dimension: int = Field(512, description="Embedding dimensionality.")
+    dimension: int = Field(0, description="Embedding dimensionality (set at runtime).")
 
 
 class ClipImageEmbeddingResource(BaseResource[ClipImageEmbedInput, ClipImageEmbedOutput]):
-    """Semantic image embedding via CLIP ViT-B/32 image encoder.
+    """Semantic image embedding via SigLIP-so400m image encoder.
 
-    Unlike metadata-text heuristics, these embeddings capture true visual semantics:
-    two images of cats will be near each other in embedding space regardless of colour
-    or resolution.  Compatible with CLIP text embeddings for cross-modal retrieval.
+    Captures true visual semantics: two images of cats will be near each other
+    in embedding space regardless of colour or resolution.
     """
 
     task_spec = ImageEmbedding.clip
 
-    def __init__(self, name: str = "openai/clip-vit-base-patch32", resource_manager: Any = None) -> None:
+    def __init__(self, name: str = "google/siglip-so400m-patch14-384", resource_manager: Any = None) -> None:
         super().__init__(name, resource_manager)
 
     @property
@@ -58,21 +56,27 @@ class ClipImageEmbeddingResource(BaseResource[ClipImageEmbedInput, ClipImageEmbe
     @property
     def base_description(self) -> str:
         return (
-            "CLIP image encoder: maps images to 512-dimensional semantic embedding vectors. "
-            "Captures visual content, enabling image similarity search, clustering, and "
-            "cross-modal retrieval (comparable with CLIP text embeddings)."
+            "SigLIP image encoder: maps images to dense semantic embedding vectors. "
+            "Captures visual content, enabling image similarity search, clustering, "
+            "and cross-modal retrieval."
         )
 
     @classmethod
     def get_variants(cls):
         return {
-            ImageEmbedding.clip: cls(name="openai/clip-vit-base-patch32"),
+            ImageEmbedding.clip: cls(name="google/siglip-so400m-patch14-384"),
         }
 
     def _load_model(self) -> Any:
-        logger.info(f"[{self.name}] Loading CLIP model & processor on device {self.device}...")
-        processor = CLIPProcessor.from_pretrained(self.name)
-        model = CLIPModel.from_pretrained(self.name)
+        logger.info(f"[{self.name}] Loading image embedding model on device {self.device}...")
+        if "siglip" in self.name.lower():
+            from transformers import SiglipProcessor, SiglipModel
+            processor = SiglipProcessor.from_pretrained(self.name)
+            model = SiglipModel.from_pretrained(self.name)
+        else:
+            from transformers import CLIPProcessor, CLIPModel
+            processor = CLIPProcessor.from_pretrained(self.name)
+            model = CLIPModel.from_pretrained(self.name)
         if self.device >= 0:
             model = model.to(f"cuda:{self.device}")
         return {"model": model, "processor": processor}
