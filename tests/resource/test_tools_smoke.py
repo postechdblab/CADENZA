@@ -200,11 +200,9 @@ class TestNewResourcesSmoke:
         assert "language" in res.output_schema.model_fields
         assert "chunks" in res.output_schema.model_fields
         assert res.base_description
-        # get_variants returns at least 5 size options (keys are now TaskSpec)
         from cadenza.resource.tasks import SpeechRecognition
         variants = WhisperResource.get_variants()
         assert SpeechRecognition.base in variants
-        assert SpeechRecognition.large_v3 in variants
 
     def test_extractive_qa(self):
         from cadenza.resource.tools.extractive_qa_resource import ExtractiveQAResource
@@ -259,7 +257,6 @@ class TestNewResourcesSmoke:
         from cadenza.resource.tasks import DepthEstimation
         variants = DepthEstimationResource.get_variants()
         assert DepthEstimation.small in variants
-        assert DepthEstimation.large in variants
 
     def test_audio_classification(self):
         from cadenza.resource.tools.audio_classification_resource import AudioClassificationResource

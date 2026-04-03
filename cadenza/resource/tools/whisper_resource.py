@@ -81,11 +81,7 @@ class WhisperResource(BaseResource[WhisperInput, WhisperOutput]):
     @classmethod
     def get_variants(cls) -> Dict["SpeechRecognition", "WhisperResource"]:
         return {
-            SpeechRecognition.tiny:     cls(name="openai/whisper-tiny"),
-            SpeechRecognition.base:     cls(name="openai/whisper-base"),
-            SpeechRecognition.small:    cls(name="openai/whisper-small"),
-            SpeechRecognition.medium:   cls(name="openai/whisper-medium"),
-            SpeechRecognition.large_v3: cls(name="openai/whisper-large-v3"),
+            SpeechRecognition.base: cls(name="openai/whisper-base"),
         }
 
     def _load_model(self) -> Any:

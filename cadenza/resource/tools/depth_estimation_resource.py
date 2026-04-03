@@ -74,8 +74,6 @@ class DepthEstimationResource(BaseResource[DepthEstimationInput, DepthEstimation
     def get_variants(cls) -> Dict["DepthEstimation", "DepthEstimationResource"]:
         return {
             DepthEstimation.small: cls(name="depth-anything/Depth-Anything-V2-Small-hf"),
-            DepthEstimation.base:  cls(name="depth-anything/Depth-Anything-V2-Base-hf"),
-            DepthEstimation.large: cls(name="depth-anything/Depth-Anything-V2-Large-hf"),
         }
 
     def _load_model(self) -> Any:

@@ -126,40 +126,25 @@ class VisionLanguage:
 
 class ImageCaptioning:
     """Image-to-text captioning."""
-    default = TaskSpec("image-captioning", "general", "default")
-    strong  = TaskSpec("image-captioning", "general", "strong")
+    strong = TaskSpec("image-captioning", "general", "strong")
 
 
 class VisualQA:
     """Visual question answering."""
-    default = TaskSpec("visual-question-answering", "general", "default")
-    strong  = TaskSpec("visual-question-answering", "general", "strong")
+    strong = TaskSpec("visual-question-answering", "general", "strong")
 
 
 class ObjectDetection:
-    """Object detection. Nested class = detection type, variant = model size."""
-
-    class General:
-        """General object detection."""
-        nano      = TaskSpec("object-detection", "general", "nano")
-        small     = TaskSpec("object-detection", "general", "small")
-        medium    = TaskSpec("object-detection", "general", "medium")
-        large     = TaskSpec("object-detection", "general", "large")
-        xlarge    = TaskSpec("object-detection", "general", "xlarge")
-        v11_nano   = TaskSpec("object-detection", "general", "v11-nano")
-        v11_small  = TaskSpec("object-detection", "general", "v11-small")
-        v11_medium = TaskSpec("object-detection", "general", "v11-medium")
+    """Object detection. Nested class = detection type."""
 
     class Pose:
         """Human pose estimation."""
-        nano   = TaskSpec("object-detection", "pose", "nano")
-        medium = TaskSpec("object-detection", "pose", "medium")
+        nano = TaskSpec("object-detection", "pose", "nano")
 
 
 class ZeroShotObjectDetection:
     """Zero-shot object detection via grounding."""
     default = TaskSpec("zero-shot-object-detection", "general", "default")
-    world   = TaskSpec("zero-shot-object-detection", "general", "world")
 
 
 class ImageSegmentation:
@@ -199,17 +184,13 @@ class ImageEditing:
 
 
 class ZeroShotImageClassification:
-    """Zero-shot image classification via CLIP/SigLIP. variant = training data."""
-    default   = TaskSpec("zero-shot-image-classification", "general", "default")
-    laion     = TaskSpec("zero-shot-image-classification", "general", "laion")
-    clip_base = TaskSpec("zero-shot-image-classification", "general", "clip_base")
+    """Zero-shot image classification via SigLIP."""
+    default = TaskSpec("zero-shot-image-classification", "general", "default")
 
 
 class DepthEstimation:
-    """Monocular depth estimation. variant = model size."""
+    """Monocular depth estimation."""
     small = TaskSpec("depth-estimation", "general", "small")
-    base  = TaskSpec("depth-estimation", "general", "base")
-    large = TaskSpec("depth-estimation", "general", "large")
 
 
 class DocumentQA:
@@ -220,12 +201,8 @@ class DocumentQA:
 # ─── Audio ────────────────────────────────────────────────────────────────────
 
 class SpeechRecognition:
-    """Automatic speech recognition. variant = model size."""
-    tiny     = TaskSpec("speech-recognition", "general", "tiny")
-    base     = TaskSpec("speech-recognition", "general", "base")
-    small    = TaskSpec("speech-recognition", "general", "small")
-    medium   = TaskSpec("speech-recognition", "general", "medium")
-    large_v3 = TaskSpec("speech-recognition", "general", "large-v3")
+    """Automatic speech recognition."""
+    base = TaskSpec("speech-recognition", "general", "base")
 
 
 class AudioClassification:

@@ -112,7 +112,7 @@ class TestTaskSpecRepresentation:
     def test_str_format_three_parts(self):
         assert str(TextGeneration.default) == "text-generation/general/default"
         assert str(TokenClassification.NER.gliner) == "token-classification/ner/gliner"
-        assert str(ObjectDetection.General.nano) == "object-detection/general/nano"
+        assert str(ObjectDetection.Pose.nano) == "object-detection/pose/nano"
 
     def test_repr_contains_all_fields(self):
         r = repr(TextGeneration.default)
@@ -140,7 +140,6 @@ class TestTaskSpecRepresentation:
         assert isinstance(TokenClassification.Coref.default, TaskSpec)
         assert isinstance(TextClassification.NLI.default, TaskSpec)
         assert isinstance(TextClassification.Sentiment.multilingual, TaskSpec)
-        assert isinstance(ObjectDetection.General.nano, TaskSpec)
         assert isinstance(ObjectDetection.Pose.nano, TaskSpec)
         assert isinstance(OCR.Printed.base, TaskSpec)
         assert isinstance(OCR.Handwritten.default, TaskSpec)
@@ -425,14 +424,12 @@ class TestNewTaskSpecs:
         )
         assert TextEmbedding.bge_m3 is not None
         assert TextClassification.LanguageDetection.multilingual is not None
-        assert ZeroShotImageClassification.clip_base is not None
+        assert ZeroShotImageClassification.default is not None
         assert ImageCaptioning.strong is not None
         assert VisualQA.strong is not None
         assert GrammarCorrection.default is not None
         assert QuestionAnswering.extractive is not None
-        assert ObjectDetection.General.v11_nano is not None
-        assert ObjectDetection.General.v11_small is not None
-        assert ObjectDetection.General.v11_medium is not None
+        assert ObjectDetection.Pose.nano is not None
         assert ImageSegmentation.semantic is not None
         assert OCR.Document.default is not None
 
@@ -457,4 +454,4 @@ class TestNewTaskSpecs:
         )
 
         assert TextEmbedding.bge_m3 != TextEmbedding.default
-        assert ImageCaptioning.strong != ImageCaptioning.default
+        assert ImageCaptioning.strong is not None
