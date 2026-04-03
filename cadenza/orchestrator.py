@@ -1018,9 +1018,34 @@ class CadenzaOrchestrator:
             seed_candidate_counts.append((seed_idx, len(expanded), []))
             candidates.extend(expanded)
 
-        # 2b. Sample-based semantic validation — disabled.
-        # Canary-based validation was unreliable for similarity/score-based
-        # operators (e.g. OpTextSim) and caused valid plans to be rejected.
+        # 2b. Sample execution validation — crash-test each candidate on 2 rows.
+        # Drops plans that fail at runtime (column mismatch, type errors, etc.)
+        # Does NOT check semantic quality — only checks "does it run?".
+        if candidates and not df.empty:
+            _SAMPLE_N = min(2, len(df))
+            sample_df = df.head(_SAMPLE_N).copy()
+            valid_candidates = []
+            for plan in candidates:
+                try:
+                    scan_tables = {n.table for n in plan.nodes if n.op == "SCAN"}
+                    tables_map = {name: sample_df for name in scan_tables}
+                    self.execution_engine.execute(plan, tables_map)
+                    valid_candidates.append(plan)
+                except Exception as e:
+                    ops = " → ".join(
+                        f"CATALOG({n.name})" if n.op == "CATALOG" and hasattr(n, "name") else n.op
+                        for n in plan.nodes
+                    )
+                    logger.info(
+                        "[SampleExec] Dropped plan (%s): %s", ops, e,
+                    )
+            if valid_candidates:
+                candidates = valid_candidates
+            else:
+                logger.warning(
+                    "[SampleExec] All %d candidates crashed, keeping all for BO fallback.",
+                    len(candidates),
+                )
 
         if report is not None:
             report.record_rule_exploration(RuleExplorationRecord(
