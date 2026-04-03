@@ -127,18 +127,18 @@ SAFE STRING TEMPLATE (ONLY for declared text columns)
     s = col.fillna("").astype(str)  # safe conversion, handles None/NaN
     # now you may use s.str.contains / s.str.len / etc.
 
-IMAGE COLUMN RULE
-If the operator contract includes an image column (dtype "image" or non-text payload),
-you MUST NOT use `.str` at all. Use only missingness/type-presence proxies.
-If you need variance, use deterministic jitter from an ID column (e.g., _cadenza_track_id).
-
-Non-text / Extension dtypes
-* Columns may contain non-text payloads (PIL.Image, bytes/bytearray, np.ndarray, base64/path strings mixed with others, None) or ExtensionDtype (e.g., "image").
-* Treat "unsure" as non-string. Prefer safety over cleverness.
+IMAGE / NON-TEXT COLUMN RULE
+* For columns with dtype "image" or non-text payloads (PIL.Image, bytes, ndarray):
+  DO NOT use `.str` on those columns. Use only missingness/type-presence proxies.
+* For TEXT columns that coexist with image columns: you CAN and SHOULD extract
+  text features normally (length, complexity, etc.) using the SAFE STRING TEMPLATE.
+  The restriction applies ONLY to the image column itself, not to all columns.
+* If you need variance from image-only rows, use deterministic jitter from an ID column.
 
 Cost rule
 * Router features must be cheap: never fetch/load images (no network/disk IO).
 * Only use missingness/type-presence proxies for non-text columns.
+* Text columns are always cheap to process — use them freely.
 
 Output format (MUST be EXACTLY 3 fenced blocks; nothing else)
 
