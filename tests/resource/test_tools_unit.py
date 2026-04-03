@@ -131,36 +131,26 @@ class TestToxicBertUnit:
         labels = [{"label": k, "score": v} for k, v in score_map.items()]
         return MagicMock(return_value=[labels])
 
-    def test_is_toxic_true_when_top_score_above_threshold(self):
-        mock = self._mock_scores({"toxic": 0.92, "insult": 0.3, "obscene": 0.1,
-                                   "severe_toxic": 0.05, "threat": 0.02, "identity_hate": 0.01})
+    def test_is_toxic_true_when_toxic_score_high(self):
+        mock = self._mock_scores({"toxic": 0.92, "neutral": 0.08})
         res = _make_resource(self.cls, mock)
         result = _run(res, [{"text": "You are terrible."}])
-        assert result["is_toxic"].iloc[0] == True  # noqa: E712 (numpy bool, 'is' not allowed)
-        assert result["top_label"].iloc[0] == "toxic"
+        assert result["is_toxic"].iloc[0] == True  # noqa: E712
+        assert result["top_label"].iloc[0] == "TOXIC"
 
-    def test_is_toxic_false_when_all_scores_low(self):
-        mock = self._mock_scores({"toxic": 0.1, "insult": 0.05, "obscene": 0.03,
-                                   "severe_toxic": 0.01, "threat": 0.01, "identity_hate": 0.01})
+    def test_is_toxic_false_when_neutral(self):
+        mock = self._mock_scores({"toxic": 0.1, "neutral": 0.9})
         res = _make_resource(self.cls, mock)
         result = _run(res, [{"text": "Have a nice day."}])
         assert result["is_toxic"].iloc[0] == False  # noqa: E712
+        assert result["top_label"].iloc[0] == "NON_TOXIC"
 
-    def test_scores_dict_contains_all_labels(self):
-        labels = {"toxic": 0.1, "insult": 0.05, "obscene": 0.03,
-                  "severe_toxic": 0.01, "threat": 0.01, "identity_hate": 0.01}
-        mock = self._mock_scores(labels)
+    def test_scores_dict_contains_labels(self):
+        mock = self._mock_scores({"toxic": 0.3, "neutral": 0.7})
         res = _make_resource(self.cls, mock)
         result = _run(res, [{"text": "ok"}])
         scores = result["scores"].iloc[0]
-        assert set(scores.keys()) == set(labels.keys())
-
-    def test_top_label_is_highest_scorer(self):
-        mock = self._mock_scores({"toxic": 0.2, "insult": 0.85, "obscene": 0.1,
-                                   "severe_toxic": 0.01, "threat": 0.01, "identity_hate": 0.01})
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [{"text": "You fool!"}])
-        assert result["top_label"].iloc[0] == "insult"
+        assert "TOXIC" in scores or "toxic" in scores
 
 
 
@@ -322,8 +312,8 @@ class TestGrammarCorrectionUnit:
         result = _run(res, [{"text": "She go to school every day."}])
         assert result["corrected_text"].iloc[0] == "She goes to school every day."
 
-    def test_grammar_prefix_added(self):
-        """The T5 model requires a 'grammar: ' prefix."""
+    def test_flan_t5_no_grammar_prefix(self):
+        """FLAN-T5 takes direct input without prefix."""
         captured = {}
         def capture(texts, **kwargs):
             captured["texts"] = texts
@@ -335,7 +325,7 @@ class TestGrammarCorrectionUnit:
         mock["tokenizer"].side_effect = capture
         res = _make_resource(self.cls, mock)
         _run(res, [{"text": "she go"}])
-        assert captured["texts"][0].startswith("grammar: ")
+        assert captured["texts"][0] == "she go"
 
     def test_batch_correction(self):
         res = _make_resource(self.cls, self._make_mock(["Fixed A.", "Fixed B."]))

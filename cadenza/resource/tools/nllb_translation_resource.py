@@ -30,7 +30,7 @@ class NllbTranslationOutput(DictCompatibleModel):
 class NllbTranslationResource(BaseResource[NllbTranslationInput, NllbTranslationOutput]):
     task_spec = Translation.default
 
-    def __init__(self, name="facebook/nllb-200-distilled-600M", resource_manager=None):
+    def __init__(self, name="facebook/nllb-200-distilled-1.3B", resource_manager=None):
         super().__init__(name, resource_manager)
 
     @property

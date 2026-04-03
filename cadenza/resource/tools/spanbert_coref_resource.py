@@ -40,8 +40,7 @@ class CorefOutput(DictCompatibleModel):
 class SpanBertCorefResource(BaseResource[CorefInput, CorefOutput]):
     task_spec = TokenClassification.Coref.default
 
-    def __init__(self, name="biu-nlp/f-coref", resource_manager=None):
-        # User requested SpanBERT, so we default to the best SpanBERT-based coref model
+    def __init__(self, name="biu-nlp/lingmess-coref", resource_manager=None):
         super().__init__(name, resource_manager)
 
     @property
@@ -55,7 +54,7 @@ class SpanBertCorefResource(BaseResource[CorefInput, CorefOutput]):
     @property
     def base_description(self) -> str:
         return (
-            "SpanBERT-Large based Coreference Resolution model using FastCoref. "
+            "LingMess Coreference Resolution model using FastCoref (F1 81.4% on OntoNotes). "
             "Identifies expressions referring to the same entity in a text and clusters them. "
             "Essential for understanding context in long documents."
         )

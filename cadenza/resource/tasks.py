@@ -110,9 +110,8 @@ class TextRanking:
 
 
 class GrammarCorrection:
-    """Grammar correction (seq2seq text2text). variant = quality tier."""
+    """Grammar correction (seq2seq text2text)."""
     default = TaskSpec("text2text-generation", "grammar-correction", "default")
-    large   = TaskSpec("text2text-generation", "grammar-correction", "large")
 
 
 class QuestionAnswering:

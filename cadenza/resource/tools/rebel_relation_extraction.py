@@ -1,11 +1,10 @@
-"""REBEL Relation & Event Extraction resource.
+"""mREBEL Multilingual Relation & Event Extraction resource.
 
-REBEL (Relation Extraction By End-to-end Language generation) extracts (head, relation, tail)
-triplets from free text using a seq2seq model. Covers 200+ relation types including
-events, which makes it suitable for both OpTextRel and OpTextEvent.
+mREBEL extends REBEL with 400+ relation types across 18 languages.
+Extracts (head, relation, tail) triplets from free text using seq2seq.
+Suitable for both OpTextRelEx and OpTextEvent.
 
-Model: Babelscape/rebel-large
-Paper: https://arxiv.org/abs/2110.08458
+Model: Babelscape/mrebel-large
 """
 import re
 import logging
@@ -86,7 +85,7 @@ class RebelRelationExtractionResource(BaseResource[RebelInput, RebelOutput]):
 
     def __init__(
         self,
-        name: str = "Babelscape/rebel-large",
+        name: str = "Babelscape/mrebel-large",
         resource_manager: Any = None,
     ) -> None:
         super().__init__(name, resource_manager)

@@ -227,8 +227,8 @@ class TestNewResourcesSmoke:
         assert "max_length" in res.input_schema.model_fields
         assert "summary_text" in res.output_schema.model_fields
         assert res.base_description
-        # Default model should be BART CNN
-        assert "bart" in res.name.lower() or "facebook" in res.name.lower()
+        # Default model should be PEGASUS CNN/DailyMail
+        assert "pegasus" in res.name.lower() or "google" in res.name.lower()
 
     def test_image_classification(self):
         from cadenza.resource.tools.image_classification_resource import ImageClassificationResource
@@ -403,11 +403,10 @@ class TestModifiedResourceVariantsSmoke:
         assert QuestionAnswering.tiny in variants
         assert "tinyroberta" in variants[QuestionAnswering.tiny].name
 
-    def test_grammar_correction_large_variant(self):
+    def test_grammar_correction_default_is_flan_t5(self):
         from cadenza.resource.tools.t5_base_grammar_correction import GrammarCorrectionResource
         from cadenza.resource.tasks import GrammarCorrection
         variants = GrammarCorrectionResource.get_variants()
         assert GrammarCorrection.default in variants
-        assert GrammarCorrection.large in variants
-        assert "flan-t5" in variants[GrammarCorrection.large].name.lower()
+        assert "flan-t5" in variants[GrammarCorrection.default].name.lower()
 

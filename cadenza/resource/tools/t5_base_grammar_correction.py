@@ -21,14 +21,13 @@ class GrammarOutput(DictCompatibleModel):
     )
 
 class GrammarCorrectionResource(BaseResource[GrammarInput, GrammarOutput]):
-    def __init__(self, name="vennify/t5-base-grammar-correction", resource_manager=None):
+    def __init__(self, name="pszemraj/flan-t5-large-grammar-synthesis", resource_manager=None):
         super().__init__(name, resource_manager)
 
     @classmethod
     def get_variants(cls):
         return {
-            GrammarCorrection.default: cls(name="vennify/t5-base-grammar-correction"),
-            GrammarCorrection.large:   cls(name="pszemraj/flan-t5-large-grammar-synthesis"),
+            GrammarCorrection.default: cls(name="pszemraj/flan-t5-large-grammar-synthesis"),
         }
 
     @property

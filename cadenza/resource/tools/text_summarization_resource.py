@@ -1,8 +1,7 @@
 """General-purpose text summarization resource.
 
-Uses BART fine-tuned on CNN/DailyMail for abstractive summarization of
-news articles, documents, and general text. For medical-domain summarization
-use MedicalSummarizationResource instead.
+Uses PEGASUS fine-tuned on CNN/DailyMail for abstractive summarization of
+news articles, documents, and general text.
 """
 import logging
 from typing import Any, List, Type
@@ -42,17 +41,17 @@ class TextSummarizationOutput(DictCompatibleModel):
 
 
 class TextSummarizationResource(BaseResource[TextSummarizationInput, TextSummarizationOutput]):
-    """General-purpose abstractive summarization using BART-large-CNN.
+    """General-purpose abstractive summarization using PEGASUS-CNN/DailyMail.
 
-    Fine-tuned on the CNN/DailyMail dataset. Produces fluent, concise summaries
-    of news articles and general documents. ROUGE-1: 42.95 on CNN/DailyMail.
+    Fine-tuned on the CNN/DailyMail dataset with gap-sentence generation
+    pre-training. ROUGE-1: ~44.2 on CNN/DailyMail (BART: ~42.9).
     """
 
     task_spec = Summarization.default
 
     def __init__(
         self,
-        name: str = "facebook/bart-large-cnn",
+        name: str = "google/pegasus-cnn_dailymail",
         resource_manager: Any = None,
     ) -> None:
         super().__init__(name, resource_manager)
@@ -68,9 +67,8 @@ class TextSummarizationResource(BaseResource[TextSummarizationInput, TextSummari
     @property
     def base_description(self) -> str:
         return (
-            "General-purpose abstractive text summarization using BART fine-tuned on CNN/DailyMail. "
-            "Produces concise, fluent summaries of news articles, reports, and general documents. "
-            "For medical text, prefer MedicalSummarizationResource."
+            "General-purpose abstractive text summarization using PEGASUS fine-tuned on CNN/DailyMail. "
+            "Produces concise, fluent summaries of news articles, reports, and general documents."
         )
 
     def _load_model(self) -> Any:

@@ -33,7 +33,7 @@ class ToxicBertOutput(DictCompatibleModel):
 class ToxicBertResource(BaseResource[ToxicBertInput, ToxicBertOutput]):
     task_spec = TextClassification.Toxic.default
 
-    def __init__(self, name="unitary/toxic-bert", resource_manager=None):
+    def __init__(self, name="s-nlp/roberta_toxicity_classifier", resource_manager=None):
         super().__init__(name, resource_manager)
 
     @property
@@ -47,14 +47,14 @@ class ToxicBertResource(BaseResource[ToxicBertInput, ToxicBertOutput]):
     @property
     def base_description(self) -> str:
         return (
-            "Toxic Comment Classification model based on BERT. "
-            "Detects 6 types of toxicity: toxic, severe_toxic, obscene, threat, insult, and identity_hate. "
+            "Toxicity classification using RoBERTa trained on Jigsaw datasets (~2M samples). "
+            "Binary classification: toxic vs neutral. AUC 0.98. "
             "Essential for content moderation and data cleaning."
         )
 
     def _load_model(self) -> Any:
-        logger.info(f"[{self.name}] Loading Toxic-BERT pipeline on device {self.device}...")
-        
+        logger.info(f"[{self.name}] Loading toxicity classifier on device {self.device}...")
+
         return pipeline(
             "text-classification",
             model=self.name,
@@ -65,21 +65,20 @@ class ToxicBertResource(BaseResource[ToxicBertInput, ToxicBertOutput]):
 
     def _predict_batch_impl(self, inputs: List[ToxicBertInput]) -> List[ToxicBertOutput]:
         texts = [i.text for i in inputs]
-        
+
         results = self._model(texts, batch_size=len(texts))
 
         outputs = []
         for res_list in results:
-            score_map = {item['label']: item['score'] for item in res_list}
-            
-            top_item = max(res_list, key=lambda x: x['score'])
-            
-            is_toxic_flag = top_item['score'] > 0.5
-            
+            score_map = {item['label'].upper(): item['score'] for item in res_list}
+            toxic_score = score_map.get("TOXIC", 0.0)
+            is_toxic_flag = toxic_score > 0.5
+            top_label = "TOXIC" if is_toxic_flag else "NON_TOXIC"
+
             outputs.append(ToxicBertOutput(
                 is_toxic=is_toxic_flag,
-                top_label=top_item['label'],
+                top_label=top_label,
                 scores=score_map
             ))
-            
+
         return outputs

@@ -780,7 +780,7 @@ def build_default_catalog() -> CadenzaCatalog:
             ColumnSpec(
                 "top_label", "string",
                 description="Top toxicity category (UPPER_SNAKE_CASE).",
-                enum=["TOXIC", "SEVERE_TOXIC", "OBSCENE", "THREAT", "INSULT", "IDENTITY_HATE", "NON_TOXIC"],
+                enum=["TOXIC", "NON_TOXIC"],
                 style=UPPER_SNAKE,
             ),
             SCORE,

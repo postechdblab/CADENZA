@@ -432,7 +432,7 @@ class TestNewTaskSpecs:
         assert ZeroShotImageClassification.clip_base is not None
         assert ImageCaptioning.strong is not None
         assert VisualQA.strong is not None
-        assert GrammarCorrection.large is not None
+        assert GrammarCorrection.default is not None
         assert QuestionAnswering.tiny is not None
         assert ObjectDetection.General.v11_nano is not None
         assert ObjectDetection.General.v11_small is not None
