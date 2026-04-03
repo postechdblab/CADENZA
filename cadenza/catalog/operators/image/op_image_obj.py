@@ -1,8 +1,8 @@
 """
-OpImageObj — Object Detection operator.
+OpImageObj — Object Detection operator (open-vocabulary via GroundingDINO).
 
 Bindings:  {"input": "image (URL, path, or PIL Image)"}
-Params:    labels (list[str], optional) — filter to specific object classes
+Params:    labels (list[str]) — object classes to detect
            min_score (float, default=0.3) — minimum detection confidence
            max_objects (int, default=20)  — maximum detections per image
 Outputs:   [label (string), score (float), bbox (dict: x1,y1,x2,y2)]
@@ -13,7 +13,7 @@ Intermediate column: _obj_rows — list of dicts per input row.
   None when no objects pass the filters (quality = 0.0 → cascade to GP).
 
 Stages:
-  ScoreStage   (specialized)    : ObjectDetection.General.small — YOLOv8s (mAP 44.9)
+  ScoreStage   (specialized)    : ZeroShotObjectDetection.default — GroundingDINO
   AlwaysStage  (general_purpose): VisionLanguage.default — multimodal LLM JSON
 """
 from __future__ import annotations
@@ -27,16 +27,33 @@ from cadenza.catalog.physical_operator import (
     ScoreStage,
 )
 from cadenza.catalog.operators._parse import parse_json_array
-from cadenza.resource.tasks import ObjectDetection, VisionLanguage
+from cadenza.resource.tasks import ZeroShotObjectDetection, VisionLanguage
 
 _EXPLODE_COL = "_obj_rows"
 _AVG_SCORE_COL = "_avg_score"
 
 
-# ── specialized post-process ──────────────────────────────────────────────────
+# ── specialized prepare / post-process ────────────────────────────────────────
+
+def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
+    """Inject candidate_labels from the labels param for GroundingDINO."""
+    df = df.copy()
+    labels_val = df["labels"].iloc[0] if "labels" in df.columns else []
+    if isinstance(labels_val, str):
+        labels_list = [l.strip() for l in labels_val.split(",") if l.strip()]
+    elif isinstance(labels_val, list):
+        labels_list = labels_val
+    else:
+        labels_list = []
+    # GroundingDINO needs candidate_labels; if empty, use generic prompt
+    if not labels_list:
+        labels_list = ["object"]
+    df["candidate_labels"] = [labels_list] * len(df)
+    return df
+
 
 def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
-    """Convert YOLO object list to explode-col + avg score."""
+    """Convert GroundingDINO object list to explode-col + avg score."""
     min_score = float((result["min_score"].iloc[0] if "min_score" in result.columns else 0.3))
     max_objects = int((result["max_objects"].iloc[0] if "max_objects" in result.columns else 20))
     filter_labels = {str(l).lower() for l in (result["labels"].iloc[0] if "labels" in result.columns else [])}
@@ -61,15 +78,19 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
                 continue
             if filter_labels and lbl.lower() not in filter_labels:
                 continue
-            box = obj.get("box", {})
+            box = obj.get("box", obj.get("bbox", {}))
             if hasattr(box, "__dict__"):
                 box = vars(box)
-            bbox = {
-                "x1": float(box.get("x1", 0)),
-                "y1": float(box.get("y1", 0)),
-                "x2": float(box.get("x2", 0)),
-                "y2": float(box.get("y2", 0)),
-            } if isinstance(box, dict) else {"x1": 0, "y1": 0, "x2": 0, "y2": 0}
+            if isinstance(box, dict):
+                # Support both GroundingDINO (xmin/ymin/xmax/ymax) and generic (x1/y1/x2/y2)
+                bbox = {
+                    "x1": float(box.get("x1", box.get("xmin", 0))),
+                    "y1": float(box.get("y1", box.get("ymin", 0))),
+                    "x2": float(box.get("x2", box.get("xmax", 0))),
+                    "y2": float(box.get("y2", box.get("ymax", 0))),
+                }
+            else:
+                bbox = {"x1": 0, "y1": 0, "x2": 0, "y2": 0}
             filtered.append({"label": lbl.upper().replace(" ", "_"), "score": sc, "bbox": bbox})
 
         filtered = filtered[:max_objects]
@@ -164,15 +185,17 @@ def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 def make_op_image_obj() -> PhysicalOperator:
     """Object Detection: input image → (label, score, bbox) rows.
 
+    Uses GroundingDINO for open-vocabulary detection with user-specified labels.
     ScoreStage quality: average detection confidence (0.0 when no detections).
-    Falls back to VisionLanguage LLM when YOLO finds no relevant objects.
+    Falls back to VisionLanguage LLM when GroundingDINO finds no relevant objects.
     """
     return PhysicalOperator(
         stages=[
             ScoreStage(
                 role="specialized",
-                backend=ResourceBackend(spec=ObjectDetection.General.small),
+                backend=ResourceBackend(spec=ZeroShotObjectDetection.default),
                 input_col_map={"input": "image"},
+                prepare_input_fn=_spec_prepare,
                 post_process_fn=_spec_post,
                 score_col=_AVG_SCORE_COL,
             ),

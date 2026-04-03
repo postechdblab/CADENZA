@@ -890,13 +890,31 @@ def build_default_catalog() -> CadenzaCatalog:
         op_type="FLAT_MAP",
         modality="image",
         category="ATTRIBUTIVE",
-        description="Object detection. Emits one row per detected object.",
+        description=(
+            "Open-vocabulary object detection. Detects objects of user-specified classes. "
+            "Emits one row per detected object."
+        ),
         bindings={"image": "image"},
         outputs=[
             ColumnSpec("bbox", "bbox", description="Object bbox (normalized).", fmt="xyxy_norm_0_1"),
-            ColumnSpec("label", "string", description="Object class label.", style=UPPER_SNAKE),
+            ColumnSpec(
+                "label", "string",
+                description="Object class label (one of `labels`).",
+                enum_from_param="labels",
+                style=UPPER_SNAKE,
+            ),
             SCORE,
         ],
+        const_params={
+            "labels": StringListParamSpec(
+                item_pattern=r"^[A-Za-z][A-Za-z0-9_ ]{0,63}$",
+                max_items=20,
+                description=(
+                    "Object classes to detect (e.g. ['person', 'car', 'dog']). "
+                    "Supports any object category via open-vocabulary detection."
+                ),
+            ),
+        },
     ))
 
     cat.register_logical(LogicalOpSpec(
