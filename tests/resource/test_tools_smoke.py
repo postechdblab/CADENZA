@@ -22,11 +22,12 @@ class TestNerToolsSmoke:
     # Removed: resource disabled
     # def test_biomedical_ner(self): pass
 
-    def test_wikineural_ner(self):
-        from cadenza.resource.tools.wikineural_ner import WikiNeuralNerResource
-        res = WikiNeuralNerResource()
+    def test_gliner_ner(self):
+        from cadenza.resource.tools.gliner_ner_resource import GlinerNerResource
+        res = GlinerNerResource()
         assert not res._is_initialized
         assert "text" in res.input_schema.model_fields
+        assert "candidate_labels" in res.input_schema.model_fields
         assert "entities" in res.output_schema.model_fields
 
     # Removed: resource disabled
@@ -387,12 +388,12 @@ class TestNewResourcesPhase2Smoke:
 class TestModifiedResourceVariantsSmoke:
     """Smoke tests verifying new variants added to existing resource files."""
 
-    def test_clip_siglip_variant(self):
+    def test_clip_default_is_siglip(self):
         from cadenza.resource.tools.clip_resource import ClipResource
         from cadenza.resource.tasks import ZeroShotImageClassification
         variants = ClipResource.get_variants()
-        assert ZeroShotImageClassification.siglip in variants
-        assert "siglip" in variants[ZeroShotImageClassification.siglip].name.lower()
+        assert ZeroShotImageClassification.default in variants
+        assert "siglip" in variants[ZeroShotImageClassification.default].name.lower()
 
     def test_extractive_qa_tiny_variant(self):
         from cadenza.resource.tools.extractive_qa_resource import ExtractiveQAResource

@@ -464,13 +464,32 @@ def build_default_catalog() -> CadenzaCatalog:
         op_type="FLAT_MAP",
         modality="text",
         category="ATTRIBUTIVE",
-        description="Named entity recognition. Emits one row per entity mention.",
+        description=(
+            "Open-vocabulary named entity recognition. "
+            "Detects entity mentions of user-specified types. "
+            "Emits one row per entity mention."
+        ),
         bindings={"input": "string"},
         outputs=[
-            ColumnSpec("entity_type", "string", description="Entity class label.", style=UPPER_SNAKE),
+            ColumnSpec(
+                "entity_type", "string",
+                description="Entity class label (one of `labels`).",
+                enum_from_param="labels",
+                style=UPPER_SNAKE,
+            ),
             ColumnSpec("mention_text", "string", description="Mention text span (plain text)."),
             SCORE,
         ],
+        const_params={
+            "labels": StringListParamSpec(
+                item_pattern=r"^[A-Za-z][A-Za-z0-9_]{0,63}$",
+                max_items=20,
+                description=(
+                    "Entity type labels to detect (e.g. ['PERSON', 'ORGANIZATION', 'LOCATION']). "
+                    "Supports any domain-specific types (e.g. 'DRUG', 'DISEASE', 'GENE')."
+                ),
+            ),
+        },
     ))
 
     cat.register_logical(LogicalOpSpec(

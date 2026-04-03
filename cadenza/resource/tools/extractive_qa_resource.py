@@ -51,7 +51,7 @@ class ExtractiveQAOutput(DictCompatibleModel):
 
 
 class ExtractiveQAResource(BaseResource[ExtractiveQAInput, ExtractiveQAOutput]):
-    """Extractive Question Answering using RoBERTa fine-tuned on SQuAD 2.0.
+    """Extractive Question Answering using DeBERTa-v3-large fine-tuned on SQuAD 2.0.
 
     Locates and extracts answer spans directly from a provided context passage.
     Handles unanswerable questions (returns empty answer with low score).
@@ -59,7 +59,7 @@ class ExtractiveQAResource(BaseResource[ExtractiveQAInput, ExtractiveQAOutput]):
 
     def __init__(
         self,
-        name: str = "deepset/roberta-base-squad2",
+        name: str = "deepset/deberta-v3-large-squad2",
         resource_manager: Any = None,
     ) -> None:
         super().__init__(name, resource_manager)
@@ -67,7 +67,7 @@ class ExtractiveQAResource(BaseResource[ExtractiveQAInput, ExtractiveQAOutput]):
     @classmethod
     def get_variants(cls):
         return {
-            QuestionAnswering.extractive: cls(name="deepset/roberta-base-squad2"),
+            QuestionAnswering.extractive: cls(name="deepset/deberta-v3-large-squad2"),
             QuestionAnswering.tiny:       cls(name="deepset/tinyroberta-squad2"),
         }
 
@@ -82,7 +82,7 @@ class ExtractiveQAResource(BaseResource[ExtractiveQAInput, ExtractiveQAOutput]):
     @property
     def base_description(self) -> str:
         return (
-            "Extractive Question Answering tool based on RoBERTa fine-tuned on SQuAD 2.0. "
+            "Extractive Question Answering tool based on DeBERTa-v3-large fine-tuned on SQuAD 2.0. "
             "Given a context passage and a question, locates and extracts the answer span "
             "directly from the text. Handles unanswerable questions gracefully."
         )

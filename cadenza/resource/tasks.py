@@ -37,7 +37,7 @@ class TokenClassification:
     class NER:
         """Named entity recognition."""
         default      = TaskSpec("token-classification", "ner", "default")
-        multilingual = TaskSpec("token-classification", "ner", "multilingual")
+        gliner       = TaskSpec("token-classification", "ner", "gliner")
         biomedical   = TaskSpec("token-classification", "ner", "biomedical")
         disease      = TaskSpec("token-classification", "ner", "disease")
 
@@ -231,9 +231,9 @@ class ImageEditing:
 
 class ZeroShotImageClassification:
     """Zero-shot image classification via CLIP/SigLIP. variant = training data."""
-    default = TaskSpec("zero-shot-image-classification", "general", "default")
-    laion   = TaskSpec("zero-shot-image-classification", "general", "laion")
-    siglip  = TaskSpec("zero-shot-image-classification", "general", "siglip")
+    default   = TaskSpec("zero-shot-image-classification", "general", "default")
+    laion     = TaskSpec("zero-shot-image-classification", "general", "laion")
+    clip_base = TaskSpec("zero-shot-image-classification", "general", "clip_base")
 
 
 class DepthEstimation:

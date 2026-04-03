@@ -89,9 +89,9 @@ def test_biomedical_ner(rm):
 
 
 @pytest.mark.integration
-def test_wikineural_ner(rm):
-    result = _run(rm, "token-classification/ner/multilingual", [
-        {"text": "Paris is the capital of France."},
+def test_gliner_ner(rm):
+    result = _run(rm, "token-classification/ner/gliner", [
+        {"text": "Paris is the capital of France.", "candidate_labels": ["LOCATION", "COUNTRY"]},
     ])
     assert "entities" in result.columns
 

@@ -137,7 +137,7 @@ class TestTaskSpecRepresentation:
 
     def test_nested_category_produces_taskspec(self):
         assert isinstance(TokenClassification.NER.default, TaskSpec)
-        assert isinstance(TokenClassification.NER.multilingual, TaskSpec)
+        assert isinstance(TokenClassification.NER.gliner, TaskSpec)
         assert isinstance(TokenClassification.Coref.default, TaskSpec)
         assert isinstance(TextClassification.NLI.default, TaskSpec)
         assert isinstance(TextClassification.Sentiment.multilingual, TaskSpec)
@@ -429,7 +429,7 @@ class TestNewTaskSpecs:
         assert TextEmbedding.bge_m3 is not None
         assert TextRanking.Reranking.multilingual is not None
         assert TextClassification.LanguageDetection.multilingual is not None
-        assert ZeroShotImageClassification.siglip is not None
+        assert ZeroShotImageClassification.clip_base is not None
         assert ImageCaptioning.strong is not None
         assert VisualQA.strong is not None
         assert GrammarCorrection.large is not None

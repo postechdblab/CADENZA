@@ -41,9 +41,9 @@ class ClipResource(BaseResource[ClipInput, ClipOutput]):
     @classmethod
     def get_variants(cls):
         return {
-            ZeroShotImageClassification.default: cls(name="openai/clip-vit-base-patch32"),
+            ZeroShotImageClassification.default: cls(name="google/siglip-so400m-patch14-384"),
             ZeroShotImageClassification.laion:   cls(name="laion/CLIP-ViT-H-14-laion2B-s32B-b79K"),
-            ZeroShotImageClassification.siglip:  cls(name="google/siglip-so400m-patch14-384"),
+            ZeroShotImageClassification.clip_base: cls(name="openai/clip-vit-base-patch32"),
         }
 
     def _load_model(self) -> Any:

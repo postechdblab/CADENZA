@@ -1,12 +1,13 @@
 """
-OpTextNER — Named Entity Recognition operator.
+OpTextNER — Named Entity Recognition operator (open-vocabulary via GLiNER).
 
 Bindings:  {"input": "string"}
+Params:    labels — list of entity type names (e.g. ["PERSON", "ORGANIZATION"])
 Outputs:   [entity_type (string), mention_text (string), score (float)]
 op_type:   FLAT_MAP
 
 Stages:
-  BinaryStage  (specialized)    : TokenClassification.NER.multilingual
+  ScoreStage   (specialized)    : GLiNER open-vocab NER
   AlwaysStage  (general_purpose): TextGeneration — LLM JSON extraction
 
 Intermediate column: _ner_rows — list of dicts per input row.
@@ -20,40 +21,62 @@ import pandas as pd
 from cadenza.catalog.operators._parse import parse_json_array
 from cadenza.catalog.physical_operator import (
     AlwaysStage,
-    BinaryStage,
+    ScoreStage,
     PhysicalOperator,
     ResourceBackend,
 )
 from cadenza.resource.tasks import TokenClassification, TextGeneration
 
 _EXPLODE_COL = "_ner_rows"
+_SCORE_COL = "_ner_avg_score"
 
 
-# ── specialized post-process ──────────────────────────────────────────────────
+# ── specialized prepare / post-process ────────────────────────────────────────
+
+def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
+    """Inject candidate_labels from the labels param into the dataframe."""
+    df = df.copy()
+    labels_val = df["labels"].iloc[0] if "labels" in df.columns else "PERSON,ORGANIZATION,LOCATION"
+    if isinstance(labels_val, str):
+        labels_list = [l.strip() for l in labels_val.split(",")]
+    elif isinstance(labels_val, list):
+        labels_list = labels_val
+    else:
+        labels_list = ["PERSON", "ORGANIZATION", "LOCATION"]
+    df["candidate_labels"] = [labels_list] * len(df)
+    return df
+
 
 def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
-    """Convert NER entities list into list-of-dicts for explode_col."""
-    min_score = float((result["min_score"].iloc[0] if "min_score" in result.columns else 0.0))
+    """Convert GLiNER entities into list-of-dicts for explode_col."""
+    min_score = float(result["min_score"].iloc[0] if "min_score" in result.columns else 0.0)
     rows = []
+    scores = []
     for entities in raw.get("entities", pd.Series(dtype=object)):
         if not isinstance(entities, list) or len(entities) == 0:
             rows.append(None)
+            scores.append(0.0)
             continue
         filtered = []
         for e in entities:
-            # Pydantic model or dict
             if hasattr(e, "__dict__"):
                 e = vars(e)
             if isinstance(e, dict):
                 sc = float(e.get("score", 0.0))
                 if sc >= min_score:
                     filtered.append({
-                        "entity_type": str(e.get("entity_group", e.get("entity_type", ""))).upper(),
-                        "mention_text": str(e.get("word", e.get("mention_text", ""))),
+                        "entity_type": str(e.get("label", e.get("entity_type", ""))).upper(),
+                        "mention_text": str(e.get("text", e.get("word", e.get("mention_text", "")))),
                         "score": sc,
                     })
-        rows.append(filtered if filtered else None)
+        if filtered:
+            rows.append(filtered)
+            scores.append(sum(f["score"] for f in filtered) / len(filtered))
+        else:
+            rows.append(None)
+            scores.append(0.0)
     result[_EXPLODE_COL] = rows
+    result[_SCORE_COL] = scores
     return result
 
 
@@ -61,12 +84,19 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
     """Build LLM prompt for named entity recognition."""
+    labels_val = df["labels"].iloc[0] if "labels" in df.columns else "PERSON, ORGANIZATION, LOCATION"
+    if isinstance(labels_val, list):
+        labels_str = ", ".join(labels_val)
+    else:
+        labels_str = str(labels_val)
+
     def _build(row):
         return (
-            "Extract all named entities from the following text. "
-            "Return a JSON array of objects with keys: entity_type "
-            "(PER, ORG, LOC, or MISC), mention_text (the entity text), "
-            "score (confidence 0.0-1.0).\n\n"
+            f"Extract all named entities from the following text. "
+            f"Entity types to detect: {labels_str}. "
+            f"Return a JSON array of objects with keys: entity_type "
+            f"(one of {labels_str}), mention_text (the entity text), "
+            f"score (confidence 0.0-1.0).\n\n"
             f"Text: {row['input']}\n\n"
             'Respond ONLY with a JSON array: [{"entity_type": "...", '
             '"mention_text": "...", "score": ...}, ...]'
@@ -107,17 +137,18 @@ def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 def make_op_text_ner() -> PhysicalOperator:
     """Named Entity Recognition: input text → (entity_type, mention_text, score) rows.
 
-    BinaryStage quality: non-null entity list (0.0 if no entities found).
-    Falls back to LLM entity extraction when specialized model finds no entities.
+    Uses GLiNER (open-vocab) as Stage 0 with user-specified entity labels.
+    Falls back to LLM entity extraction when GLiNER confidence is low.
     """
     return PhysicalOperator(
         stages=[
-            BinaryStage(
+            ScoreStage(
                 role="specialized",
-                backend=ResourceBackend(spec=TokenClassification.NER.multilingual),
+                backend=ResourceBackend(spec=TokenClassification.NER.gliner),
                 input_col_map={"input": "text"},
+                prepare_input_fn=_spec_prepare,
                 post_process_fn=_spec_post,
-                output_col=_EXPLODE_COL,
+                score_col=_SCORE_COL,
             ),
             AlwaysStage(
                 role="general_purpose",

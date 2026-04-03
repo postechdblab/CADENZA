@@ -56,18 +56,19 @@ def _run(res, records: list[dict]) -> pd.DataFrame:
 # Removed: resource disabled
 # class TestBiomedicalNerUnit: pass
 
-class TestWikiNeuralNerUnit:
+class TestGlinerNerUnit:
     def setup_method(self):
-        from cadenza.resource.tools.wikineural_ner import WikiNeuralNerResource
-        self.cls = WikiNeuralNerResource
+        from cadenza.resource.tools.gliner_ner_resource import GlinerNerResource
+        self.cls = GlinerNerResource
 
     def test_location_entity(self):
-        mock = MagicMock(return_value=[[
-            {"entity_group": "LOC", "score": 0.97, "word": "Paris", "start": 3, "end": 8}
-        ]])
-        res = _make_resource(self.cls, mock)
-        result = _run(res, [{"text": "In Paris."}])
-        assert result["entities"].iloc[0][0]["entity_group"] == "LOC"
+        mock_model = MagicMock()
+        mock_model.predict_entities.return_value = [
+            {"label": "LOCATION", "text": "Paris", "score": 0.97, "start": 3, "end": 8}
+        ]
+        res = _make_resource(self.cls, mock_model)
+        result = _run(res, [{"text": "In Paris.", "candidate_labels": ["PERSON", "LOCATION"]}])
+        assert result["entities"].iloc[0][0]["label"] == "LOCATION"
 
 
 # ===========================================================================
