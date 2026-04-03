@@ -52,11 +52,25 @@ def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _match_label(raw_label: str, candidates: set) -> str | None:
+    """Match raw model label to the closest candidate label. Returns None if no match."""
+    norm = raw_label.lower().strip()
+    # Exact match
+    for c in candidates:
+        if norm == c:
+            return c
+    # Substring match (model returns "remote" for "remote control")
+    for c in candidates:
+        if norm in c or c in norm:
+            return c
+    return None
+
+
 def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Convert GroundingDINO object list to explode-col + avg score."""
     min_score = float((result["min_score"].iloc[0] if "min_score" in result.columns else 0.3))
     max_objects = int((result["max_objects"].iloc[0] if "max_objects" in result.columns else 20))
-    filter_labels = {str(l).lower() for l in (result["labels"].iloc[0] if "labels" in result.columns else [])}
+    candidate_labels = {str(l).lower() for l in (result["labels"].iloc[0] if "labels" in result.columns else [])}
 
     explode_rows, avg_scores = [], []
 
@@ -76,8 +90,12 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
             sc = float(obj.get("score", 0.0))
             if sc < min_score:
                 continue
-            if filter_labels and lbl.lower() not in filter_labels:
-                continue
+            # Enforce enum: match to candidate label or drop
+            if candidate_labels:
+                matched = _match_label(lbl, candidate_labels)
+                if matched is None:
+                    continue
+                lbl = matched
             box = obj.get("box", obj.get("bbox", {}))
             if hasattr(box, "__dict__"):
                 box = vars(box)

@@ -50,6 +50,15 @@ def _spec_prepare(df: pd.DataFrame) -> pd.DataFrame:
 def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
     """Convert GLiNER entities into list-of-dicts for explode_col."""
     min_score = float(result["min_score"].iloc[0] if "min_score" in result.columns else 0.0)
+    # Build candidate label set for enum enforcement
+    labels_val = result["labels"].iloc[0] if "labels" in result.columns else []
+    if isinstance(labels_val, str):
+        candidate_labels = {l.strip().upper() for l in labels_val.split(",") if l.strip()}
+    elif isinstance(labels_val, list):
+        candidate_labels = {str(l).upper() for l in labels_val}
+    else:
+        candidate_labels = set()
+
     rows = []
     scores = []
     for entities in raw.get("entities", pd.Series(dtype=object)):
@@ -63,12 +72,17 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
                 e = vars(e)
             if isinstance(e, dict):
                 sc = float(e.get("score", 0.0))
-                if sc >= min_score:
-                    filtered.append({
-                        "entity_type": str(e.get("label", e.get("entity_type", ""))).upper(),
-                        "mention_text": str(e.get("text", e.get("word", e.get("mention_text", "")))),
-                        "score": sc,
-                    })
+                if sc < min_score:
+                    continue
+                etype = str(e.get("label", e.get("entity_type", ""))).upper()
+                # Enforce enum: drop if not in candidate labels
+                if candidate_labels and etype not in candidate_labels:
+                    continue
+                filtered.append({
+                    "entity_type": etype,
+                    "mention_text": str(e.get("text", e.get("word", e.get("mention_text", "")))),
+                    "score": sc,
+                })
         if filtered:
             rows.append(filtered)
             scores.append(sum(f["score"] for f in filtered) / len(filtered))
