@@ -1,8 +1,8 @@
 """Keyphrase extraction resource.
 
 Uses KBIR (Keyphrase Boundary Infilling with Replacement) fine-tuned on
-the Inspec dataset. Extracts key phrases from scientific and general text
-via a token-classification (NER-style B-KEY / I-KEY) approach.
+the OpenKP dataset (148K real web documents). Extracts key phrases from
+open-domain text via a token-classification (NER-style B-KEY / I-KEY) approach.
 """
 import logging
 from typing import Any, Dict, List, Type
@@ -40,10 +40,10 @@ class KeyphraseExtractionOutput(DictCompatibleModel):
 
 
 class KeyphraseExtractionResource(BaseResource[KeyphraseExtractionInput, KeyphraseExtractionOutput]):
-    """Keyphrase extraction using KBIR fine-tuned on the Inspec dataset.
+    """Keyphrase extraction using KBIR fine-tuned on the OpenKP dataset.
 
-    Identifies and extracts key phrases from text using NER-style token
-    classification (B-KEY / I-KEY tags). Useful for automatic metadata
+    Identifies and extracts key phrases from open-domain text using NER-style
+    token classification (B-KEY / I-KEY tags). Useful for automatic metadata
     generation, document indexing, tag suggestion, and text mining.
     """
 
@@ -51,7 +51,7 @@ class KeyphraseExtractionResource(BaseResource[KeyphraseExtractionInput, Keyphra
 
     def __init__(
         self,
-        name: str = "ml6team/keyphrase-extraction-kbir-inspec",
+        name: str = "ml6team/keyphrase-extraction-kbir-openkp",
         resource_manager: Any = None,
     ) -> None:
         super().__init__(name, resource_manager)
@@ -67,8 +67,8 @@ class KeyphraseExtractionResource(BaseResource[KeyphraseExtractionInput, Keyphra
     @property
     def base_description(self) -> str:
         return (
-            "Keyphrase extraction tool using KBIR fine-tuned on the Inspec scientific dataset. "
-            "Identifies and extracts key phrases from text via token classification. "
+            "Keyphrase extraction tool using KBIR fine-tuned on the OpenKP web document dataset. "
+            "Identifies and extracts key phrases from open-domain text via token classification. "
             "Useful for automatic tagging, document indexing, and metadata generation."
         )
 
