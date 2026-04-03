@@ -31,7 +31,7 @@ from cadenza.resource.tasks import (
     TextRanking,
     GrammarCorrection,
     QuestionAnswering,
-    TableQA,
+    RelationExtraction,
     # Vision
     VisionLanguage,
     ImageCaptioning,
@@ -79,7 +79,7 @@ __all__ = [
     "TextRanking",
     "GrammarCorrection",
     "QuestionAnswering",
-    "TableQA",
+    "RelationExtraction",
     "VisionLanguage",
     "ImageCaptioning",
     "VisualQA",

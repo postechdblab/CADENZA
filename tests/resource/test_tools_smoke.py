@@ -395,13 +395,12 @@ class TestModifiedResourceVariantsSmoke:
         assert ZeroShotImageClassification.default in variants
         assert "siglip" in variants[ZeroShotImageClassification.default].name.lower()
 
-    def test_extractive_qa_tiny_variant(self):
+    def test_extractive_qa_default_is_deberta(self):
         from cadenza.resource.tools.extractive_qa_resource import ExtractiveQAResource
         from cadenza.resource.tasks import QuestionAnswering
         variants = ExtractiveQAResource.get_variants()
         assert QuestionAnswering.extractive in variants
-        assert QuestionAnswering.tiny in variants
-        assert "tinyroberta" in variants[QuestionAnswering.tiny].name
+        assert "deberta" in variants[QuestionAnswering.extractive].name.lower()
 
     def test_grammar_correction_default_is_flan_t5(self):
         from cadenza.resource.tools.t5_base_grammar_correction import GrammarCorrectionResource

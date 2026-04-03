@@ -68,7 +68,6 @@ class ExtractiveQAResource(BaseResource[ExtractiveQAInput, ExtractiveQAOutput]):
     def get_variants(cls):
         return {
             QuestionAnswering.extractive: cls(name="deepset/deberta-v3-large-squad2"),
-            QuestionAnswering.tiny:       cls(name="deepset/tinyroberta-squad2"),
         }
 
     @property

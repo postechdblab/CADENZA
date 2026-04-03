@@ -29,7 +29,7 @@ from cadenza.resource.tasks import (
     ObjectDetection,
     QuestionAnswering,
     Summarization,
-    TableQA,
+    RelationExtraction,
     TaskSpec,
     TextClassification,
     TextEmbedding,
@@ -111,7 +111,7 @@ class MockRegistry:
 class TestTaskSpecRepresentation:
     def test_str_format_three_parts(self):
         assert str(TextGeneration.default) == "text-generation/general/default"
-        assert str(TokenClassification.NER.default) == "token-classification/ner/default"
+        assert str(TokenClassification.NER.gliner) == "token-classification/ner/gliner"
         assert str(ObjectDetection.General.nano) == "object-detection/general/nano"
 
     def test_repr_contains_all_fields(self):
@@ -136,7 +136,6 @@ class TestTaskSpecRepresentation:
             assert isinstance(spec, TaskSpec)
 
     def test_nested_category_produces_taskspec(self):
-        assert isinstance(TokenClassification.NER.default, TaskSpec)
         assert isinstance(TokenClassification.NER.gliner, TaskSpec)
         assert isinstance(TokenClassification.Coref.default, TaskSpec)
         assert isinstance(TextClassification.NLI.default, TaskSpec)
@@ -161,7 +160,7 @@ class TestTaskSpecRepresentation:
         categories = [
             TextGeneration, TextEmbedding, TokenClassification,
             TextClassification, Translation, Summarization, TextRanking,
-            GrammarCorrection, QuestionAnswering, TableQA,
+            GrammarCorrection, QuestionAnswering, RelationExtraction,
         ]
         for cls in categories:
             assert _has_taskspec(cls), f"{cls.__name__} has no TaskSpec members"
@@ -338,7 +337,7 @@ class TestResourceInitExports:
         expected = [
             "TextGeneration", "TextEmbedding", "TokenClassification",
             "TextClassification", "Translation", "Summarization", "TextRanking",
-            "GrammarCorrection", "QuestionAnswering", "TableQA",
+            "GrammarCorrection", "QuestionAnswering", "RelationExtraction",
             "VisionLanguage", "ImageCaptioning", "VisualQA", "ObjectDetection",
             "ZeroShotObjectDetection", "ImageSegmentation", "ImageClassification",
             "OCR", "ImageEditing", "ZeroShotImageClassification", "DepthEstimation",
@@ -402,13 +401,11 @@ class TestNewTaskSpecs:
 
     def test_new_top_level_classes_importable(self):
         from cadenza.resource.tasks import (
-            EventExtraction,
             FaceEmotion,
             RelationExtraction,
             SpeechEmotion,
         )
         assert RelationExtraction.default is not None
-        assert EventExtraction.default is not None
         assert SpeechEmotion.default is not None
         assert FaceEmotion.default is not None
 
@@ -427,13 +424,12 @@ class TestNewTaskSpecs:
             ZeroShotImageClassification,
         )
         assert TextEmbedding.bge_m3 is not None
-        assert TextRanking.Reranking.multilingual is not None
         assert TextClassification.LanguageDetection.multilingual is not None
         assert ZeroShotImageClassification.clip_base is not None
         assert ImageCaptioning.strong is not None
         assert VisualQA.strong is not None
         assert GrammarCorrection.default is not None
-        assert QuestionAnswering.tiny is not None
+        assert QuestionAnswering.extractive is not None
         assert ObjectDetection.General.v11_nano is not None
         assert ObjectDetection.General.v11_small is not None
         assert ObjectDetection.General.v11_medium is not None
@@ -460,9 +456,5 @@ class TestNewTaskSpecs:
             TextEmbedding,
         )
 
-        assert TextEmbedding.bge_m3 != TextEmbedding.multilingual
-        assert (
-            TextClassification.LanguageDetection.multilingual
-            != TextClassification.LanguageDetection.default
-        )
+        assert TextEmbedding.bge_m3 != TextEmbedding.default
         assert ImageCaptioning.strong != ImageCaptioning.default

@@ -24,11 +24,9 @@ class TextGeneration:
 
 
 class TextEmbedding:
-    """Text embedding / feature extraction. variant = language coverage."""
-    default      = TaskSpec("text-embedding", "general", "default")
-    english      = TaskSpec("text-embedding", "general", "english")
-    multilingual = TaskSpec("text-embedding", "general", "multilingual")
-    bge_m3       = TaskSpec("text-embedding", "general", "bge-m3")
+    """Text embedding / feature extraction."""
+    default = TaskSpec("text-embedding", "general", "default")
+    bge_m3  = TaskSpec("text-embedding", "general", "bge-m3")
 
 
 class TokenClassification:
@@ -36,10 +34,7 @@ class TokenClassification:
 
     class NER:
         """Named entity recognition."""
-        default      = TaskSpec("token-classification", "ner", "default")
-        gliner       = TaskSpec("token-classification", "ner", "gliner")
-        biomedical   = TaskSpec("token-classification", "ner", "biomedical")
-        disease      = TaskSpec("token-classification", "ner", "disease")
+        gliner = TaskSpec("token-classification", "ner", "gliner")
 
     class Coref:
         """Coreference resolution."""
@@ -62,26 +57,15 @@ class TextClassification:
         default = TaskSpec("text-classification", "zero-shot", "default")
 
     class Sentiment:
-        """Sentiment analysis. variant = training domain."""
+        """Sentiment analysis."""
         multilingual = TaskSpec("text-classification", "sentiment", "multilingual")
-        twitter      = TaskSpec("text-classification", "sentiment", "twitter")
-
-    class Emotion:
-        """Emotion detection. variant = label set."""
-        default = TaskSpec("text-classification", "emotion", "default")
-        go      = TaskSpec("text-classification", "emotion", "go")
 
     class Toxic:
         """Toxic / hate-speech detection."""
         default = TaskSpec("text-classification", "toxic", "default")
 
-    class Sarcasm:
-        """Sarcasm / irony detection."""
-        default = TaskSpec("text-classification", "sarcasm", "default")
-
     class LanguageDetection:
         """Language identification."""
-        default      = TaskSpec("text-classification", "language-detection", "default")
         multilingual = TaskSpec("text-classification", "language-detection", "multilingual")
 
 
@@ -91,9 +75,8 @@ class Translation:
 
 
 class Summarization:
-    """Text summarisation. variant = domain."""
+    """Text summarisation."""
     default = TaskSpec("summarization", "general", "default")
-    medical = TaskSpec("summarization", "general", "medical")
 
 
 class TextRanking:
@@ -101,8 +84,7 @@ class TextRanking:
 
     class Reranking:
         """Passage re-ranking (query vs. document)."""
-        default      = TaskSpec("text-ranking", "reranking", "default")
-        multilingual = TaskSpec("text-ranking", "reranking", "multilingual")
+        default = TaskSpec("text-ranking", "reranking", "default")
 
     class STS:
         """Semantic textual similarity (sentence vs. sentence)."""
@@ -117,23 +99,11 @@ class GrammarCorrection:
 class QuestionAnswering:
     """Extractive reading comprehension."""
     extractive = TaskSpec("question-answering", "general", "extractive")
-    tiny       = TaskSpec("question-answering", "general", "tiny")
-
-
-class TableQA:
-    """Table question answering. variant = training benchmark."""
-    sqa = TaskSpec("table-question-answering", "general", "sqa")
-    wtq = TaskSpec("table-question-answering", "general", "wtq")
 
 
 class RelationExtraction:
-    """Relation extraction (triplet: head, relation, tail). variant = domain."""
+    """Relation extraction (triplet: head, relation, tail)."""
     default = TaskSpec("token-classification", "relation-extraction", "default")
-
-
-class EventExtraction:
-    """Event extraction (event type + arguments). variant = domain."""
-    default = TaskSpec("token-classification", "event-extraction", "default")
 
 
 # ─── Vision ───────────────────────────────────────────────────────────────────
