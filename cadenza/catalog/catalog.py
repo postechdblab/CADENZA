@@ -945,16 +945,6 @@ def build_default_catalog() -> CadenzaCatalog:
         ],
     ))
 
-    cat.register_logical(LogicalOpSpec(
-        name="OpImagePairScore",
-        op_type="MAP",
-        modality="image",
-        category="ASSOCIATIVE",
-        description="Visual similarity score for an image pair.",
-        bindings={"image_left": "image", "image_right": "image"},
-        outputs=[SCORE],
-    ))
-
     # --- Generative ---
     cat.register_logical(LogicalOpSpec(
         name="OpImageCap",
@@ -1163,8 +1153,8 @@ def build_default_catalog() -> CadenzaCatalog:
         ],
     ))
 
-    if len(cat.logical_ops) != 40:
-        raise ValueError(f"Expected 40 logical ops, got {len(cat.logical_ops)}: {sorted(cat.logical_ops.keys())}")
+    if len(cat.logical_ops) != 39:
+        raise ValueError(f"Expected 39 logical ops, got {len(cat.logical_ops)}: {sorted(cat.logical_ops.keys())}")
 
     return cat
 

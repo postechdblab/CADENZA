@@ -30,7 +30,6 @@ from cadenza.catalog.operators.image.op_image_embed import make_op_image_embed
 from cadenza.catalog.operators.image.op_image_keypt import make_op_image_keypt
 from cadenza.catalog.operators.image.op_image_obj import make_op_image_obj
 from cadenza.catalog.operators.image.op_image_ocr import make_op_image_ocr
-from cadenza.catalog.operators.image.op_image_pair_score import make_op_image_pair_score
 from cadenza.catalog.operators.image.op_image_region import make_op_image_region
 from cadenza.catalog.operators.image.op_image_scene_rel import make_op_image_scene_rel
 from cadenza.catalog.operators.image.op_image_vqa import make_op_image_vqa
@@ -61,7 +60,7 @@ class TestSmoke:
         (make_op_image_ocr,        "MAP",      BinaryStage, AlwaysStage),
         (make_op_image_keypt,      "MAP",      ScoreStage,  AlwaysStage),
         (make_op_image_scene_rel,  "FLAT_MAP", EnrichmentStage, AlwaysStage),
-        (make_op_image_pair_score, "MAP",      ScoreStage,  AlwaysStage),
+
         (make_op_image_edit,       "MAP",      BinaryStage, AlwaysStage),
     ])
     def test_s01_instantiation(self, factory, op_type, stage0_cls, stage1_cls):
@@ -75,7 +74,7 @@ class TestSmoke:
         make_op_image_cap, make_op_image_vqa, make_op_image_cls,
         make_op_image_embed, make_op_image_obj, make_op_image_region,
         make_op_image_ocr, make_op_image_keypt,
-        make_op_image_pair_score, make_op_image_edit,
+        make_op_image_edit,
         # make_op_image_scene_rel excluded: EnrichmentStage+AlwaysStage → empty param_space
     ])
     def test_s02_param_space_has_router_and_cascade(self, factory):
@@ -95,7 +94,7 @@ class TestSmoke:
         (make_op_image_ocr,        "specialized"),
         (make_op_image_keypt,      "specialized"),
         (make_op_image_scene_rel,  "specialized"),
-        (make_op_image_pair_score, "specialized"),
+
         (make_op_image_edit,       "specialized"),
     ])
     def test_s03_stage_roles(self, factory, expected_spec_role):
@@ -112,7 +111,7 @@ class TestSmoke:
     def test_s05_map_ops_have_no_explode_col(self):
         for factory in (make_op_image_cap, make_op_image_vqa, make_op_image_cls,
                         make_op_image_embed, make_op_image_ocr, make_op_image_keypt,
-                        make_op_image_pair_score, make_op_image_edit):
+                        make_op_image_edit):
             op = factory()
             assert not op.explode_col, f"{factory.__name__} MAP must have empty explode_col, got {op.explode_col!r}"
 
@@ -123,8 +122,7 @@ class TestSmoke:
     def test_s07_specialized_backends_are_resource_backed(self):
         for factory in (make_op_image_cap, make_op_image_vqa, make_op_image_cls,
                         make_op_image_obj, make_op_image_region, make_op_image_ocr,
-                        make_op_image_keypt, make_op_image_scene_rel,  # EnrichmentStage also has ResourceBackend
-                        make_op_image_pair_score):
+                        make_op_image_keypt, make_op_image_scene_rel):  # EnrichmentStage also has ResourceBackend
             op = factory()
             assert isinstance(op.stages[0].backend, ResourceBackend), (
                 f"{factory.__name__} specialized stage must use ResourceBackend"
@@ -313,33 +311,6 @@ class TestImageSceneRelUnit:
         out = _gp_post(raw, result)
         rows = out["_rel_rows"].iloc[0]
         assert rows[0]["predicate"] == "SITTING_ON"
-
-
-class TestImagePairScoreUnit:
-    def test_spec_prepare_wraps_right_as_list(self):
-        from cadenza.catalog.operators.image.op_image_pair_score import _spec_prepare
-        df = pd.DataFrame({"image": [None], "right": ["a cat"]})
-        out = _spec_prepare(df)
-        assert out["candidate_labels"].iloc[0] == ["a cat"]
-
-    def test_spec_post_extracts_score(self):
-        from cadenza.catalog.operators.image.op_image_pair_score import _spec_post
-
-        class _Pred:
-            def __init__(self, score):
-                self.score = score
-
-        raw = pd.DataFrame({"predictions": [[_Pred(0.75)]]})
-        result = pd.DataFrame({"image": [None]})
-        out = _spec_post(raw, result)
-        assert abs(out["score"].iloc[0] - 0.75) < 1e-6
-
-    def test_gp_post_parses_score(self):
-        from cadenza.catalog.operators.image.op_image_pair_score import _gp_post
-        raw = pd.DataFrame({"response": ['{"score": 0.6}']})
-        result = pd.DataFrame({"image": [None]})
-        out = _gp_post(raw, result)
-        assert abs(out["score"].iloc[0] - 0.6) < 1e-6
 
 
 class TestImageEditUnit:

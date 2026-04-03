@@ -22,7 +22,6 @@ from cadenza.catalog.operators.image.op_image_embed import make_op_image_embed
 from cadenza.catalog.operators.image.op_image_keypt import make_op_image_keypt
 from cadenza.catalog.operators.image.op_image_obj import make_op_image_obj
 from cadenza.catalog.operators.image.op_image_ocr import make_op_image_ocr
-from cadenza.catalog.operators.image.op_image_pair_score import make_op_image_pair_score
 from cadenza.catalog.operators.image.op_image_region import make_op_image_region
 from cadenza.catalog.operators.image.op_image_depth import make_op_image_depth
 from cadenza.catalog.operators.image.op_image_face import make_op_image_face
@@ -87,7 +86,7 @@ _OPERATOR_REGISTRY: Dict[str, Callable] = {
     "OpImageKeypt":     make_op_image_keypt,
     "OpImageObj":       make_op_image_obj,
     "OpImageOCR":       make_op_image_ocr,
-    "OpImagePairScore": make_op_image_pair_score,
+    # OpImagePairScore removed — use OpImageCls or OpImageSim instead
     "OpImageRegion":    make_op_image_region,
     "OpImageSceneRel":  make_op_image_scene_rel,
     "OpImageSim":       make_op_image_sim,
