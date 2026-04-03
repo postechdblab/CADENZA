@@ -1019,16 +1019,15 @@ class CadenzaOrchestrator:
             candidates.extend(expanded)
 
         # 2b. Sample execution validation — crash-test each candidate on 2 rows.
-        # Drops plans that fail at runtime (column mismatch, type errors, etc.)
-        # Does NOT check semantic quality — only checks "does it run?".
+        # Plans that crash are refined via planner feedback (not dropped).
         if candidates and not df.empty:
             _SAMPLE_N = min(2, len(df))
             sample_df = df.head(_SAMPLE_N).copy()
             valid_candidates = []
             for plan in candidates:
+                scan_tables = {n.table for n in plan.nodes if n.op == "SCAN"}
+                tables_map = {name: sample_df for name in scan_tables}
                 try:
-                    scan_tables = {n.table for n in plan.nodes if n.op == "SCAN"}
-                    tables_map = {name: sample_df for name in scan_tables}
                     self.execution_engine.execute(plan, tables_map)
                     valid_candidates.append(plan)
                 except Exception as e:
@@ -1037,8 +1036,29 @@ class CadenzaOrchestrator:
                         for n in plan.nodes
                     )
                     logger.info(
-                        "[SampleExec] Dropped plan (%s): %s", ops, e,
+                        "[SampleExec] Plan (%s) crashed: %s — attempting refine", ops, e,
                     )
+                    # Try to refine the crashing plan
+                    refined = self.logical_planner.refine_with_error(
+                        plan, str(e), instruction, table_schemas,
+                        data_samples=data_samples,
+                    )
+                    if refined is not None:
+                        # Verify the refined plan also executes
+                        try:
+                            scan_tables_r = {n.table for n in refined.nodes if n.op == "SCAN"}
+                            tables_map_r = {name: sample_df for name in scan_tables_r}
+                            self.execution_engine.execute(refined, tables_map_r)
+                            valid_candidates.append(refined)
+                            ops_r = " → ".join(
+                                f"CATALOG({n.name})" if n.op == "CATALOG" and hasattr(n, "name") else n.op
+                                for n in refined.nodes
+                            )
+                            logger.info("[SampleExec] Refined → %s", ops_r)
+                        except Exception as e2:
+                            logger.info("[SampleExec] Refined plan also crashed: %s — dropping", e2)
+                    else:
+                        logger.info("[SampleExec] Refine failed — dropping plan")
             if valid_candidates:
                 candidates = valid_candidates
             else:

@@ -339,3 +339,72 @@ class LogicalPlanner:
                 "Now output the corrected plan."
             ),
         )]
+
+    # ── Sample execution refinement ──────────────────────────────────────
+
+    def refine_with_error(
+        self,
+        plan: Plan,
+        error_msg: str,
+        intent: str,
+        table_schemas: Dict[str, List[str]],
+        data_samples: Optional[Dict[str, "pd.DataFrame"]] = None,
+        max_retries: int = 2,
+    ) -> Optional[Plan]:
+        """Refine a plan that crashed during sample execution.
+
+        Preserves the original plan's structure/intent and only fixes the
+        specific error (e.g. column references, node parameters).
+        Returns the fixed plan, or None after max_retries.
+        """
+        system = self._prompt_builder.system_prompt()
+        plan_json = plan.to_json()
+        ops = " → ".join(
+            f"CATALOG({n.name})" if n.op == "CATALOG" and hasattr(n, "name") else n.op
+            for n in plan.nodes
+        )
+
+        prior_errors = [ValidationError(
+            stage=0, node_id="", error_code="EXEC_ERROR",
+            detail=(
+                f"Your plan crashed during execution.\n"
+                f"Error: {error_msg}\n\n"
+                f"Original plan JSON (KEEP THE SAME APPROACH AND NODE TYPES):\n"
+                f"{plan_json}\n\n"
+                f"Fix ONLY the error. Do NOT change the overall strategy — "
+                f"keep the same operator sequence ({ops}). "
+                f"Only fix column references, parameters, or node config "
+                f"that caused the crash."
+            ),
+        )]
+
+        for attempt in range(max_retries):
+            user = self._prompt_builder.user_prompt(
+                intent, table_schemas, prior_errors,
+                data_samples=data_samples,
+            )
+            raw = self._lm.complete(system, user)
+
+            try:
+                candidate, reasoning = self._parser.parse(raw)
+            except ParseError as e:
+                logger.warning("[planner] exec-refine attempt %d parse error: %s", attempt, e)
+                prior_errors = [ValidationError(
+                    stage=0, node_id="", error_code="PARSE_ERROR", detail=str(e),
+                )]
+                continue
+
+            errors = self._validator.validate(candidate, table_schemas)
+            if errors:
+                logger.warning("[planner] exec-refine attempt %d validation errors: %s", attempt, [e.error_code for e in errors])
+                prior_errors = errors
+                continue
+
+            ops_new = " → ".join(
+                f"CATALOG({n.name})" if n.op == "CATALOG" and hasattr(n, "name") else n.op
+                for n in candidate.nodes
+            )
+            logger.info("[planner] exec-refine attempt %d → valid plan: %s", attempt, ops_new)
+            return candidate
+
+        return None
