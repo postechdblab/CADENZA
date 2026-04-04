@@ -75,6 +75,7 @@ class LogicalOpSpec:
     outputs: List[ColumnSpec]
     const_params: Dict[str, ConstParamSpec] = field(default_factory=dict)
     decomposable: bool = False
+    symbolic_mode: Literal["score", "binary", "none"] = "none"
 
     def llm_dict(self) -> Dict[str, Any]:
         def param_to_dict(p: ConstParamSpec) -> Dict[str, Any]:
@@ -490,6 +491,7 @@ def build_default_catalog() -> CadenzaCatalog:
                 ),
             ),
         },
+        symbolic_mode="binary",
     ))
 
     cat.register_logical(LogicalOpSpec(
@@ -518,7 +520,8 @@ def build_default_catalog() -> CadenzaCatalog:
                     "and do NOT use negated labels. Use only content-specific labels"
                 )
             ),
-        }
+        },
+        symbolic_mode="binary",
     ))
 
     cat.register_logical(LogicalOpSpec(
@@ -547,7 +550,8 @@ def build_default_catalog() -> CadenzaCatalog:
                 description="Defines polarity domain: binary/trinary/stars5.",
                 style=None,
             )
-        }
+        },
+        symbolic_mode="binary",
     ))
 
     cat.register_logical(LogicalOpSpec(
@@ -585,6 +589,7 @@ def build_default_catalog() -> CadenzaCatalog:
             ColumnSpec("evidence_text", "string", description="Evidence snippet (plain text)."),
             SCORE,
         ],
+        symbolic_mode="binary",
     ))
 
     cat.register_logical(LogicalOpSpec(
@@ -600,6 +605,7 @@ def build_default_catalog() -> CadenzaCatalog:
             ColumnSpec("object", "string", description="Object mention text."),
             SCORE,
         ],
+        symbolic_mode="binary",
     ))
 
     cat.register_logical(LogicalOpSpec(
@@ -616,6 +622,7 @@ def build_default_catalog() -> CadenzaCatalog:
             ColumnSpec("argument", "string", description="Argument text."),
             SCORE,
         ],
+        symbolic_mode="binary",
     ))
 
     cat.register_logical(LogicalOpSpec(
@@ -634,6 +641,7 @@ def build_default_catalog() -> CadenzaCatalog:
             ),
             SCORE,
         ],
+        symbolic_mode="binary",
     ))
 
     cat.register_logical(LogicalOpSpec(
@@ -659,6 +667,7 @@ def build_default_catalog() -> CadenzaCatalog:
             ),
             SCORE,
         ],
+        symbolic_mode="binary",
     ))
 
     cat.register_logical(LogicalOpSpec(
@@ -744,6 +753,7 @@ def build_default_catalog() -> CadenzaCatalog:
             ColumnSpec("keyphrase", "string", description="Extracted keyphrase (text as it appears in the input)."),
             SCORE,
         ],
+        symbolic_mode="binary",
     ))
 
     cat.register_logical(LogicalOpSpec(
@@ -766,6 +776,7 @@ def build_default_catalog() -> CadenzaCatalog:
                 range=(0.0, 1.0),
             ),
         ],
+        symbolic_mode="score",
     ))
 
     cat.register_logical(LogicalOpSpec(
@@ -785,6 +796,7 @@ def build_default_catalog() -> CadenzaCatalog:
             ),
             SCORE,
         ],
+        symbolic_mode="binary",
     ))
 
     cat.register_logical(LogicalOpSpec(
@@ -798,6 +810,7 @@ def build_default_catalog() -> CadenzaCatalog:
             ColumnSpec("language_code", "string", description="ISO 639-1 language code (e.g. 'en', 'fr')."),
             SCORE,
         ],
+        symbolic_mode="binary",
     ))
 
     # ============================================================
@@ -1062,6 +1075,7 @@ def build_default_catalog() -> CadenzaCatalog:
                 range=(0.0, 1.0),
             ),
         ],
+        symbolic_mode="score",
     ))
 
     cat.register_logical(LogicalOpSpec(

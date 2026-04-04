@@ -210,7 +210,14 @@ class PhysicalPlanCompiler:
 
     def _maybe_add_symbolic_stage(self, op_name: str, op: Any) -> None:
         """Synthesize and prepend a symbolic stage to the operator if possible."""
-        from cadenza.catalog.physical_operator import ScoreStage, FnBackend
+        from cadenza.catalog.physical_operator import (
+            ScoreStage, BinaryStage, FnBackend, build_param_space,
+        )
+
+        # Check operator's symbolic_mode
+        spec = self.catalog.logical_ops.get(op_name)
+        if spec is None or spec.symbolic_mode == "none":
+            return
 
         # Skip if operator already has a symbolic stage
         if any(s.role == "symbolic" for s in op.stages):
@@ -223,7 +230,10 @@ class PhysicalPlanCompiler:
                 fn = self._symbolic_cache[cache_key]
             else:
                 from cadenza.planner.physical.symbolic_factory import SymbolicStageFactory
-                factory = SymbolicStageFactory(lm=self.config.planning_lm)
+                factory = SymbolicStageFactory(
+                    lm=self.config.planning_lm,
+                    mode=spec.symbolic_mode,
+                )
                 data_contract = self._build_data_contract(op_name)
                 fn = factory.synthesize(
                     instruction=self.instruction or "",
@@ -235,13 +245,19 @@ class PhysicalPlanCompiler:
         if fn is None:
             return
 
-        symbolic_stage = ScoreStage(
-            role="symbolic",
-            backend=FnBackend(fn=fn),
-            score_col="_symbolic_score",
-        )
+        if spec.symbolic_mode == "score":
+            symbolic_stage = ScoreStage(
+                role="symbolic",
+                backend=FnBackend(fn=fn),
+                score_col="_symbolic_score",
+            )
+        else:  # binary
+            symbolic_stage = BinaryStage(
+                role="symbolic",
+                backend=FnBackend(fn=fn),
+                output_col="_symbolic_output",
+            )
+
         # Prepend symbolic stage before existing stages
         op.stages.insert(0, symbolic_stage)
-        # Rebuild param_space to include new stage's cascade_t
-        from cadenza.catalog.physical_operator import build_param_space
         op.param_space = build_param_space(op.stages)

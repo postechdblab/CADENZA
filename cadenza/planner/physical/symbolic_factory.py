@@ -19,22 +19,23 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
-_SYSTEM_PROMPT = """\
+_SYSTEM_PROMPT_BINARY = """\
 You write a lightweight symbolic (rule-based) Python function for a data operator.
 
 Goal: handle EASY/DETERMINISTIC rows that don't need an ML model.
 The function receives a pandas DataFrame and must return a DataFrame with a
-"_symbolic_score" column (float, 0.0–1.0):
-  - 1.0 = this row can be handled symbolically (high confidence)
-  - 0.0 = this row needs ML model (uncertain, complex)
+"_symbolic_output" column:
+  - Set to a non-None value (e.g. True, a label, a string) for rows you can
+    CONFIDENTLY handle with simple rules (keyword matching, regex, numeric comparison).
+  - Set to None for rows that need the ML model (ambiguous, complex, uncertain).
 
 Rules:
 - Use ONLY pandas/numpy/re. No ML, no external libs.
 - Must be vectorized (no for loops, no apply with lambda).
 - Handle NaN/None safely.
-- Be CONSERVATIVE: only score 1.0 for rows you are very confident about.
+- Be CONSERVATIVE: only set output for rows you are VERY confident about.
   It's better to send uncertain rows to the ML model than to get them wrong.
-- The function also sets output columns when confident (score=1.0).
+- Also set the operator's output columns (e.g. label, score) for handled rows.
 
 Output format (EXACTLY 2 fenced blocks):
 
@@ -47,8 +48,42 @@ def symbolic_fn(df):
     import numpy as np
     import pandas as pd
     result = df.copy()
-    result["_symbolic_score"] = 0.0  # default: needs ML
-    # ... your logic ...
+    result["_symbolic_output"] = None  # default: needs ML
+    # ... your logic: set _symbolic_output to non-None for handled rows ...
+    return result
+```
+"""
+
+_SYSTEM_PROMPT_SCORE = """\
+You write a lightweight symbolic (rule-based) Python function for a data operator.
+
+Goal: compute a CHEAP HEURISTIC SCORE (0.0–1.0) that approximates what the ML model would produce.
+The function receives a pandas DataFrame and must return a DataFrame with a
+"_symbolic_score" column (float, 0.0–1.0).
+
+This score is a continuous value — e.g. word overlap ratio, Jaccard similarity,
+character n-gram overlap, normalized edit distance, etc.
+
+Rules:
+- Use ONLY pandas/numpy/re. No ML, no external libs.
+- Must be vectorized (no for loops, no apply with lambda).
+- Handle NaN/None safely.
+- The score should correlate with the ML model's output (higher = more similar/relevant).
+- Use cheap text heuristics: word overlap, set intersection, length ratio, etc.
+
+Output format (EXACTLY 2 fenced blocks):
+
+```text
+DESCRIPTION=<one-line description of the heuristic>
+```
+
+```python
+def symbolic_fn(df):
+    import numpy as np
+    import pandas as pd
+    result = df.copy()
+    result["_symbolic_score"] = 0.0  # default
+    # ... your heuristic score logic ...
     return result
 ```
 """
@@ -57,8 +92,9 @@ def symbolic_fn(df):
 class SymbolicStageFactory:
     """Synthesizes symbolic stage functions via LLM code generation."""
 
-    def __init__(self, lm: Any, max_retries: int = 3):
+    def __init__(self, lm: Any, mode: str = "binary", max_retries: int = 3):
         self._lm = lm
+        self._mode = mode  # "binary" or "score"
         self._max_retries = max_retries
 
     def synthesize(
@@ -86,9 +122,11 @@ class SymbolicStageFactory:
             "can confidently handle, 0.0 for rows that need the ML model."
         )
 
+        system_prompt = _SYSTEM_PROMPT_SCORE if self._mode == "score" else _SYSTEM_PROMPT_BINARY
+
         for attempt in range(self._max_retries):
             try:
-                raw = self._lm.complete(_SYSTEM_PROMPT, user_prompt)
+                raw = self._lm.complete(system_prompt, user_prompt)
                 fn = self._parse_and_verify(raw, sample_df)
                 if fn is not None:
                     logger.info(
@@ -131,17 +169,26 @@ class SymbolicStageFactory:
             result = fn(test_df)
             if not isinstance(result, pd.DataFrame):
                 return None
-            if "_symbolic_score" not in result.columns:
-                return None
-            scores = result["_symbolic_score"]
-            if scores.isna().any():
-                return None
-            if not ((scores >= 0.0) & (scores <= 1.0)).all():
-                return None
-            n_symbolic = int((scores > 0.5).sum())
-            logger.info(
-                "[SymbolicFactory] Verified: %d/%d rows handled symbolically",
-                n_symbolic, len(scores),
-            )
+
+            if self._mode == "score":
+                if "_symbolic_score" not in result.columns:
+                    return None
+                scores = result["_symbolic_score"]
+                if scores.isna().any():
+                    return None
+                if not ((scores >= 0.0) & (scores <= 1.0)).all():
+                    return None
+                logger.info(
+                    "[SymbolicFactory] Verified (score): mean=%.2f on %d rows",
+                    float(scores.mean()), len(scores),
+                )
+            else:  # binary
+                if "_symbolic_output" not in result.columns:
+                    return None
+                handled = result["_symbolic_output"].notna().sum()
+                logger.info(
+                    "[SymbolicFactory] Verified (binary): %d/%d rows handled",
+                    int(handled), len(result),
+                )
 
         return fn
