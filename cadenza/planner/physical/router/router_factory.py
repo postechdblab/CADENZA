@@ -129,15 +129,33 @@ SAFE STRING TEMPLATE (ONLY for declared text columns)
 
 IMAGE / NON-TEXT COLUMN RULE
 * For columns with dtype "image" or non-text payloads (PIL.Image, bytes, ndarray):
-  DO NOT use `.str` on those columns. Use only missingness/type-presence proxies.
+  DO NOT use `.str` on those columns.
+* Images are ALREADY loaded as PIL.Image objects in the DataFrame — you CAN and SHOULD
+  extract cheap metadata features directly:
+    from PIL import Image as PILImage
+    def _img_features(col):
+        widths, heights, brightness = [], [], []
+        for img in col:
+            if isinstance(img, PILImage.Image):
+                w, h = img.size
+                widths.append(w)
+                heights.append(h)
+                # Mean brightness: cheap (resize to 1x1)
+                try:
+                    brightness.append(img.resize((1,1)).getpixel((0,0))[0] / 255.0 if img.mode == 'RGB' else 0.5)
+                except Exception:
+                    brightness.append(0.5)
+            else:
+                widths.append(0); heights.append(0); brightness.append(0.5)
+        return widths, heights, brightness
+  Use: aspect ratio (w/h), normalized size (log(w*h)), brightness, mode (RGB vs grayscale).
+  These are O(1) per image — no pixel-level computation needed.
 * For TEXT columns that coexist with image columns: you CAN and SHOULD extract
   text features normally (length, complexity, etc.) using the SAFE STRING TEMPLATE.
-  The restriction applies ONLY to the image column itself, not to all columns.
-* If you need variance from image-only rows, use deterministic jitter from an ID column.
 
 Cost rule
-* Router features must be cheap: never fetch/load images (no network/disk IO).
-* Only use missingness/type-presence proxies for non-text columns.
+* Router features must be cheap: no network/disk IO, no model inference.
+* PIL Image metadata (.size, .mode, resize(1,1)) is cheap — use it.
 * Text columns are always cheap to process — use them freely.
 
 Output format (MUST be EXACTLY 3 fenced blocks; nothing else)
