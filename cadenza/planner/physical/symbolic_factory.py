@@ -138,7 +138,10 @@ class SymbolicStageFactory:
                 return None
             if not ((scores >= 0.0) & (scores <= 1.0)).all():
                 return None
-            # Must have some variance (not all 0 or all 1)
-            # Actually, all 0 is fine (conservative) — just verify it runs
+            n_symbolic = int((scores > 0.5).sum())
+            logger.info(
+                "[SymbolicFactory] Verified: %d/%d rows handled symbolically",
+                n_symbolic, len(scores),
+            )
 
         return fn
