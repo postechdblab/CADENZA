@@ -36,7 +36,8 @@ def _filter_plan() -> str:
             "version": "cadenza_plan_v1",
             "nodes": [
                 {"id": "n0", "op": "SCAN", "table": "docs"},
-                {"id": "n1", "op": "FILTER", "input": "n0", "where": "score > 0.5"},
+                {"id": "n1", "op": "FILTER", "input": "n0",
+                 "where": {"fn": "gt", "args": [{"col": "score"}, 0.5]}},
             ],
             "output": "n1",
         },

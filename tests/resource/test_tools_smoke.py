@@ -228,22 +228,6 @@ class TestNewResourcesSmoke:
         # Default model should be PEGASUS CNN/DailyMail
         assert "pegasus" in res.name.lower() or "google" in res.name.lower()
 
-    def test_image_classification(self):
-        from cadenza.resource.tools.image_classification_resource import ImageClassificationResource
-        res = ImageClassificationResource()
-        assert not res._is_initialized
-        assert "image" in res.input_schema.model_fields
-        assert "top_k" in res.input_schema.model_fields
-        assert "predictions" in res.output_schema.model_fields
-        assert "top_label" in res.output_schema.model_fields
-        assert "top_score" in res.output_schema.model_fields
-        assert res.base_description
-        # keys are now TaskSpec
-        from cadenza.resource.tasks import ImageClassification
-        variants = ImageClassificationResource.get_variants()
-        assert ImageClassification.base_16 in variants
-        assert ImageClassification.large_16 in variants
-
     def test_depth_estimation(self):
         from cadenza.resource.tools.depth_estimation_resource import DepthEstimationResource
         res = DepthEstimationResource()

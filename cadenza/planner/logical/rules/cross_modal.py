@@ -6,9 +6,9 @@ operator with a cheaper text proxy by inserting a modality conversion step.
 
   Apply_t_img(r) ≈ Apply_t_txt(Apply_c(r))
 
-  BEFORE:  ... → nA(CATALOG, name="OpImageCls", bind={"image": img_col})
-  AFTER:   ... → nC(CATALOG, name="OpImageCap", bind={"image": img_col})
-              → nA(CATALOG, name="OpTextCls",   bind={"input": "caption"})
+  BEFORE:  ... → nA(CATALOG, name="OpImageCls", params={"image": {"col": img_col}})
+  AFTER:   ... → nC(CATALOG, name="OpImageCap", params={"image": {"col": img_col}})
+              → nA(CATALOG, name="OpTextCls",   params={"input": {"col": "caption"}})
 
 Conversion operators used:
   - Image → Text:  OpImageCap (captioning, MAP)
@@ -115,7 +115,7 @@ class CrossModalProxyRule(TransformRule):
         orig = id_map[node_id]  # original non-text CATALOG node
         spec = _PROXY_TABLE[orig.name]
 
-        # Source column: from resolved params or legacy bind
+        # Source column: from resolved params
         resolved = orig.resolved_params()
         source_col = None
         for slot, expr in resolved.items():
@@ -123,7 +123,7 @@ class CrossModalProxyRule(TransformRule):
                 source_col = expr["col"]
                 break
         if source_col is None:
-            source_col = next(iter(orig.bind.values()), "image")
+            source_col = "image"
 
         # 1. Conversion node (e.g., OpImageCap: image → caption)
         conv_id = f"{node_id}_conv"

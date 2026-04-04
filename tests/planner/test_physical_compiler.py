@@ -234,7 +234,7 @@ def test_ppc_04_no_planning_lm_falls_back_to_random():
 # ── T-PPC-05 ──────────────────────────────────────────────────────────────────
 
 def test_ppc_05_same_op_multiple_nodes_router_synthesized_once():
-    """Two CATALOG nodes with identical (op_name, op_params) → router compiled once."""
+    """Two CATALOG nodes with identical op_name → router compiled once."""
     op = _make_op(n_routable=2)
     cat = _make_catalog("TwoStageOp", op)
     call_count = {"n": 0}
@@ -309,19 +309,19 @@ def test_ppc_09_router_cache_same_operator():
     plan_a = Plan(nodes=[
         ScanNode(id="s", table="t"),
         CatalogNode(id="c", name="TestOp", input="s", output_prefix="a_",
-                    op_params={"query": "hello"}),
+                    params={"query": "hello"}),
     ], output="c")
 
     plan_b = Plan(nodes=[
         ScanNode(id="s", table="t"),
         CatalogNode(id="c", name="TestOp", input="s", output_prefix="b_",
-                    op_params={"query": "world"}),
+                    params={"query": "world"}),
     ], output="c")
 
     pp_a = compiler.compile_plan(plan_a)
     pp_b = compiler.compile_plan(plan_b)
 
-    # Both should use the same cached router (keyed by op_name, not op_params)
+    # Both should use the same cached router (keyed by op_name, not params)
     assert pp_a.router_fns["c"] is pp_b.router_fns["c"]
     assert len(compiler._router_cache) == 1
 

@@ -22,8 +22,10 @@ def _plan(nodes_json, output):
 def _two_filter_plan():
     return _plan([
         {"id": "n0", "op": "SCAN", "table": "docs"},
-        {"id": "n1", "op": "FILTER", "input": "n0", "where": "score > 0.5"},
-        {"id": "n2", "op": "FILTER", "input": "n1", "where": "id != 'bad'"},
+        {"id": "n1", "op": "FILTER", "input": "n0",
+         "where": {"fn": "gt", "args": [{"col": "score"}, 0.5]}},
+        {"id": "n2", "op": "FILTER", "input": "n1",
+         "where": {"fn": "ne", "args": [{"col": "id"}, "bad"]}},
     ], "n2")
 
 
@@ -39,7 +41,8 @@ def test_ff02_not_applicable_when_upstream_is_not_filter():
     cat = CadenzaCatalog()
     plan = _plan([
         {"id": "n0", "op": "SCAN", "table": "docs"},
-        {"id": "n1", "op": "FILTER", "input": "n0", "where": "score > 0.5"},
+        {"id": "n1", "op": "FILTER", "input": "n0",
+         "where": {"fn": "gt", "args": [{"col": "score"}, 0.5]}},
     ], "n1")
     oracle = ColumnOracle(plan, _SCHEMAS, cat)
     rule = FilterFusionRule()
@@ -55,17 +58,18 @@ def test_ff03_apply_produces_single_filter_with_and_predicate():
     assert len(new_plan.nodes) == 2   # SCAN + merged FILTER
     merged = new_plan.to_id_map()["n2"]
     assert merged.op == "FILTER"
-    assert "score > 0.5" in merged.where
-    assert "id != 'bad'" in merged.where
-    assert "AND" in merged.where
+    assert merged.where["fn"] == "and"
+    assert len(merged.where["args"]) == 2
 
 
 def test_ff04_merged_node_keeps_downstream_id_all_refs_preserved():
     cat = CadenzaCatalog()
     plan = _plan([
         {"id": "n0", "op": "SCAN", "table": "docs"},
-        {"id": "n1", "op": "FILTER", "input": "n0", "where": "score > 0.5"},
-        {"id": "n2", "op": "FILTER", "input": "n1", "where": "id != 'bad'"},
+        {"id": "n1", "op": "FILTER", "input": "n0",
+         "where": {"fn": "gt", "args": [{"col": "score"}, 0.5]}},
+        {"id": "n2", "op": "FILTER", "input": "n1",
+         "where": {"fn": "ne", "args": [{"col": "id"}, "bad"]}},
         {"id": "n3", "op": "TOPK", "input": "n2",
          "by": [{"key": "score", "order": "DESC"}], "k": 5},
     ], "n3")

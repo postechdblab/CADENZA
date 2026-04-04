@@ -270,8 +270,3 @@ class TestFilterExprTree:
         )
         assert len(result) == 3
 
-    def test_legacy_string_still_works(self):
-        from cadenza.execution.exprs import _apply_filter
-        df = pd.DataFrame({"score": [0.1, 0.5, 0.9]})
-        result = _apply_filter(df, "score > 0.5", tune={})
-        assert len(result) == 1

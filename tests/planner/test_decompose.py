@@ -38,7 +38,7 @@ def _catalog_plan():
     return _plan([
         {"id": "n0", "op": "SCAN", "table": "docs"},
         {"id": "n1", "op": "CATALOG", "name": "OpExtract",
-         "input": "n0", "bind": {"input": "text"}},
+         "input": "n0", "params": {"input": {"col": "text"}}},
     ], "n1")
 
 

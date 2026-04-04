@@ -21,61 +21,53 @@ from cadenza.execution.validate import (
 
 class TestValidateFilterPredicate:
 
-    def test_simple_arithmetic_is_valid(self):
-        assert validate_filter_predicate("score > 0.5", set()) == []
+    def test_simple_comparison_valid(self):
+        where = {"fn": "gt", "args": [{"col": "score"}, 0.5]}
+        assert validate_filter_predicate(where, set()) == []
 
-    def test_compound_arithmetic_is_valid(self):
-        assert validate_filter_predicate("score >= 0.3 and score <= 0.9", set()) == []
+    def test_compound_and_valid(self):
+        where = {"fn": "and", "args": [
+            {"fn": "ge", "args": [{"col": "score"}, 0.3]},
+            {"fn": "le", "args": [{"col": "score"}, 0.9]},
+        ]}
+        assert validate_filter_predicate(where, set()) == []
 
-    def test_tunable_substitution_valid(self):
-        assert validate_filter_predicate("score > ${t}", {"t"}) == []
+    def test_tune_ref_valid(self):
+        where = {"fn": "gt", "args": [{"col": "score"}, {"tune": "t"}]}
+        assert validate_filter_predicate(where, {"t"}) == []
 
-    def test_tunable_missing_key_error(self):
-        errs = validate_filter_predicate("score > ${threshold}", set())
+    def test_tune_missing_key_error(self):
+        where = {"fn": "gt", "args": [{"col": "score"}, {"tune": "threshold"}]}
+        errs = validate_filter_predicate(where, set())
         assert len(errs) == 1
         assert "threshold" in errs[0]
 
-    def test_tunable_multiple_keys_one_missing(self):
-        errs = validate_filter_predicate("a > ${x} and b < ${y}", {"x"})
-        assert len(errs) == 1
-        assert "y" in errs[0]
+    def test_contains_valid(self):
+        where = {"fn": "contains", "args": [{"col": "text"}, "spam"]}
+        assert validate_filter_predicate(where, set()) == []
 
-    def test_single_fn_contains_valid(self):
-        assert validate_filter_predicate("contains(text, 'spam')", set()) == []
+    def test_is_null_valid(self):
+        where = {"fn": "is_null", "args": [{"col": "email"}]}
+        assert validate_filter_predicate(where, set()) == []
 
-    def test_single_fn_is_null_valid(self):
-        assert validate_filter_predicate("is_null(email)", set()) == []
+    def test_isin_valid(self):
+        where = {"fn": "isin", "args": [{"col": "label"}, ["a", "b"]]}
+        assert validate_filter_predicate(where, set()) == []
 
-    def test_single_fn_isin_valid(self):
-        assert validate_filter_predicate("isin(label, ['a','b'])", set()) == []
-
-    def test_single_fn_startswith_valid(self):
-        assert validate_filter_predicate("startswith(col, 'pre')", set()) == []
-
-    def test_single_fn_unsupported_raises(self):
-        errs = validate_filter_predicate("unknown_fn(col, 'x')", set())
+    def test_unsupported_fn_error(self):
+        where = {"fn": "unknown_fn", "args": [{"col": "col"}]}
+        errs = validate_filter_predicate(where, set())
         assert len(errs) == 1
         assert "unknown_fn" in errs[0]
 
-    def test_compound_fn_and_arithmetic_invalid(self):
-        errs = validate_filter_predicate("contains(text, 'spam') and score > 0.5", set())
-        assert len(errs) == 1
-        assert "AND/OR" in errs[0] or "and" in errs[0].lower()
-
-    def test_compound_two_fns_or_invalid(self):
-        errs = validate_filter_predicate("is_null(a) or is_null(b)", set())
-        assert len(errs) == 1
-
     def test_all_supported_filter_fns_pass(self):
         for fn in SUPPORTED_FILTER_FNS:
-            errs = validate_filter_predicate(f"{fn}(col, 'arg')", set())
+            where = {"fn": fn, "args": [{"col": "col"}, "arg"]}
+            errs = validate_filter_predicate(where, set())
             assert errs == [], f"{fn!r} should be valid but got: {errs}"
 
-    def test_empty_string_no_crash(self):
-        # Empty string: falls through to arithmetic path (pandas eval will fail
-        # at execution time, but validation itself should not raise)
-        errs = validate_filter_predicate("", set())
-        assert isinstance(errs, list)
+    def test_non_dict_returns_empty(self):
+        assert validate_filter_predicate(None, set()) == []
 
 
 # ── validate_map_fn ───────────────────────────────────────────────────────────

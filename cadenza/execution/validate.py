@@ -14,8 +14,7 @@ Exported:
 """
 from __future__ import annotations
 
-import re
-from typing import List, Set
+from typing import Any, List, Set
 
 from cadenza.execution.exprs import (
     SUPPORTED_AGG_TYPES,
@@ -24,68 +23,61 @@ from cadenza.execution.exprs import (
     SUPPORTED_MAP_FNS,
 )
 
-# ── Internal patterns (mirror exprs.py) ───────────────────────────────────────
-
-_TUNABLE_RE = re.compile(r"\$\{(\w+)\}")
-# Matches the WHOLE predicate string as one top-level function call: fn(...)
-_WHERE_FN_RE = re.compile(r"^(\w+)\s*\((.+)\)$", re.DOTALL)
-
 
 # ── Validation functions ───────────────────────────────────────────────────────
 
-def validate_filter_predicate(where: str, tune_keys: Set[str]) -> List[str]:
+def validate_filter_predicate(where: Any, tune_keys: Set[str]) -> List[str]:
     """
-    Validate a FILTER 'where' predicate string.
-
-    Checks:
-      1. All ${var} references exist in tune_keys.
-      2. If the predicate has AND/OR AND a function call → unsupported compound.
-      3. If the predicate is a single function call, the function is supported.
+    Validate a FILTER 'where' expression tree.
 
     Returns a list of error strings. Empty list = valid.
     """
     errors: List[str] = []
 
-    # Expression tree: skip legacy string validation
-    if not isinstance(where, str):
-        return errors
+    # Expression trees are validated at execution time by eval_expr.
+    # Static validation catches unsupported function names.
+    fns = _extract_expr_fns(where)
+    supported = SUPPORTED_FILTER_FNS | {"eq", "ne", "gt", "ge", "lt", "le", "and", "or", "not"}
+    for fn in fns:
+        if fn not in supported:
+            errors.append(
+                f"Unsupported FILTER function {fn!r}. "
+                f"Supported: {sorted(supported)}"
+            )
 
-    # 1. Check tunable references
-    for key in _TUNABLE_RE.findall(where):
+    # Check tune references
+    tune_refs = _extract_tune_refs(where)
+    for key in tune_refs:
         if key not in tune_keys:
             errors.append(
-                f"Undefined tunable ${{'{key}'}} — not found in tune dict "
+                f"Undefined tunable {key!r} — not found in tune dict "
                 f"(available: {sorted(tune_keys) or 'none'})"
             )
 
-    # Substitute tunables with a placeholder for structural analysis
-    where_sub = _TUNABLE_RE.sub("0", where).strip()
-
-    # 2. Check for unsupported compound: AND/OR present alongside a function call.
-    #    Pure arithmetic AND/OR (no function calls) is fine — pandas eval handles it.
-    has_and_or = bool(re.search(r"\b(and|or)\b", where_sub, re.IGNORECASE))
-    fn_calls = [f for f in re.findall(r"\b(\w+)\s*\(", where_sub)
-                if f in SUPPORTED_FILTER_FNS]
-    if has_and_or and fn_calls:
-        errors.append(
-            f"FILTER predicate mixes function call(s) {fn_calls} with AND/OR "
-            f"logic. This is UNSUPPORTED. "
-            f"Fix: split into two FILTER nodes, or precompute a boolean column "
-            f"in a MAP node and filter on that."
-        )
-        return errors
-
-    # 3. Check for a single top-level function call — validate the function name.
-    m = _WHERE_FN_RE.match(where_sub)
-    if m:
-        fn = m.group(1)
-        if fn not in SUPPORTED_FILTER_FNS:
-            errors.append(
-                f"Unsupported FILTER function {fn!r}. "
-                f"Supported: {sorted(SUPPORTED_FILTER_FNS)}"
-            )
-
     return errors
+
+
+def _extract_expr_fns(expr: Any) -> Set[str]:
+    """Extract all function names from an expression tree."""
+    fns: Set[str] = set()
+    if isinstance(expr, dict):
+        if "fn" in expr:
+            fns.add(expr["fn"])
+            for arg in expr.get("args", []):
+                fns |= _extract_expr_fns(arg)
+    return fns
+
+
+def _extract_tune_refs(expr: Any) -> Set[str]:
+    """Extract all tune variable references from an expression tree."""
+    refs: Set[str] = set()
+    if isinstance(expr, dict):
+        if "tune" in expr and len(expr) == 1:
+            refs.add(expr["tune"])
+        if "fn" in expr:
+            for arg in expr.get("args", []):
+                refs |= _extract_tune_refs(arg)
+    return refs
 
 
 def validate_map_fn(fn: str) -> List[str]:

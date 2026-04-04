@@ -4,9 +4,9 @@ planner/logical/rules/decompose.py
 DecomposableExtractionRule — insert FLAT_MAP(split_fixed) before a CATALOG
 operator that is marked decomposable=True.
 
-  BEFORE:  ... → nA(CATALOG, decomposable=True, bind={slot: col})
+  BEFORE:  ... → nA(CATALOG, decomposable=True, params={slot: {"col": col}})
   AFTER:   ... → nX(FLAT_MAP split_fixed col → "chunk")
-              → nA(CATALOG, bind={slot: "chunk"})
+              → nA(CATALOG, params={slot: {"col": "chunk"}})
 
 The rule:
   1. Identifies the primary input column (first bind value, or "text" as fallback).
@@ -59,9 +59,6 @@ class DecomposableExtractionRule(TransformRule):
             if isinstance(v, dict) and "col" in v:
                 primary_col = v["col"]
                 break
-        if primary_col == "text" and nc.bind:
-            primary_col = next(iter(nc.bind.values()), "text")
-
         flat_id = f"{nc.id}_flat"
 
         emit = FlatMapEmitFn(
@@ -81,8 +78,6 @@ class DecomposableExtractionRule(TransformRule):
         new_catalog = nc.model_copy(update={
             "input": flat_id,
             "params": new_params,
-            "bind": {},
-            "op_params": {},
         })
 
         # Insert FLAT_MAP before CATALOG in node list

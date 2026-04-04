@@ -26,6 +26,19 @@ pytest tests/baselines/ -v
 pytest tests/connectors/ -v
 ```
 
+## System Configuration
+
+`CadenzaConfig` (`cadenza/common/config.py`) is the top-level config, composed of:
+
+| Sub-config | Key fields | Purpose |
+|---|---|---|
+| `CommonConfig` | `log_path`, `oracle_model`, `sample_size`, `direct_exec_threshold/model` | Logging, oracle, direct-exec bypass |
+| `LogicalConfig` | `planning_model`, `b_log`, `b_ref` | LLM planner seed count / refine budget |
+| `PhysicalConfig` | `bo_n_trials`, `router_strategy` | BO trials, cascade router strategy |
+| `ExecutionConfig` | `batch_size` | Operator batch size |
+
+**`log_path`**: Set `common.log_path` to a directory path. Each pipeline run creates a timestamped subdirectory with `pipeline_report.txt` and `pipeline_report.json` containing full metrics (quality, cost, latency, LLM%, cascade breakdown, etc.).
+
 ## Current Milestone & Status
 See `PLAN.md` for the current milestone, task breakdown, and progress.
 

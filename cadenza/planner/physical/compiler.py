@@ -112,7 +112,7 @@ class PhysicalPlanCompiler:
             new_nodes.append(tuned_node)
 
             # Phase 1b: synthesize router_fn
-            router_fn = self._get_or_synthesize_router(node.name, node.op_params, op)
+            router_fn = self._get_or_synthesize_router(node.name, node.params, op)
             router_fns[node.id] = router_fn
 
         new_plan = plan.model_copy(update={"nodes": new_nodes})
@@ -121,11 +121,11 @@ class PhysicalPlanCompiler:
     # ── Router synthesis ──────────────────────────────────────────────────────
 
     def _get_or_synthesize_router(
-        self, op_name: str, op_params: Dict[str, Any], op: Any
+        self, op_name: str, params: Dict[str, Any], op: Any
     ) -> Callable:
         """Return cached or newly synthesized router_fn for this operator.
 
-        Cache key is op_name only (not op_params) because the router is based
+        Cache key is op_name only (not params) because the router is based
         on the operator's data contract (schema/stages), not the specific params.
         Thread-safe: uses a lock to prevent duplicate synthesis when compile_plans
         runs in parallel.

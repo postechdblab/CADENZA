@@ -3,13 +3,11 @@ planner/logical/rules/base.py
 ──────────────────────────────────
 TransformRule ABC + extract_col_refs() helper.
 
-extract_col_refs(predicate) strips string literals and returns all identifier
-tokens that are not expression keywords — these are the column names the
-predicate "reads" (Free variables).
+extract_col_refs(predicate) extracts column names from an expression tree —
+these are the column names the predicate "reads" (Free variables).
 """
 from __future__ import annotations
 
-import re
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, List
 
@@ -18,16 +16,6 @@ from cadenza.execution.oracle import ColumnOracle
 
 if TYPE_CHECKING:
     from cadenza.catalog.catalog import CadenzaCatalog
-
-
-# Keywords that appear in predicate strings but are NOT column names
-_EXPR_KEYWORDS = frozenset({
-    "and", "or", "not", "in", "is", "true", "false", "null", "none",
-    "contains", "not_contains", "isin", "not_isin",
-    "startswith", "endswith", "len", "lower", "upper", "strip",
-    "abs", "round", "if_else", "to_str", "to_int", "to_float",
-    "slice", "concat",
-})
 
 
 def _extract_col_refs_from_tree(expr) -> set:
@@ -44,23 +32,10 @@ def _extract_col_refs_from_tree(expr) -> set:
 
 
 def extract_col_refs(predicate) -> set:
-    """Return the set of column names referenced in a predicate.
-
-    Supports both expression tree (dict) and legacy string format.
-    """
-    # Expression tree
+    """Return the set of column names referenced in a predicate expression tree."""
     if isinstance(predicate, dict):
         return _extract_col_refs_from_tree(predicate)
-
-    if not isinstance(predicate, str):
-        return set()
-
-    # Legacy string path
-    cleaned = re.sub(r"'[^']*'", " ", predicate)
-    cleaned = re.sub(r'"[^"]*"', " ", cleaned)
-    cleaned = re.sub(r"\b\d+(\.\d+)?\b", " ", cleaned)
-    tokens = re.findall(r"\b[a-zA-Z_]\w*\b", cleaned)
-    return {t for t in tokens if t.lower() not in _EXPR_KEYWORDS}
+    return set()
 
 
 class TransformRule(ABC):

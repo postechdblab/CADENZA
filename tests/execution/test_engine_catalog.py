@@ -87,9 +87,9 @@ def test_catalog_flat_map_expands_rows(tiny_tables, rm):
     assert "op_out" in result.output.columns
 
 
-# ── T27: op_params passed to operator ─────────────────────────────────────────
+# ── T27: params passed to operator ───────────────────────────────────────────
 
-def test_catalog_op_params_passed(tiny_tables, rm):
+def test_catalog_params_passed(tiny_tables, rm):
     op = _MockMapOp()
     catalog = _make_catalog("MockOp", op)
     engine = CadenzaEngine(catalog=catalog, rm=rm)
@@ -100,7 +100,7 @@ def test_catalog_op_params_passed(tiny_tables, rm):
             id="n1",
             name="MockOp",
             input="n0",
-            op_params={"labels": ["pos", "neg"], "lang": "ko"},
+            params={"labels": ["pos", "neg"], "lang": "ko"},
             output_prefix="op_",
         ),
         output="n1",

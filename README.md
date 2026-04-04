@@ -63,160 +63,103 @@ export AZURE_OPENAI_API_VERSION="2024-12-01-preview"
 export CADENZA_AFLOW_DUMP_DIR="/tmp/cadenza_aflow_dumps"
 ```
 
-## Quickstart
-
-### Standalone
+## Usage
 
 ```python
 import pandas as pd
-from cadenza.catalog import CADENZA_CATALOG
 from cadenza.adapters.registry import ClientRegistry
 from cadenza.adapters.azure import AzureOpenAIChatAdapter, AzureOpenAIEmbeddingAdapter
 from cadenza.resource.resource_manager import ResourceManager
-from cadenza.common.config import CadenzaConfig, LogicalConfig
+from cadenza.catalog import CADENZA_CATALOG
 from cadenza.orchestrator import CadenzaOrchestrator
+from cadenza.common.config import CadenzaConfig, CommonConfig, LogicalConfig
+from cadenza.planner.physical.config import PhysicalConfig
 
-# 1. Register your LLM and embedding adapters
+# 1. Adapters + ResourceManager
 registry = ClientRegistry()
-registry.register_llm("gpt-4o-mini", AzureOpenAIChatAdapter(model="gpt-4o-mini", deployment="gpt-4o-mini"))
-registry.register_embedding("ada-002", AzureOpenAIEmbeddingAdapter(model="text-embedding-ada-002", deployment="ada-002"))
-
-# 2. Build the resource manager (bridges your adapters + auto-discovers local tools)
+llm = AzureOpenAIChatAdapter(model="gpt-4o-mini", deployment="gpt-4o-mini")
+registry.register_llm("gpt-4o-mini", llm)
+registry.register_embedding("ada-002", AzureOpenAIEmbeddingAdapter(
+    model="text-embedding-ada-002", deployment="ada-002",
+))
 rm = ResourceManager(registry=registry, auto_discover=True)
 
-# 3. Configure and create the orchestrator
+# 2. Config
 config = CadenzaConfig(
-    logical=LogicalConfig(planning_model=AzureOpenAIChatAdapter(model="gpt-4o-mini", deployment="gpt-4o-mini"))
+    common=CommonConfig(
+        oracle_model=llm,        # ground-truth synthesis for BO evaluation
+        log_path="./logs",       # pipeline reports saved here (None to disable)
+    ),
+    logical=LogicalConfig(
+        planning_model=llm,      # intent → execution plan
+        b_log=3,                 # candidate plan seeds
+    ),
+    physical=PhysicalConfig(
+        bo_n_trials=20,          # Bayesian optimisation trials
+    ),
 )
+
+# 3. Orchestrator
 orchestrator = CadenzaOrchestrator(catalog=CADENZA_CATALOG, config=config, rm=rm)
 
-# 4. Use the API
-df = pd.DataFrame({"review": ["Great product!", "Terrible, broke on day one.", "Works fine."]})
+# 4. Operations — each returns (result_df, stats_dict)
+df = pd.DataFrame({"review": ["Great product!", "Broke on day one.", "Works fine."]})
 
-filtered_df, stats = orchestrator.sem_filter("reviews that mention a defect or complaint", df)
-mapped_df, stats   = orchestrator.sem_map("classify sentiment as positive or negative", df, suffix="_sentiment")
-extract_df, stats  = orchestrator.sem_extract(df, input_cols=["review"], output_cols={"sentiment": "positive/negative", "topic": None})
-agg_df, stats      = orchestrator.sem_agg("Summarize all customer complaints", df, cols=["review"])
-topk_df, stats     = orchestrator.sem_topk("most negative review", df, k=1, cols=["review"])
+filtered, stats = orchestrator.sem_filter("reviews mentioning a defect", df)
+mapped, stats   = orchestrator.sem_map("classify sentiment", df, suffix="_sentiment")
+extracted, stats = orchestrator.sem_extract(df, input_cols=["review"],
+                       output_cols={"sentiment": "positive/negative", "topic": None})
+agg, stats      = orchestrator.sem_agg("Summarize complaints", df, cols=["review"])
+topk, stats     = orchestrator.sem_topk("most negative review", df, k=1, cols=["review"])
+
+products = pd.DataFrame({"name": ["Phone", "Laptop"], "desc": ["smartphone", "notebook"]})
+tickets  = pd.DataFrame({"issue": ["screen cracked", "battery dies fast"]})
+joined, stats = orchestrator.sem_join(products, tickets, "ticket is about the product",
+                    left_on_map={"desc": "description"}, right_on_map={"issue": "issue"})
 ```
 
-### With LOTUS (via Connector)
+### Pipeline Reports
+
+Set `log_path` to get full reports for every run:
+
+```
+logs/
+  20260404_153012_sem_filter/
+    pipeline_report.txt    # human-readable (quality, cost, latency, LLM%, cascade breakdown)
+    pipeline_report.json   # machine-readable
+    plan_seed_0.json       # generated execution plans
+```
+
+`stats["run_dir"]` points to the report directory.
+
+### With LOTUS
+
+Cadenza can transparently optimise LOTUS operations — no code changes needed.
 
 ```python
 from cadenza.connectors import LotusConnector
 
-# Install the connector — LOTUS sem_ops now route through Cadenza
 conn = LotusConnector()
 conn.install()
 
-# Use LOTUS normally — Cadenza optimises under the hood
-import lotus
-from lotus.models import LM
+df.sem_filter("The {review} mentions a defect or complaint")
+df.sem_map("Classify the sentiment of {review}", suffix="_sentiment")
 
-lotus.settings.configure(lm=LM(model="gpt-4o-mini"))
-
-df = pd.DataFrame({"review": ["Great product!", "Terrible, broke on day one.", "Works fine."]})
-filtered_df = df.sem_filter("The {review} mentions a defect or complaint")
-mapped_df   = df.sem_map("Classify the sentiment of {review} as positive or negative")
-extract_df  = df.sem_extract(["review"], {"sentiment": "positive/negative", "topic": None})
-agg_df      = df.sem_agg("Summarize the {review} entries")
-topk_df     = df.sem_topk("The {review} is most negative", K=1)
-
-# Restore original LOTUS behaviour
 conn.uninstall()
 ```
 
-## API
+## API Reference
 
-All six operations are methods on `CadenzaOrchestrator`. Each returns `(result_df, stats_dict)`.
+All operations are methods on `CadenzaOrchestrator`. Each returns `(result_df, stats_dict)`. All accept an optional `cadenza_config` for per-call config override and `cols` to restrict input columns.
 
-### `sem_filter`
-
-Keeps rows that satisfy a natural-language condition.
-
-```python
-filtered_df, stats = orchestrator.sem_filter(
-    instruction="rows where the customer is unhappy",
-    df=df,
-    cols=["review"],          # optional: restrict to these columns
-    cadenza_config=config,    # optional: per-call config override
-)
-```
-
-### `sem_map`
-
-Adds a new column to each row based on a natural-language transformation.
-
-```python
-mapped_df, stats = orchestrator.sem_map(
-    instruction="extract the product name mentioned in the review",
-    df=df,
-    suffix="_product",        # name of the output column
-    cols=["review"],
-    cadenza_config=config,
-)
-```
-
-### `sem_join`
-
-Joins two DataFrames on rows where a natural-language condition holds between them.
-
-```python
-joined_df, stats = orchestrator.sem_join(
-    l1=products_df,
-    l2=reviews_df,
-    instruction="the review is about the product",
-    left_on_map={"product_name": "product"},   # {original_col: projected_col}
-    right_on_map={"review_text": "review"},
-    cadenza_config=config,
-)
-# Overlapping column names get :left / :right suffixes automatically
-```
-
-### `sem_extract`
-
-Extracts structured fields from each row into new columns.
-
-```python
-extract_df, stats = orchestrator.sem_extract(
-    df=df,
-    input_cols=["review"],
-    output_cols={                       # {field_name: description_or_None}
-        "sentiment": "positive/negative/neutral",
-        "topic": None,
-    },
-    cadenza_config=config,
-)
-```
-
-### `sem_agg`
-
-Aggregates (reduces) all rows into a single summary. Supports `group_by` for per-group aggregation.
-
-```python
-agg_df, stats = orchestrator.sem_agg(
-    instruction="Summarize the main customer complaints",
-    df=df,
-    cols=["review"],
-    group_by=["category"],    # optional: one summary per group
-    suffix="_summary",        # output column name (default: "_output")
-    cadenza_config=config,
-)
-```
-
-### `sem_topk`
-
-Ranks rows by semantic relevance and returns the top K.
-
-```python
-topk_df, stats = orchestrator.sem_topk(
-    instruction="most helpful review for a buyer",
-    df=df,
-    k=5,
-    cols=["review"],
-    cadenza_config=config,
-)
-```
+| Operation | Purpose | Key params |
+|---|---|---|
+| `sem_filter(instruction, df)` | Keep rows matching a condition | `cols` |
+| `sem_map(instruction, df)` | Add a column per row | `suffix` |
+| `sem_join(l1, l2, instruction)` | Match rows across two DataFrames | `left_on_map`, `right_on_map` |
+| `sem_extract(df, input_cols, output_cols)` | Extract structured fields into new columns | `output_cols={name: desc}` |
+| `sem_agg(instruction, df)` | Reduce rows into a summary | `group_by`, `suffix` |
+| `sem_topk(instruction, df, k)` | Rank rows by relevance, return top K | `k` |
 
 ## Architecture
 
@@ -276,20 +219,26 @@ topk_df, stats = orchestrator.sem_topk(
 
 ### Multi-Stage Cascade Execution
 
-Each physical operator is a pipeline of **stages**, ordered from cheap/specialised to expensive/general:
+Each physical operator is a pipeline of **stages**, ordered from cheap to expensive:
 
 ```
-Row → [EnrichmentStage] → [ScoreStage₁ (NER)] → [ScoreStage₂ (Zero-Shot)] → [AlwaysStage (LLM)]
-           │                      │                        │                         │
-       Always runs         Accept if score ≥ θ₁     Accept if score ≥ θ₂      Final fallback
+Row → [SymbolicStage] → [ScoreStage (ML model)] → [AlwaysStage (LLM)]
+           │                      │                         │
+     LLM-generated code    Accept if score ≥ θ        Final fallback
+       (cost = 0)          (local ML model)          (most expensive)
 ```
 
-- **EnrichmentStage**: Always runs on all rows (e.g., language detection before translation)
-- **ScoreStage**: Cascadable; outputs quality score per row, accepts above threshold
-- **BinaryStage**: Cascadable; pass/fail gate
-- **AlwaysStage**: Never cascades; final fallback (typically LLM)
+**Stage types:**
 
-A data-aware **router** assigns rows to stages via percentile bucketing, and Bayesian Optimisation tunes the thresholds.
+| Stage | Behaviour | Example |
+|---|---|---|
+| **SymbolicStage** | LLM-generated Python code, verified on sample data before use. Cost = 0. | Regex/keyword filter for `sem_filter` |
+| **ScoreStage** | Local ML model scores each row; accepts above threshold θ (tuned by BO). | NLI, STS, Zero-Shot classification |
+| **BinaryStage** | Pass/fail gate (no threshold). | Exact-match filter |
+| **EnrichmentStage** | Always runs on all rows, adds columns for downstream stages. | Language detection |
+| **AlwaysStage** | Final fallback; never cascades. Typically an LLM call. | GPT-4o-mini |
+
+A data-aware **router** assigns rows to stages via percentile bucketing, and Bayesian Optimisation tunes the acceptance thresholds. The 3-stage cascade (symbolic → specialised → LLM) typically handles 80-90% of rows without LLM calls.
 
 ## Connectors
 
@@ -421,31 +370,34 @@ llm = RetryingLLMAdapter(llm, RetryPolicy(max_retries=3, backoff_factor=2.0))
 
 ## Configuration
 
-`CadenzaConfig` groups all tuning knobs. Each sub-config is independent.
+`CadenzaConfig` groups all tuning knobs. See [Usage](#usage) for a minimal example.
 
 ```python
-from cadenza.common.config import CadenzaConfig, LogicalConfig, CommonConfig
-from cadenza.planner.physical.config import PhysicalConfig
-
-config = CadenzaConfig(
+CadenzaConfig(
+    common=CommonConfig(
+        log_path="./logs",             # pipeline reports per run (None to disable)
+        oracle_model=llm,              # ground-truth synthesis for BO evaluation
+        sample_size=100,               # oracle sample size
+        direct_exec_threshold=50,      # rows <= this → skip optimisation, call LLM directly
+        direct_exec_model=llm,         # LLM for direct execution
+    ),
     logical=LogicalConfig(
-        planning_model=my_llm,   # LLM used to translate intent -> execution plan
-        b_log=3,                 # number of independent synthesis attempts
-        b_ref=2,                 # max refinement rounds per attempt
+        planning_model=llm,            # intent → execution plan
+        b_log=3,                       # independent plan seeds
+        b_ref=2,                       # max refinement rounds per seed
     ),
     physical=PhysicalConfig(
-        planning_lm=my_llm,      # LLM used for router synthesis (optional)
-        bo_n_trials=5,           # Bayesian optimization trials for physical planning
-        w_quality=1.0,           # BO objective weight for quality (default: 1.0)
-        w_cost=0.4,              # BO objective weight for cost (default: 0.4)
-        w_latency=0.3,           # BO objective weight for latency (default: 0.3)
-        quality_evaluator=None,  # (result_df, gt_df) -> float; auto-set by orchestrator
+        bo_n_trials=20,                # Bayesian optimisation trials
+        w_quality=1.0,                 # BO weight: quality
+        w_cost=0.4,                    # BO weight: cost
+        w_latency=0.3,                 # BO weight: latency
+        router_strategy="generative",  # "generative" (LLM-synthesised) or "random"
+        planning_lm=llm,              # LLM for router synthesis (optional)
+        enable_symbolic=False,         # enable symbolic (code-gen) cascade stage
+        quality_evaluator=None,        # auto-set by orchestrator
     ),
-    common=CommonConfig(
-        oracle_model=my_llm,       # LLM used to synthesise ground-truth validation data
-        direct_exec_threshold=50,  # rows <= this -> skip optimisation, call LLM directly
-        direct_exec_model=my_llm,  # LLM to use for direct execution
-        sample_size=100,
+    execution=ExecutionConfig(
+        batch_size=64,                 # operator batch size
     ),
 )
 ```

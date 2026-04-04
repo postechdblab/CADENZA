@@ -399,7 +399,7 @@ class CadenzaEngine:
     ) -> pd.DataFrame:
         in_df = buffers[node.input]
 
-        # Resolve unified params (handles both new params and legacy bind/op_params)
+        # Resolve unified params
         resolved = node.resolved_params()
 
         # Resolve ALL params into df columns — operators read everything from df.

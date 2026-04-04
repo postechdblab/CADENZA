@@ -159,8 +159,8 @@ def _image_plan():
     return _plan([
         {"id": "n0", "op": "SCAN", "table": "data"},
         {"id": "n1", "op": "CATALOG", "name": "OpImageCls",
-         "input": "n0", "bind": {"image": "img"},
-         "op_params": {"labels": ["cat", "dog"]}, "output_prefix": "cls_"},
+         "input": "n0", "params": {"image": {"col": "img"}, "labels": ["cat", "dog"]},
+         "output_prefix": "cls_"},
     ], "n1")
 
 
@@ -168,7 +168,7 @@ def _audio_plan():
     return _plan([
         {"id": "n0", "op": "SCAN", "table": "data"},
         {"id": "n1", "op": "CATALOG", "name": "OpAudioCls",
-         "input": "n0", "bind": {"audio": "audio_path"}, "output_prefix": "cls_"},
+         "input": "n0", "params": {"audio": {"col": "audio_path"}}, "output_prefix": "cls_"},
     ], "n1")
 
 
@@ -176,7 +176,7 @@ def _audio_senti_plan():
     return _plan([
         {"id": "n0", "op": "SCAN", "table": "data"},
         {"id": "n1", "op": "CATALOG", "name": "OpAudioSenti",
-         "input": "n0", "bind": {"audio": "audio_path"}, "output_prefix": "senti_"},
+         "input": "n0", "params": {"audio": {"col": "audio_path"}}, "output_prefix": "senti_"},
     ], "n1")
 
 
@@ -253,7 +253,7 @@ def test_cm05_not_applicable_for_text_op():
     plan = _plan([
         {"id": "n0", "op": "SCAN", "table": "data"},
         {"id": "n1", "op": "CATALOG", "name": "OpTextCls",
-         "input": "n0", "bind": {"input": "id"}, "output_prefix": "cls_"},
+         "input": "n0", "params": {"input": {"col": "id"}}, "output_prefix": "cls_"},
     ], "n1")
     oracle = ColumnOracle(plan, _SCHEMAS, cat)
     rule = CrossModalProxyRule()
@@ -289,9 +289,9 @@ def test_cm06_apply_inserts_conversion_and_proxy():
     assert proxy.input == "n1_conv"
 
 
-# ── T-CM-07: op_params carried over when proxy accepts them ──────────────────
+# ── T-CM-07: params carried over when proxy accepts them ─────────────────────
 
-def test_cm07_op_params_carried_over():
+def test_cm07_params_carried_over():
     cat = _cat_image()
     plan = _image_plan()  # OpImageCls with labels=["cat", "dog"]
     oracle = ColumnOracle(plan, _SCHEMAS, cat)
@@ -302,15 +302,15 @@ def test_cm07_op_params_carried_over():
     assert proxy.resolved_params().get("labels") == ["cat", "dog"]
 
 
-# ── T-CM-08: op_params NOT carried over when proxy doesn't accept them ───────
+# ── T-CM-08: params NOT carried over when proxy doesn't accept them ──────────
 
 def test_cm08_unknown_params_not_carried():
     cat = _cat_image()
     plan = _plan([
         {"id": "n0", "op": "SCAN", "table": "data"},
         {"id": "n1", "op": "CATALOG", "name": "OpImageCls",
-         "input": "n0", "bind": {"image": "img"},
-         "op_params": {"labels": ["a"], "unknown_param": 42}, "output_prefix": "cls_"},
+         "input": "n0", "params": {"image": {"col": "img"}, "labels": ["a"], "unknown_param": 42},
+         "output_prefix": "cls_"},
     ], "n1")
     oracle = ColumnOracle(plan, _SCHEMAS, cat)
     rule = CrossModalProxyRule()
@@ -364,8 +364,8 @@ def test_cm12_output_prefix_preserved():
     plan = _plan([
         {"id": "n0", "op": "SCAN", "table": "data"},
         {"id": "n1", "op": "CATALOG", "name": "OpImageCls",
-         "input": "n0", "bind": {"image": "img"},
-         "op_params": {"labels": ["a"]}, "output_prefix": "cls_"},
+         "input": "n0", "params": {"image": {"col": "img"}, "labels": ["a"]},
+         "output_prefix": "cls_"},
     ], "n1")
     oracle = ColumnOracle(plan, _SCHEMAS, cat)
     rule = CrossModalProxyRule()

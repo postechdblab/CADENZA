@@ -71,8 +71,5 @@ def test_dump_valid_json():
             data = json.load(f)
         assert "plan" in data
         assert "instruction" in data
-        # plan should not have bind/op_params (excluded from serialization)
         catalog_node = data["plan"]["nodes"][1]
         assert "params" in catalog_node
-        assert "bind" not in catalog_node
-        assert "op_params" not in catalog_node

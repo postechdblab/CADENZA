@@ -50,7 +50,6 @@ from cadenza.common.logical import (
 
 logger = logging.getLogger(__name__)
 
-_TUNABLE_RE = re.compile(r"\$\{(\w+)\}")
 
 
 # ── Spec dataclasses ───────────────────────────────────────────────────────────
@@ -359,92 +358,6 @@ def eval_expr(df: pd.DataFrame, expr: Expr, *, tune: dict | None = None) -> pd.S
 
 # ── FILTER ────────────────────────────────────────────────────────────────────
 
-def _substitute_tunables(where: str, tune: Dict[str, TuneSpec]) -> str:
-    def replacer(m: re.Match) -> str:
-        key = m.group(1)
-        if key not in tune:
-            raise ValueError(f"Undefined tunable ${{{key}}} in where={where!r}")
-        return repr(tune[key].effective())
-    return _TUNABLE_RE.sub(replacer, where)
-
-
-# Simple patterns: fn_name(col, arg)
-_WHERE_FN_RE = re.compile(r"^(\w+)\s*\((.+)\)$", re.DOTALL)
-
-
-def _try_where_fn(df: pd.DataFrame, where: str) -> pd.Series | None:
-    """Attempt to parse a single top-level function call in a WHERE predicate."""
-    m = _WHERE_FN_RE.match(where.strip())
-    if not m:
-        return None
-
-    fn = m.group(1)
-    raw = m.group(2).strip()
-
-    def _col(name: str) -> pd.Series:
-        name = name.strip().strip("'\"")
-        return df[name].astype(str) if name in df.columns else pd.Series([name] * len(df), index=df.index)
-
-    if fn in ("contains", "icontains", "not_contains", "startswith", "endswith", "regex_match"):
-        parts = raw.split(",", 1)
-        col_s = _col(parts[0])
-        pat = parts[1].strip().strip("'\"") if len(parts) > 1 else ""
-        if fn == "contains":
-            return col_s.str.contains(pat, regex=False)
-        if fn == "icontains":
-            return col_s.str.lower().str.contains(pat.lower(), regex=False)
-        if fn == "not_contains":
-            return ~col_s.str.contains(pat, regex=False)
-        if fn == "startswith":
-            return col_s.str.startswith(pat)
-        if fn == "endswith":
-            return col_s.str.endswith(pat)
-        if fn == "regex_match":
-            return col_s.str.match(pat)
-
-    if fn == "is_null":
-        col_name = raw.strip().strip("'\"")
-        return df[col_name].isna() if col_name in df.columns else pd.Series([True] * len(df), index=df.index)
-
-    if fn == "not_null":
-        col_name = raw.strip().strip("'\"")
-        return df[col_name].notna() if col_name in df.columns else pd.Series([False] * len(df), index=df.index)
-
-    if fn in ("isin", "not_isin"):
-        # isin(col, ['a', 'b', ...]) / not_isin(col, ['a', 'b', ...])
-        parts = raw.split(",", 1)
-        col_name = parts[0].strip().strip("'\"")
-        import json
-        try:
-            values = json.loads(parts[1].strip().replace("'", '"'))
-        except Exception:
-            values = []
-        mask = df[col_name].isin(values) if col_name in df.columns else pd.Series([False] * len(df), index=df.index)
-        return ~mask if fn == "not_isin" else mask
-
-    return None
-
-
-# Regex: match a single '=' that is NOT preceded or followed by another '=' or '!' or '<' or '>'
-_SINGLE_EQ_RE = re.compile(r"(?<![=!<>])=(?!=)")
-
-# Regex: match single- or double-quoted string literals (including escaped quotes)
-_STRING_LIT_RE = re.compile(r"""('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")""")
-
-
-def _normalize_eq(where: str) -> str:
-    """Convert SQL-style single '=' to pandas-compatible '=='.
-
-    Preserves string literals: ``label = 'a=b'`` becomes ``label == 'a=b'``
-    (the ``=`` inside quotes is NOT converted).
-    """
-    # Split into alternating [non-string, string, non-string, string, ...]
-    parts = _STRING_LIT_RE.split(where)
-    for i in range(0, len(parts), 2):  # only transform non-string parts
-        parts[i] = _SINGLE_EQ_RE.sub("==", parts[i])
-    return "".join(parts)
-
-
 def _apply_filter(
     df: pd.DataFrame,
     where: Any,
@@ -452,26 +365,15 @@ def _apply_filter(
     *,
     strict: bool = True,
 ) -> pd.DataFrame:
-    """Apply FILTER predicate. Supports both legacy string and expression tree.
+    """Apply FILTER predicate via expression tree.
 
-    Legacy string: "score > 0.5", "contains(text, 'spam')", "label == 'CAT'"
     Expression tree: {"fn": "gt", "args": [{"col": "score"}, 0.5]}
     """
     from cadenza.execution.result import ExecutionError
     try:
-        # Expression tree path (new)
-        if isinstance(where, (dict, ExprCall, ExprCol, ExprLit, ExprTune)):
-            tune_vals = {k: v.effective() for k, v in tune.items()} if tune else {}
-            mask = eval_expr(df, where, tune=tune_vals)
-            return df.loc[mask.astype(bool)].reset_index(drop=True)
-
-        # Legacy string path
-        where_sub = _substitute_tunables(str(where), tune)
-        where_sub = _normalize_eq(where_sub)
-        mask = _try_where_fn(df, where_sub)
-        if mask is None:
-            mask = df.eval(where_sub)
-        return df.loc[mask].reset_index(drop=True)
+        tune_vals = {k: v.effective() for k, v in tune.items()} if tune else {}
+        mask = eval_expr(df, where, tune=tune_vals)
+        return df.loc[mask.astype(bool)].reset_index(drop=True)
     except ExecutionError:
         raise
     except Exception as e:

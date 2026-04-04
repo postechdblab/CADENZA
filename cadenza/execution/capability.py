@@ -408,8 +408,8 @@ _CATALOG = NodeCapability(
     invalid_examples=[
         '{"name": "UnknownOp"}'
         "  -- INVALID: operator not registered in catalog.",
-        '{"bind": {"input": "nonexistent_col"}}'
-        "  -- INVALID: bind source column does not exist in upstream schema.",
+        '{"params": {"input": {"col": "nonexistent_col"}}}'
+        "  -- INVALID: source column does not exist in upstream schema.",
     ],
     validator_fn=None,
 )

@@ -176,8 +176,7 @@ class TestCatalogNode:
     def test_basic(self):
         n = CatalogNode(id="c0", name="OpTextCls", input="n0", output_prefix="cls_")
         assert n.op == "CATALOG"
-        assert n.bind == {}
-        assert n.op_params == {}
+        assert n.params == {}
         assert n.tune == {}
         assert n.output_prefix == "cls_"
 
@@ -186,13 +185,12 @@ class TestCatalogNode:
             id="c1",
             name="OpTextCls",
             input="n0",
-            bind={"input": "body"},
-            op_params={"labels": ["pos", "neg"]},
+            params={"input": {"col": "body"}, "labels": ["pos", "neg"]},
             tune={"router_p0": TuneSpec(default=0.0, range=(-5.0, 5.0), value=0.3)},
             output_prefix="cls_",
         )
-        assert n.bind == {"input": "body"}
-        assert n.op_params["labels"] == ["pos", "neg"]
+        assert n.params["input"] == {"col": "body"}
+        assert n.params["labels"] == ["pos", "neg"]
         assert n.tune["router_p0"].value == 0.3
         assert n.output_prefix == "cls_"
 
@@ -499,8 +497,7 @@ class TestPlan:
                     "op": "CATALOG",
                     "name": "OpTextCls",
                     "input": "n0",
-                    "bind": {"input": "body"},
-                    "op_params": {"labels": ["pos", "neg"]},
+                    "params": {"input": {"col": "body"}, "labels": ["pos", "neg"]},
                     "tune": {"router_p0": {"default": 0.0, "range": [-5.0, 5.0], "value": 0.3}},
                     "output_prefix": "cls_",
                 },
@@ -511,7 +508,7 @@ class TestPlan:
         assert p.output == "n1"
         catalog = p.to_id_map()["n1"]
         assert catalog.op == "CATALOG"
-        assert catalog.op_params["labels"] == ["pos", "neg"]
+        assert catalog.params["labels"] == ["pos", "neg"]
         assert catalog.tune["router_p0"].effective() == 0.3
 
     def test_complex_plan_with_join(self):

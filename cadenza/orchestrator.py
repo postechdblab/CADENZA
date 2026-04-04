@@ -1000,13 +1000,13 @@ class CadenzaOrchestrator:
                     f"{n.op}({n.name})" if hasattr(n, "name") and n.op == "CATALOG" else n.op
                     for n in plan.nodes
                 )
-                op_params = {}
+                catalog_params = {}
                 for n in plan.nodes:
-                    if n.op == "CATALOG" and n.op_params:
-                        op_params = n.op_params
+                    if n.op == "CATALOG" and n.params:
+                        catalog_params = n.params
                 lp_record.seeds.append(SeedAttempt(
                     seed_idx=i, phases=["draft → valid"],
-                    final_plan_summary=ops, op_params=op_params, success=True,
+                    final_plan_summary=ops, params=catalog_params, success=True,
                 ))
             report.record_logical_planning(lp_record)
 

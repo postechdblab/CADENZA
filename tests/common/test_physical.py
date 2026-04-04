@@ -2,9 +2,9 @@
 Tests for common/physical.py (M9-0).
 
 Covers build_catalog_params():
-- op_params only
+- literal params only
 - tune only (logical: uses default; physical: uses value)
-- op_params + tune combined
+- literal params + tune combined
 - key conflict raises ValueError
 - meta keys always present
 """
@@ -28,9 +28,9 @@ class TestBuildCatalogParams:
         assert params["__node_id__"] == "c0"
         assert params["__op_name__"] == "OpTextCls"
 
-    def test_op_params_are_included(self):
-        n = _node(op_params={"labels": ["pos", "neg"], "threshold": 0.3})
-        params = build_catalog_params(n)
+    def test_literal_params_are_included(self):
+        n = _node(params={"labels": ["pos", "neg"], "threshold": 0.3})
+        params = build_catalog_params(n, literal_params={"labels": ["pos", "neg"], "threshold": 0.3})
         assert params["labels"] == ["pos", "neg"]
         assert params["threshold"] == 0.3
 
@@ -49,12 +49,12 @@ class TestBuildCatalogParams:
         params = build_catalog_params(n)
         assert params["alpha"] == 0.0
 
-    def test_combined_op_params_and_tune(self):
+    def test_combined_literal_params_and_tune(self):
         n = _node(
-            op_params={"labels": ["a", "b"]},
+            params={"labels": ["a", "b"]},
             tune={"router_p0": TuneSpec(default=0.0, range=(-5.0, 5.0), value=0.3)},
         )
-        params = build_catalog_params(n)
+        params = build_catalog_params(n, literal_params={"labels": ["a", "b"]})
         assert params["labels"] == ["a", "b"]
         assert params["router_p0"] == 0.3
         assert params["__node_id__"] == "c0"
@@ -62,11 +62,11 @@ class TestBuildCatalogParams:
 
     def test_key_conflict_raises_value_error(self):
         n = _node(
-            op_params={"router_p0": 999},
+            params={"router_p0": 999},
             tune={"router_p0": TuneSpec(default=0.0, range=(-5.0, 5.0))},
         )
         with pytest.raises(ValueError, match="router_p0"):
-            build_catalog_params(n)
+            build_catalog_params(n, literal_params={"router_p0": 999})
 
     def test_multiple_tune_params(self):
         n = _node(
@@ -79,10 +79,9 @@ class TestBuildCatalogParams:
         assert params["alpha"] == 0.7
         assert params["beta"] == 1.0  # default
 
-    def test_meta_keys_not_overridden_by_op_params(self):
-        # __node_id__ and __op_name__ are added last and should reflect the node
-        n = _node(op_params={"some_key": "val"})
-        params = build_catalog_params(n)
+    def test_meta_keys_not_overridden_by_params(self):
+        n = _node(params={"some_key": "val"})
+        params = build_catalog_params(n, literal_params={"some_key": "val"})
         assert params["__node_id__"] == "c0"
         assert params["__op_name__"] == "OpTextCls"
 

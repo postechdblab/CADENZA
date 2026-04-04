@@ -48,7 +48,7 @@ class SeedAttempt:
     seed_idx: int = 0
     phases: List[str] = field(default_factory=list)  # ["draft → valid"] or ["draft → ERR", "reflexion", "refine-1 → valid"]
     final_plan_summary: str = ""  # "SCAN → CATALOG(OpTextRelevance) → FILTER"
-    op_params: Dict[str, Any] = field(default_factory=dict)
+    params: Dict[str, Any] = field(default_factory=dict)
     success: bool = False
 
 
@@ -333,8 +333,8 @@ class PipelineReport:
                 lines.append(f"  Seed {s.seed_idx} ({phases_str}):")
                 if s.final_plan_summary:
                     lines.append(f"    {s.final_plan_summary}")
-                if s.op_params:
-                    for k, v in s.op_params.items():
+                if s.params:
+                    for k, v in s.params.items():
                         lines.append(f"    {k}: {v}")
                 lines.append("")
             lines.append(f"  Plans produced : {lp.n_produced}/{lp.b_log}")

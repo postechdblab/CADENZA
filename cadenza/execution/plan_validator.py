@@ -16,7 +16,6 @@ Exported:
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Set
 
@@ -27,19 +26,6 @@ from cadenza.execution.oracle import ColumnOracle
 
 
 # ── Helper: extract column references from FILTER where clause ────────────────
-
-# Tunable placeholder regex
-_TUNABLE_RE = re.compile(r"\$\{\w+\}")
-# Matches fn(args) patterns
-_FN_CALL_RE = re.compile(r"^(\w+)\s*\((.+)\)$", re.DOTALL)
-# Identifiers in expressions (after removing strings and function calls)
-_IDENT_RE = re.compile(r"\b([a-zA-Z_]\w*)\b")
-# Keywords that should not be treated as column names
-_KEYWORDS = frozenset({
-    "and", "or", "not", "in", "is", "True", "False", "None",
-    "true", "false", "null", "nan",
-})
-
 
 def _extract_expr_tree_columns(expr: Any) -> Set[str]:
     """Extract column names from an expression tree (dict/nested)."""
@@ -54,44 +40,11 @@ def _extract_expr_tree_columns(expr: Any) -> Set[str]:
     return set()
 
 
-def _extract_filter_columns(where: Any, available: Set[str]) -> Set[str]:
-    """Best-effort extraction of column names referenced in a FILTER where clause.
-
-    Supports both expression tree (dict) and legacy string format.
-    """
-    # Expression tree path
+def _extract_filter_columns(where: Any) -> Set[str]:
+    """Extract column names referenced in a FILTER where expression tree."""
     if isinstance(where, dict):
         return _extract_expr_tree_columns(where)
-
-    if not isinstance(where, str):
-        return set()
-
-    # Legacy string path
-    # Remove tunable placeholders
-    s = _TUNABLE_RE.sub("0", where)
-
-    # Check if it's a function call like contains(col, 'value')
-    fn_match = _FN_CALL_RE.match(s.strip())
-    if fn_match:
-        raw_args = fn_match.group(2)
-        # First arg is typically the column name
-        parts = raw_args.split(",", 1)
-        col = parts[0].strip().strip("'\"")
-        if _IDENT_RE.match(col) and col not in _KEYWORDS:
-            return {col}
-        return set()
-
-    # Remove string literals to avoid matching words inside strings
-    s = re.sub(r"'[^']*'", "", s)
-    s = re.sub(r'"[^"]*"', "", s)
-
-    # Extract identifiers that appear next to comparison operators
-    # This catches patterns like: col == 'val', col > 5, col != x
-    comp_cols = set(re.findall(r"\b([a-zA-Z_]\w*)\b\s*(?:[=!<>]=?|==)", s))
-    comp_cols |= set(re.findall(r"(?:[=!<>]=?|==)\s*\b([a-zA-Z_]\w*)\b", s))
-    comp_cols -= _KEYWORDS
-
-    return comp_cols
+    return set()
 
 
 # ── ValidationError ───────────────────────────────────────────────────────────
@@ -166,7 +119,7 @@ class PlanValidator:
 
             if op == "FILTER":
                 # Best-effort column reference check for where clause
-                filter_cols = _extract_filter_columns(node.where, before_set)
+                filter_cols = _extract_filter_columns(node.where)
                 for col in filter_cols:
                     if col not in before_set:
                         errors.append(_col_err(col, before))
@@ -214,19 +167,11 @@ class PlanValidator:
                             f"and downstream nodes must reference the prefixed names."
                         ),
                     ))
-                # Check column references in params/bind exist in upstream schema
+                # Check column references in params exist in upstream schema
                 resolved = node.resolved_params()
                 for slot, expr in resolved.items():
                     if isinstance(expr, dict) and "col" in expr and len(expr) == 1:
                         src_col = expr["col"]
-                        if src_col not in before_set:
-                            errors.append(_col_err(src_col, before))
-                    elif isinstance(expr, str) and not node.params:
-                        # Legacy: bare string in bind is a column ref
-                        pass  # already handled by node.bind iteration
-                # Legacy bind fallback
-                if not node.params:
-                    for _slot, src_col in node.bind.items():
                         if src_col not in before_set:
                             errors.append(_col_err(src_col, before))
 
@@ -272,23 +217,11 @@ class PlanValidator:
                 ))
                 continue
 
-            # Legacy bind check — only when using old-style bind field
-            if not node.params:
-                for slot in node.bind:
-                    if slot not in logical_op.bindings:
-                        errors.append(ValidationError(
-                            stage=3, node_id=node.id,
-                            error_code="INVALID_BIND_SLOT",
-                            detail=f"Bind slot {slot!r} is not declared in operator "
-                                   f"{node.name!r} bindings {sorted(logical_op.bindings)}.",
-                        ))
-
             # Validate const_params constraints
             from cadenza.common.params import StringListParamSpec
             resolved = node.resolved_params()
             for pname, pspec in logical_op.const_params.items():
-                # Get value from resolved params (handles both new and legacy)
-                val = resolved.get(pname, node.op_params.get(pname, []))
+                val = resolved.get(pname, [])
                 if isinstance(pspec, StringListParamSpec) and pspec.min_items is not None:
                     if isinstance(val, list) and len(val) < pspec.min_items:
                         errors.append(ValidationError(

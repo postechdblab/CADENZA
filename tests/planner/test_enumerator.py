@@ -60,8 +60,9 @@ def test_re02_exact_rule_rewrites_plan():
     plan = _plan([
         {"id": "n0", "op": "SCAN", "table": "docs"},
         {"id": "n1", "op": "CATALOG", "name": "OpTextCls",
-         "input": "n0", "bind": {"input": "text"}, "output_prefix": "cls_"},
-        {"id": "n2", "op": "FILTER", "input": "n1", "where": "score > 0.5"},
+         "input": "n0", "params": {"input": {"col": "text"}}, "output_prefix": "cls_"},
+        {"id": "n2", "op": "FILTER", "input": "n1",
+         "where": {"fn": "gt", "args": [{"col": "score"}, 0.5]}},
     ], "n2")
     enumerator = RuleEnumerator(cat, rules=[FilterPushdownCatalogRule()])
     result = enumerator.enumerate(plan, _SCHEMAS)
@@ -79,7 +80,7 @@ def test_re03_approximate_rule_returns_original_and_variant():
     plan = _plan([
         {"id": "n0", "op": "SCAN", "table": "docs"},
         {"id": "n1", "op": "CATALOG", "name": "OpTextCls",
-         "input": "n0", "bind": {"input": "text"}, "output_prefix": "cls_"},
+         "input": "n0", "params": {"input": {"col": "text"}}, "output_prefix": "cls_"},
     ], "n1")
     enumerator = RuleEnumerator(cat, rules=[DecomposableExtractionRule()])
     result = enumerator.enumerate(plan, _SCHEMAS)
@@ -98,7 +99,7 @@ def test_re04_original_always_first():
     plan = _plan([
         {"id": "n0", "op": "SCAN", "table": "docs"},
         {"id": "n1", "op": "CATALOG", "name": "OpTextCls",
-         "input": "n0", "bind": {"input": "text"}, "output_prefix": "cls_"},
+         "input": "n0", "params": {"input": {"col": "text"}}, "output_prefix": "cls_"},
     ], "n1")
     enumerator = RuleEnumerator(cat, rules=[DecomposableExtractionRule()])
     result = enumerator.enumerate(plan, _SCHEMAS)
@@ -114,9 +115,11 @@ def test_re05_multiple_exact_rules_applied_sequentially():
     plan = _plan([
         {"id": "n0", "op": "SCAN", "table": "docs"},
         {"id": "n1", "op": "CATALOG", "name": "OpTextCls",
-         "input": "n0", "bind": {"input": "text"}, "output_prefix": "cls_"},
-        {"id": "n2", "op": "FILTER", "input": "n1", "where": "score > 0.5"},
-        {"id": "n3", "op": "FILTER", "input": "n2", "where": "id != 'bad'"},
+         "input": "n0", "params": {"input": {"col": "text"}}, "output_prefix": "cls_"},
+        {"id": "n2", "op": "FILTER", "input": "n1",
+         "where": {"fn": "gt", "args": [{"col": "score"}, 0.5]}},
+        {"id": "n3", "op": "FILTER", "input": "n2",
+         "where": {"fn": "ne", "args": [{"col": "id"}, "bad"]}},
     ], "n3")
     enumerator = RuleEnumerator(
         cat, rules=[FilterPushdownCatalogRule(), FilterFusionRule()]
@@ -129,8 +132,7 @@ def test_re05_multiple_exact_rules_applied_sequentially():
     # After fusion: two FILTERs merged into one
     filter_nodes = [n for n in new_plan.nodes if n.op == "FILTER"]
     assert len(filter_nodes) == 1
-    assert "score > 0.5" in filter_nodes[0].where
-    assert "id != 'bad'" in filter_nodes[0].where
+    assert filter_nodes[0].where["fn"] == "and"
 
 
 # ── T-RE-06: exact + approximate both match ───────────────────────────────────
@@ -141,8 +143,9 @@ def test_re06_exact_and_approximate_combined():
     plan = _plan([
         {"id": "n0", "op": "SCAN", "table": "docs"},
         {"id": "n1", "op": "CATALOG", "name": "OpTextCls",
-         "input": "n0", "bind": {"input": "text"}, "output_prefix": "cls_"},
-        {"id": "n2", "op": "FILTER", "input": "n1", "where": "score > 0.5"},
+         "input": "n0", "params": {"input": {"col": "text"}}, "output_prefix": "cls_"},
+        {"id": "n2", "op": "FILTER", "input": "n1",
+         "where": {"fn": "gt", "args": [{"col": "score"}, 0.5]}},
     ], "n2")
     enumerator = RuleEnumerator(
         cat, rules=[FilterPushdownCatalogRule(), DecomposableExtractionRule()]

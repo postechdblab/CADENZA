@@ -11,7 +11,7 @@ Key design:
 - CatalogNode always has op="CATALOG".
 - FilterNode uses `where` (predicate string).
 - JoinOn uses `cmp` (not `op`, avoids naming clash).
-- bind / op_params / tune replace bindings / const_params / tunable_param_values.
+- tune replaces tunable_param_values.
 """
 from __future__ import annotations
 
@@ -174,7 +174,7 @@ class ProjectNode(NodeBase):
 class FilterNode(NodeBase):
     op: Literal["FILTER"] = "FILTER"
     input: str
-    where: Any  # str (legacy pandas eval) or expression tree (dict/ExprCall)
+    where: Any  # expression tree (dict/ExprCall)
     tune: Dict[str, TuneSpec] = Field(default_factory=dict)
 
 
@@ -264,30 +264,17 @@ class CatalogNode(NodeBase):
                   {"fn": ...} for function calls, literals for constants.
     tune        : BO-tunable parameters   (how to optimize the operator)
     output_prefix: prefix applied to new columns produced by the operator
-
-    Legacy fields (bind, op_params) are still accepted for backward compatibility
-    but will be removed. If params is provided, bind/op_params are ignored.
     """
     op: Literal["CATALOG"] = "CATALOG"
     name: str
     input: str
     params: Dict[str, Any] = Field(default_factory=dict)
-    # Legacy fields — kept for backward compat during migration
-    bind: Dict[str, str] = Field(default_factory=dict, exclude=True)
-    op_params: Dict[str, Any] = Field(default_factory=dict, exclude=True)
     tune: Dict[str, TuneSpec] = Field(default_factory=dict)
     output_prefix: Optional[str] = None
 
     def resolved_params(self) -> Dict[str, Any]:
-        """Return unified params, merging legacy bind/op_params if needed."""
-        if self.params:
-            return self.params
-        # Legacy: convert bind to {"col": "X"} + merge op_params as literals
-        merged: Dict[str, Any] = {}
-        for slot, col in self.bind.items():
-            merged[slot] = {"col": col}
-        merged.update(self.op_params)
-        return merged
+        """Return unified params."""
+        return self.params
 
 
 # ── Node union (discriminated by `op`) ────────────────────────────────────────

@@ -63,13 +63,13 @@ class CommutativeReorderingRule(TransformRule):
             node_free = {
                 v["col"] for v in node_resolved.values()
                 if isinstance(v, dict) and "col" in v
-            } or set(node.bind.values())
+            }
             # Free(upstream) = columns read by upstream's params (column refs only)
             up_resolved = upstream.resolved_params()
             up_free = {
                 v["col"] for v in up_resolved.values()
                 if isinstance(v, dict) and "col" in v
-            } or set(upstream.bind.values())
+            }
 
             # Commutative condition:
             # Free(node) ∩ Attr(upstream) = ∅ AND Free(upstream) ∩ Attr(node) = ∅

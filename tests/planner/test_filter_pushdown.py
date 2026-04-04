@@ -47,18 +47,18 @@ _SCHEMAS = {"docs": ["id", "text", "score"]}
 
 # ── T-FPC: FilterPushdownCatalogRule ─────────────────────────────────────────
 
-def _catalog_then_filter_plan(filter_where: str):
+def _catalog_then_filter_plan(filter_where):
     return _plan([
         {"id": "n0", "op": "SCAN", "table": "docs"},
         {"id": "n1", "op": "CATALOG", "name": "OpTextCls",
-         "input": "n0", "bind": {"input": "text"}, "output_prefix": "cls_"},
+         "input": "n0", "params": {"input": {"col": "text"}}, "output_prefix": "cls_"},
         {"id": "n2", "op": "FILTER", "input": "n1", "where": filter_where},
     ], "n2")
 
 
 def test_fpc01_applicable_when_filter_uses_pre_catalog_col():
     cat = _cat_with_cls()
-    plan = _catalog_then_filter_plan("score > 0.5")
+    plan = _catalog_then_filter_plan({"fn": "gt", "args": [{"col": "score"}, 0.5]})
     oracle = ColumnOracle(plan, _SCHEMAS, cat)
     rule = FilterPushdownCatalogRule()
     assert "n2" in rule.applicable_nodes(plan, oracle, cat)
@@ -66,7 +66,7 @@ def test_fpc01_applicable_when_filter_uses_pre_catalog_col():
 
 def test_fpc02_not_applicable_when_filter_uses_catalog_col():
     cat = _cat_with_cls()
-    plan = _catalog_then_filter_plan("cls_label == 'positive'")
+    plan = _catalog_then_filter_plan({"fn": "eq", "args": [{"col": "cls_label"}, "positive"]})
     oracle = ColumnOracle(plan, _SCHEMAS, cat)
     rule = FilterPushdownCatalogRule()
     assert rule.applicable_nodes(plan, oracle, cat) == []
@@ -76,7 +76,8 @@ def test_fpc03_not_applicable_when_upstream_is_not_catalog():
     cat = _cat_with_cls()
     plan = _plan([
         {"id": "n0", "op": "SCAN", "table": "docs"},
-        {"id": "n1", "op": "FILTER", "input": "n0", "where": "score > 0.5"},
+        {"id": "n1", "op": "FILTER", "input": "n0",
+         "where": {"fn": "gt", "args": [{"col": "score"}, 0.5]}},
     ], "n1")
     oracle = ColumnOracle(plan, _SCHEMAS, cat)
     rule = FilterPushdownCatalogRule()
@@ -85,7 +86,7 @@ def test_fpc03_not_applicable_when_upstream_is_not_catalog():
 
 def test_fpc04_apply_swaps_order_and_plan_validates():
     cat = _cat_with_cls()
-    plan = _catalog_then_filter_plan("score > 0.5")
+    plan = _catalog_then_filter_plan({"fn": "gt", "args": [{"col": "score"}, 0.5]})
     oracle = ColumnOracle(plan, _SCHEMAS, cat)
     rule = FilterPushdownCatalogRule()
     new_plan = rule.apply(plan, "n2", cat, oracle)
@@ -102,8 +103,9 @@ def test_fpc05_downstream_references_preserved():
     plan = _plan([
         {"id": "n0", "op": "SCAN", "table": "docs"},
         {"id": "n1", "op": "CATALOG", "name": "OpTextCls",
-         "input": "n0", "bind": {"input": "text"}, "output_prefix": "cls_"},
-        {"id": "n2", "op": "FILTER", "input": "n1", "where": "score > 0.5"},
+         "input": "n0", "params": {"input": {"col": "text"}}, "output_prefix": "cls_"},
+        {"id": "n2", "op": "FILTER", "input": "n1",
+         "where": {"fn": "gt", "args": [{"col": "score"}, 0.5]}},
         {"id": "n3", "op": "TOPK", "input": "n2",
          "by": [{"key": "score", "order": "DESC"}], "k": 5},
     ], "n3")
@@ -117,7 +119,7 @@ def test_fpc05_downstream_references_preserved():
 
 # ── T-FPM: FilterPushdownMapRule ──────────────────────────────────────────────
 
-def _map_then_filter_plan(map_adds: dict, filter_where: str):
+def _map_then_filter_plan(map_adds: dict, filter_where):
     return _plan([
         {"id": "n0", "op": "SCAN", "table": "docs"},
         {"id": "n1", "op": "MAP", "input": "n0", "adds": map_adds},
@@ -127,8 +129,10 @@ def _map_then_filter_plan(map_adds: dict, filter_where: str):
 
 def test_fpm01_applicable_when_filter_uses_pre_map_col():
     cat = CadenzaCatalog()
-    plan = _map_then_filter_plan({"word_count": {"fn": "len", "args": ["text"]}},
-                                  "score > 0.5")
+    plan = _map_then_filter_plan(
+        {"word_count": {"fn": "len", "args": ["text"]}},
+        {"fn": "gt", "args": [{"col": "score"}, 0.5]},
+    )
     oracle = ColumnOracle(plan, _SCHEMAS, cat)
     rule = FilterPushdownMapRule()
     assert "n2" in rule.applicable_nodes(plan, oracle, cat)
@@ -136,8 +140,10 @@ def test_fpm01_applicable_when_filter_uses_pre_map_col():
 
 def test_fpm02_not_applicable_when_filter_uses_map_added_col():
     cat = CadenzaCatalog()
-    plan = _map_then_filter_plan({"word_count": {"fn": "len", "args": ["text"]}},
-                                  "word_count > 100")
+    plan = _map_then_filter_plan(
+        {"word_count": {"fn": "len", "args": ["text"]}},
+        {"fn": "gt", "args": [{"col": "word_count"}, 100]},
+    )
     oracle = ColumnOracle(plan, _SCHEMAS, cat)
     rule = FilterPushdownMapRule()
     assert rule.applicable_nodes(plan, oracle, cat) == []
@@ -145,8 +151,10 @@ def test_fpm02_not_applicable_when_filter_uses_map_added_col():
 
 def test_fpm03_apply_swaps_order_and_plan_validates():
     cat = CadenzaCatalog()
-    plan = _map_then_filter_plan({"word_count": {"fn": "len", "args": ["text"]}},
-                                  "score > 0.5")
+    plan = _map_then_filter_plan(
+        {"word_count": {"fn": "len", "args": ["text"]}},
+        {"fn": "gt", "args": [{"col": "score"}, 0.5]},
+    )
     oracle = ColumnOracle(plan, _SCHEMAS, cat)
     rule = FilterPushdownMapRule()
     new_plan = rule.apply(plan, "n2", cat, oracle)
@@ -162,7 +170,7 @@ def test_fpm03_apply_swaps_order_and_plan_validates():
 _JOIN_SCHEMAS = {"docs": ["id", "text", "score"], "meta": ["id", "tag"]}
 
 
-def _join_then_filter_plan(how: str, filter_where: str):
+def _join_then_filter_plan(how: str, filter_where):
     return _plan([
         {"id": "n0", "op": "SCAN", "table": "docs"},
         {"id": "n1", "op": "SCAN", "table": "meta"},
@@ -174,7 +182,7 @@ def _join_then_filter_plan(how: str, filter_where: str):
 
 def test_fpj01_applicable_inner_join_left_cols():
     cat = CadenzaCatalog()
-    plan = _join_then_filter_plan("INNER", "score > 0.5")
+    plan = _join_then_filter_plan("INNER", {"fn": "gt", "args": [{"col": "score"}, 0.5]})
     oracle = ColumnOracle(plan, _JOIN_SCHEMAS, cat)
     rule = FilterPushdownJoinRule()
     assert "n3" in rule.applicable_nodes(plan, oracle, cat)
@@ -182,7 +190,7 @@ def test_fpj01_applicable_inner_join_left_cols():
 
 def test_fpj02_applicable_inner_join_right_cols():
     cat = CadenzaCatalog()
-    plan = _join_then_filter_plan("INNER", "tag == 'important'")
+    plan = _join_then_filter_plan("INNER", {"fn": "eq", "args": [{"col": "tag"}, "important"]})
     oracle = ColumnOracle(plan, _JOIN_SCHEMAS, cat)
     rule = FilterPushdownJoinRule()
     assert "n3" in rule.applicable_nodes(plan, oracle, cat)
@@ -190,7 +198,10 @@ def test_fpj02_applicable_inner_join_right_cols():
 
 def test_fpj03_not_applicable_when_filter_spans_both_sides():
     cat = CadenzaCatalog()
-    plan = _join_then_filter_plan("INNER", "score > 0.5 and tag == 'important'")
+    plan = _join_then_filter_plan("INNER", {"fn": "and", "args": [
+        {"fn": "gt", "args": [{"col": "score"}, 0.5]},
+        {"fn": "eq", "args": [{"col": "tag"}, "important"]},
+    ]})
     oracle = ColumnOracle(plan, _JOIN_SCHEMAS, cat)
     rule = FilterPushdownJoinRule()
     assert rule.applicable_nodes(plan, oracle, cat) == []
@@ -198,7 +209,7 @@ def test_fpj03_not_applicable_when_filter_spans_both_sides():
 
 def test_fpj04_applicable_left_join_filter_on_left():
     cat = CadenzaCatalog()
-    plan = _join_then_filter_plan("LEFT", "score > 0.5")
+    plan = _join_then_filter_plan("LEFT", {"fn": "gt", "args": [{"col": "score"}, 0.5]})
     oracle = ColumnOracle(plan, _JOIN_SCHEMAS, cat)
     rule = FilterPushdownJoinRule()
     assert "n3" in rule.applicable_nodes(plan, oracle, cat)
@@ -206,7 +217,7 @@ def test_fpj04_applicable_left_join_filter_on_left():
 
 def test_fpj05_not_applicable_left_join_filter_on_right():
     cat = CadenzaCatalog()
-    plan = _join_then_filter_plan("LEFT", "tag == 'important'")
+    plan = _join_then_filter_plan("LEFT", {"fn": "eq", "args": [{"col": "tag"}, "important"]})
     oracle = ColumnOracle(plan, _JOIN_SCHEMAS, cat)
     rule = FilterPushdownJoinRule()
     assert rule.applicable_nodes(plan, oracle, cat) == []
@@ -214,7 +225,7 @@ def test_fpj05_not_applicable_left_join_filter_on_right():
 
 def test_fpj06_apply_moves_filter_before_join_input():
     cat = CadenzaCatalog()
-    plan = _join_then_filter_plan("INNER", "score > 0.5")
+    plan = _join_then_filter_plan("INNER", {"fn": "gt", "args": [{"col": "score"}, 0.5]})
     oracle = ColumnOracle(plan, _JOIN_SCHEMAS, cat)
     rule = FilterPushdownJoinRule()
     new_plan = rule.apply(plan, "n3", cat, oracle)

@@ -55,7 +55,8 @@ BUILTIN_EXAMPLES: list[ExamplePlan] = [
             "version": "cadenza_plan_v1",
             "nodes": [
                 {"id": "n0", "op": "SCAN", "table": "docs"},
-                {"id": "n1", "op": "FILTER", "input": "n0", "where": "score > 0.5"},
+                {"id": "n1", "op": "FILTER", "input": "n0",
+                 "where": {"fn": "gt", "args": [{"col": "score"}, 0.5]}},
                 {"id": "n2", "op": "TOPK", "input": "n1",
                  "by": [{"key": "score", "order": "DESC"}], "k": 5}
             ],
@@ -71,10 +72,10 @@ BUILTIN_EXAMPLES: list[ExamplePlan] = [
             "nodes": [
                 {"id": "n0", "op": "SCAN", "table": "docs"},
                 {"id": "n1", "op": "CATALOG", "name": "OpTextCls", "input": "n0",
-                 "bind": {"input": "text"}, "op_params": {"labels": ["positive", "negative"]},
+                 "params": {"input": {"col": "text"}, "labels": ["positive", "negative"]},
                  "output_prefix": "cls_"},
                 {"id": "n2", "op": "FILTER", "input": "n1",
-                 "where": "contains(cls_label, 'positive')"}
+                 "where": {"fn": "contains", "args": [{"col": "cls_label"}, "positive"]}}
             ],
             "output": "n2"
         }"""),

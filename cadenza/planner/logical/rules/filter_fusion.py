@@ -3,7 +3,7 @@ planner/logical/rules/filter_fusion.py
 ───────────────────────────────────────────
 FilterFusionRule — merge two consecutive FILTER nodes into one.
 
-  FILTER(pred_A) → FILTER(pred_B)  ==>  FILTER((pred_A) AND (pred_B))
+  FILTER(pred_A) → FILTER(pred_B)  ==>  FILTER(AND(pred_A, pred_B))
 
 The merged node keeps the downstream (second) FILTER's id so that all
 downstream references remain valid. The upstream (first) FILTER is removed.
@@ -46,7 +46,7 @@ class FilterFusionRule(TransformRule):
         merged = FilterNode(
             id=b.id,
             input=a.input,
-            where=f"({a.where}) AND ({b.where})",
+            where={"fn": "and", "args": [a.where, b.where]},
             tune=b.tune,
         )
 
