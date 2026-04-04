@@ -51,6 +51,10 @@ class PhysicalPlanCompiler:
         self.executor = executor or ThreadPoolExecutor(max_workers=config.max_workers)
         self._router_cache: Dict[str, Callable] = {}
         self._router_lock = threading.Lock()
+        self._symbolic_cache: Dict[str, Any] = {}
+        self._symbolic_lock = threading.Lock()
+        self.instruction: Optional[str] = None
+        self.sample_df: Optional[Any] = None
 
     # ── Public API ────────────────────────────────────────────────────────────
 
@@ -87,6 +91,10 @@ class PhysicalPlanCompiler:
                 )
                 new_nodes.append(node)
                 continue
+
+            # Phase 1a-pre: synthesize symbolic stage if enabled
+            if self.config.enable_symbolic and self.config.planning_lm is not None:
+                self._maybe_add_symbolic_stage(node.name, op)
 
             # Phase 1a: populate node.tune from op.param_space
             new_tune = dict(node.tune)
@@ -197,3 +205,43 @@ class PhysicalPlanCompiler:
             lines.append(f"  {out.name}: {out.dtype}")
 
         return "\n".join(lines)
+
+    # ── Symbolic stage synthesis ─────────────────────────────────────────────
+
+    def _maybe_add_symbolic_stage(self, op_name: str, op: Any) -> None:
+        """Synthesize and prepend a symbolic stage to the operator if possible."""
+        from cadenza.catalog.physical_operator import ScoreStage, FnBackend
+
+        # Skip if operator already has a symbolic stage
+        if any(s.role == "symbolic" for s in op.stages):
+            return
+
+        # Cache key includes instruction since symbolic logic is instruction-dependent
+        cache_key = f"{op_name}::{self.instruction or ''}"
+        with self._symbolic_lock:
+            if cache_key in self._symbolic_cache:
+                fn = self._symbolic_cache[cache_key]
+            else:
+                from cadenza.planner.physical.symbolic_factory import SymbolicStageFactory
+                factory = SymbolicStageFactory(lm=self.config.planning_lm)
+                data_contract = self._build_data_contract(op_name)
+                fn = factory.synthesize(
+                    instruction=self.instruction or "",
+                    data_contract=data_contract,
+                    sample_df=self.sample_df,
+                )
+                self._symbolic_cache[cache_key] = fn
+
+        if fn is None:
+            return
+
+        symbolic_stage = ScoreStage(
+            role="symbolic",
+            backend=FnBackend(fn=fn),
+            score_col="_symbolic_score",
+        )
+        # Prepend symbolic stage before existing stages
+        op.stages.insert(0, symbolic_stage)
+        # Rebuild param_space to include new stage's cascade_t
+        from cadenza.catalog.physical_operator import build_param_space
+        op.param_space = build_param_space(op.stages)

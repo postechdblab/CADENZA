@@ -1077,6 +1077,12 @@ class CadenzaOrchestrator:
         t0 = time.perf_counter()
         val_df = validation_data if validation_data is not None else pd.DataFrame()
         gt_df = ground_truth_data if ground_truth_data is not None else pd.DataFrame()
+        # Pass instruction and sample to compiler for symbolic stage synthesis
+        self.physical_planner.compiler.instruction = instruction
+        self.physical_planner.compiler.sample_df = df.head(3) if not df.empty else None
+        # Enable symbolic stage synthesis when planning LM is available
+        if config.physical.planning_lm is not None:
+            config.physical.enable_symbolic = True
         physical_plan = self.physical_planner.plan(
             candidates=candidates,
             validation_data=val_df,
