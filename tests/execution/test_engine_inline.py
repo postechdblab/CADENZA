@@ -100,7 +100,8 @@ def test_project_keep_and_rename(engine, tiny_tables):
 def test_filter_simple_where(engine, tiny_tables):
     plan = _plan(
         ScanNode(id="n0", table="docs"),
-        FilterNode(id="n1", input="n0", where="score > 0.5"),
+        FilterNode(id="n1", input="n0",
+                   where={"fn": "gt", "args": [{"col": "score"}, 0.5]}),
         output="n1",
     )
     result = engine.execute(plan, tiny_tables)
@@ -115,7 +116,7 @@ def test_filter_tunable_where(engine, tiny_tables):
         FilterNode(
             id="n1",
             input="n0",
-            where="score > ${t}",
+            where={"fn": "gt", "args": [{"col": "score"}, {"tune": "t"}]},
             tune={"t": TuneSpec(default=0.5, range=(0.0, 1.0), value=0.7)},
         ),
         output="n1",
@@ -127,9 +128,11 @@ def test_filter_tunable_where(engine, tiny_tables):
 # ── T6: FILTER strict raises ──────────────────────────────────────────────────
 
 def test_filter_strict_raises(engine, tiny_tables):
+    # regex_match with invalid regex pattern causes runtime error
     plan = _plan(
         ScanNode(id="n0", table="docs"),
-        FilterNode(id="n1", input="n0", where="INVALID SYNTAX @@@"),
+        FilterNode(id="n1", input="n0",
+                   where={"fn": "regex_match", "args": [{"col": "text"}, "[invalid"]}),
         output="n1",
     )
     with pytest.raises(ExecutionError):
@@ -141,7 +144,8 @@ def test_filter_strict_raises(engine, tiny_tables):
 def test_filter_lenient_returns_empty(lenient_engine, tiny_tables):
     plan = _plan(
         ScanNode(id="n0", table="docs"),
-        FilterNode(id="n1", input="n0", where="INVALID SYNTAX @@@"),
+        FilterNode(id="n1", input="n0",
+                   where={"fn": "regex_match", "args": [{"col": "text"}, "[invalid"]}),
         output="n1",
     )
     result = lenient_engine.execute(plan, tiny_tables)

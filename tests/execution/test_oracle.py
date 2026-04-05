@@ -74,7 +74,7 @@ class TestSchemaAfter:
         assert cols == ["score"]
 
     def test_filter_preserves_schema(self):
-        node = FilterNode(id="n1", input="n0", where="score > 0.5")
+        node = FilterNode(id="n1", input="n0", where={"fn": "gt", "args": [{"col": "score"}, 0.5]})
         cols = schema_after(node, ["id", "text", "score"], _EMPTY_CAT, _TABLE_SCHEMAS)
         assert cols == ["id", "text", "score"]
 
@@ -176,7 +176,7 @@ class TestBuildLineage:
     def test_scan_filter(self):
         plan = _plan(
             ScanNode(id="n0", table="docs"),
-            FilterNode(id="n1", input="n0", where="score > 0.5"),
+            FilterNode(id="n1", input="n0", where={"fn": "gt", "args": [{"col": "score"}, 0.5]}),
             output="n1",
         )
         lineage = build_lineage(plan, _TABLE_SCHEMAS, _EMPTY_CAT)
@@ -273,7 +273,7 @@ class TestColumnOracle:
     def _make_oracle(self):
         plan = _plan(
             ScanNode(id="s", table="docs"),
-            FilterNode(id="f", input="s", where="score > 0.5"),
+            FilterNode(id="f", input="s", where={"fn": "gt", "args": [{"col": "score"}, 0.5]}),
             MapNode(id="m", input="f", adds={"low": ExprCall(fn="lower", args=["text"])}),
             output="m",
         )

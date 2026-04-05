@@ -82,6 +82,7 @@ def live_config(llm_adapter, planning_adapter) -> CadenzaConfig:
             direct_exec_model=llm_adapter,
             oracle_model=planning_adapter,
             sample_size=20,
+            log_path="/tmp/cadenza_live_reports",
         ),
         logical=LogicalConfig(
             planning_model=planning_adapter,
@@ -331,21 +332,49 @@ def test_live_sem_map_sentiment_quality(orchestrator):
 
 # ── T-E2E-LIVE-03: sem_extract (always direct LLM) ──────────────────────────
 
-def test_live_sem_extract(orchestrator):
-    """sem_extract always uses direct LLM — verify structured output."""
+def test_live_sem_extract(orchestrator, live_config):
+    """Full pipeline: sem_extract via planning + cascade on 20 rows.
+
+    Report is saved to log_path (configured in live_config) with full metrics:
+    quality, cost, latency, LLM%, cascade breakdown.
+    """
     result, stats = orchestrator.sem_extract(
-        PRODUCTS,
-        input_cols=["description"],
+        REVIEWS,
+        input_cols=["text"],
         output_cols={
-            "target_audience": "who is this product for",
-            "key_feature": "the most notable feature",
+            "sentiment": ["positive", "negative"],
+            "topic": ["battery", "camera", "design", "screen", "general"],
         },
+        cadenza_config=live_config,
     )
-    assert "target_audience" in result.columns
-    assert "key_feature" in result.columns
-    assert len(result) == len(PRODUCTS)
-    non_null = result["key_feature"].dropna()
-    assert len(non_null) >= 2, f"Too many null extractions: {result['key_feature'].tolist()}"
+    assert "sentiment" in result.columns
+    assert "topic" in result.columns
+    assert len(result) == len(REVIEWS)
+
+    # Should go through full pipeline (per-field sem_map)
+    assert "direct_exec" not in stats
+    assert "fields" in stats
+
+    # ── Quality: sentiment ──
+    neg_ids = {1, 2, 3, 4, 5, 6, 7}
+    pos_ids = {11, 12, 13, 14, 15, 16, 17, 18, 19, 20}
+    sentiments = dict(zip(result["id"], result["sentiment"].str.lower()))
+    neg_correct = sum(1 for i in neg_ids if "neg" in sentiments.get(i, ""))
+    pos_correct = sum(1 for i in pos_ids if "pos" in sentiments.get(i, ""))
+    assert neg_correct >= 5, f"Expected >=5 negative for IDs 1-7, got {neg_correct}"
+    assert pos_correct >= 7, f"Expected >=7 positive for IDs 11-20, got {pos_correct}"
+
+    # ── Quality: topic ──
+    topics = dict(zip(result["id"], result["topic"].str.lower()))
+    battery_correct = sum(
+        1 for i in {1, 2, 3, 4, 5}
+        if any(kw in topics.get(i, "") for kw in ("battery", "power", "charge"))
+    )
+    assert battery_correct >= 3, f"Expected >=3 battery topics for IDs 1-5, got {battery_correct}"
+
+    # ── Completeness ──
+    non_null = result["sentiment"].dropna()
+    assert len(non_null) >= 15, f"Too many null sentiments: {len(non_null)}/20"
 
 
 # ── T-E2E-LIVE-04: sem_agg (always direct LLM) ─────────────────────────────

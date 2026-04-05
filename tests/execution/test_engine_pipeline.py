@@ -54,7 +54,8 @@ def test_pipeline_scan_catalog_filter_project(tiny_tables, rm):
     plan = _plan(
         ScanNode(id="n0", table="docs"),
         CatalogNode(id="n1", name="MockOp", input="n0", output_prefix="op_"),
-        FilterNode(id="n2", input="n1", where="score > 0.5"),
+        FilterNode(id="n2", input="n1",
+                   where={"fn": "gt", "args": [{"col": "score"}, 0.5]}),
         ProjectNode(id="n3", input="n2", keep=["id", "op_out"]),
         output="n3",
     )
@@ -136,7 +137,8 @@ def test_pipeline_union_then_filter():
             },
             all=True,
         ),
-        FilterNode(id="f", input="u", where="score > 0.5"),
+        FilterNode(id="f", input="u",
+                   where={"fn": "gt", "args": [{"col": "score"}, 0.5]}),
         output="f",
     )
     result = engine.execute(plan, {"t1": t1, "t2": t2})
@@ -173,8 +175,10 @@ def test_pipeline_strict_filter_propagates_error(tiny_tables):
 
     plan = _plan(
         ScanNode(id="n0", table="docs"),
-        FilterNode(id="n1", input="n0", where="score > 0.5"),
-        FilterNode(id="n2", input="n1", where="COMPLETELY INVALID @@@"),
+        FilterNode(id="n1", input="n0",
+                   where={"fn": "gt", "args": [{"col": "score"}, 0.5]}),
+        FilterNode(id="n2", input="n1",
+                   where={"fn": "regex_match", "args": [{"col": "text"}, "[invalid"]}),
         LimitNode(id="n3", input="n2", n=1),
         output="n3",
     )

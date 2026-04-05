@@ -21,7 +21,7 @@ def _make_plan():
             params={"input": {"col": "text"}, "query": "battery"},
             output_prefix="rel_",
         ),
-        FilterNode(id="n2", input="n1", where="rel_relevant == True"),
+        FilterNode(id="n2", input="n1", where={"fn": "eq", "args": [{"col": "rel_relevant"}, True]}),
     ], output="n2")
 
 

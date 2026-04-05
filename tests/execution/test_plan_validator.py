@@ -220,12 +220,12 @@ class TestStage2Columns:
         errs = _validator().validate(plan, _SCHEMAS)
         assert any("ghost" in e.detail for e in errs)
 
-    def test_catalog_bind_source_missing(self):
+    def test_catalog_params_source_missing(self):
         cat = _catalog_with_logical("Op", {"input": "string"})
         plan = _plan(
             ScanNode(id="s", table="docs"),
             CatalogNode(id="c", name="Op", input="s",
-                        bind={"input": "ghost"}, output_prefix="op_"),
+                        params={"input": {"col": "ghost"}}, output_prefix="op_"),
             output="c",
         )
         errs = PlanValidator(cat).validate(plan, _SCHEMAS)
@@ -236,7 +236,7 @@ class TestStage2Columns:
         plan = _plan(
             ScanNode(id="s", table="docs"),
             CatalogNode(id="c", name="Op", input="s",
-                        bind={"input": "text"}),
+                        params={"input": {"col": "text"}}),
             output="c",
         )
         errs = PlanValidator(cat).validate(plan, _SCHEMAS)
@@ -285,24 +285,12 @@ class TestStage3Catalog:
         plan = _plan(
             ScanNode(id="s", table="docs"),
             CatalogNode(id="c", name="MyOp", input="s",
-                        bind={"input": "text"}, output_prefix="op_"),
+                        params={"input": {"col": "text"}}, output_prefix="op_"),
             output="c",
         )
         errs = PlanValidator(cat).validate(plan, _SCHEMAS)
-        # stage 3 should be clean (stage 2 bind col "text" exists)
+        # stage 3 should be clean (stage 2 col "text" exists)
         assert all(e.stage != 3 for e in errs)
-
-    def test_invalid_bind_slot(self):
-        cat = _catalog_with_logical("MyOp", {"input": "string"})
-        plan = _plan(
-            ScanNode(id="s", table="docs"),
-            CatalogNode(id="c", name="MyOp", input="s",
-                        bind={"wrong_slot": "text"}, output_prefix="op_"),
-            output="c",
-        )
-        errs = PlanValidator(cat).validate(plan, _SCHEMAS)
-        assert any(e.error_code == "INVALID_BIND_SLOT" for e in errs)
-        assert any("wrong_slot" in e.detail for e in errs)
 
     def test_no_catalog_nodes_passes(self):
         plan = _plan(
@@ -333,7 +321,10 @@ class TestStage4Capability:
         plan = _plan(
             ScanNode(id="s", table="docs"),
             FilterNode(id="f", input="s",
-                       where="contains(text, 'spam') and score > 0.5"),
+                       where={"fn": "xor", "args": [
+                           {"fn": "contains", "args": [{"col": "text"}, "spam"]},
+                           {"fn": "gt", "args": [{"col": "score"}, 0.5]},
+                       ]}),
             output="f",
         )
         errs = _validator().validate(plan, _SCHEMAS)
@@ -344,7 +335,7 @@ class TestStage4Capability:
     def test_filter_valid_arithmetic(self):
         plan = _plan(
             ScanNode(id="s", table="docs"),
-            FilterNode(id="f", input="s", where="score > 0.5"),
+            FilterNode(id="f", input="s", where={"fn": "gt", "args": [{"col": "score"}, 0.5]}),
             output="f",
         )
         assert _validator().validate(plan, _SCHEMAS) == []
@@ -352,7 +343,7 @@ class TestStage4Capability:
     def test_filter_unknown_fn(self):
         plan = _plan(
             ScanNode(id="s", table="docs"),
-            FilterNode(id="f", input="s", where="unknown_fn(text, 'x')"),
+            FilterNode(id="f", input="s", where={"fn": "unknown_fn", "args": [{"col": "text"}, "x"]}),
             output="f",
         )
         errs = _validator().validate(plan, _SCHEMAS)
@@ -431,7 +422,10 @@ class TestStage4Capability:
         plan = _plan(
             ScanNode(id="s", table="docs"),
             FilterNode(id="f", input="s",
-                       where="contains(text, 'x') and score > 0.5"),
+                       where={"fn": "xor", "args": [
+                           {"fn": "contains", "args": [{"col": "text"}, "x"]},
+                           {"fn": "gt", "args": [{"col": "score"}, 0.5]},
+                       ]}),
             output="f",
         )
         errs = _validator().validate(plan, _SCHEMAS)
@@ -459,7 +453,10 @@ class TestEngineIntegration:
         plan = _plan(
             ScanNode(id="s", table="docs"),
             FilterNode(id="f", input="s",
-                       where="contains(text, 'x') and score > 0.5"),
+                       where={"fn": "xor", "args": [
+                           {"fn": "contains", "args": [{"col": "text"}, "x"]},
+                           {"fn": "gt", "args": [{"col": "score"}, 0.5]},
+                       ]}),
             output="f",
         )
         from cadenza.execution.result import ExecutionError
@@ -470,7 +467,7 @@ class TestEngineIntegration:
         engine = CadenzaEngine(catalog=_EMPTY_CAT, rm=None)
         plan = _plan(
             ScanNode(id="s", table="docs"),
-            FilterNode(id="f", input="s", where="score > 0.5"),
+            FilterNode(id="f", input="s", where={"fn": "gt", "args": [{"col": "score"}, 0.5]}),
             ProjectNode(id="p", input="f", keep=["id", "score"]),
             output="p",
         )

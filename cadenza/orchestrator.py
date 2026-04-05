@@ -36,6 +36,7 @@ from cadenza.common.logical import Plan
 from cadenza.common.physical import PhysicalPlan
 from cadenza.evaluator.evaluators import (
     EmptyGroundTruthPenaltyEvaluator,
+    GenerationAccuracyEvaluator,
     GenerationTokenF1Evaluator,
     RetrievalF1Evaluator,
 )
@@ -189,6 +190,25 @@ class CadenzaOrchestrator:
             return False
         return len(df) <= threshold
 
+    def _save_report(
+        self,
+        report: PipelineReport,
+        operation_type: str,
+        config: Optional[CadenzaConfig] = None,
+    ) -> Optional[str]:
+        """Save pipeline report to log_path if configured. Returns run_dir or None."""
+        cfg = config or self.config
+        log_path = cfg.common.log_path
+        if not log_path:
+            return None
+        import os
+        ts = time.strftime("%Y%m%d_%H%M%S")
+        run_dir = os.path.join(log_path, f"{ts}_{operation_type}")
+        os.makedirs(run_dir, exist_ok=True)
+        report.save(os.path.join(run_dir, "pipeline_report.txt"), fmt="text")
+        report.save(os.path.join(run_dir, "pipeline_report.json"), fmt="json")
+        return run_dir
+
     def _direct_filter(
         self,
         instruction: str,
@@ -262,10 +282,18 @@ class CadenzaOrchestrator:
         # Direct execution path: bypass optimization for small inputs
         if self._should_use_direct_exec(df, config):
             direct_model = config.common.direct_exec_model
+            t0 = time.perf_counter()
             filtered = self._direct_filter(instruction, df_tracked, processing_cols, direct_model)
+            latency = time.perf_counter() - t0
             if TRACK_ID_COL not in df.columns:
                 filtered = filtered.drop(columns=[TRACK_ID_COL], errors="ignore")
-            return filtered.reset_index(drop=True), {"direct_exec": True}
+            report = PipelineReport("sem_filter", instruction, df)
+            report.record_summary(SummaryRecord(
+                total_latency_sec=latency, latency_breakdown={"execution": latency},
+                output_rows=len(filtered), input_rows=len(df),
+            ))
+            run_dir = self._save_report(report, "filter", config)
+            return filtered.reset_index(drop=True), {"direct_exec": True, "report": report, "run_dir": run_dir}
 
         processing_cols_with_id = processing_cols + [TRACK_ID_COL]
 
@@ -376,10 +404,18 @@ class CadenzaOrchestrator:
         # Direct execution path: bypass optimization for small inputs
         if self._should_use_direct_exec(df, config):
             direct_model = config.common.direct_exec_model
+            t0 = time.perf_counter()
             result = self._direct_map(instruction, df_tracked, processing_cols, direct_model, suffix)
+            latency = time.perf_counter() - t0
             if TRACK_ID_COL not in df.columns:
                 result = result.drop(columns=[TRACK_ID_COL], errors="ignore")
-            return result.reset_index(drop=True), {"direct_exec": True}
+            report = PipelineReport("sem_map", instruction, df)
+            report.record_summary(SummaryRecord(
+                total_latency_sec=latency, latency_breakdown={"execution": latency},
+                output_rows=len(result), input_rows=len(df),
+            ))
+            run_dir = self._save_report(report, "map", config)
+            return result.reset_index(drop=True), {"direct_exec": True, "report": report, "run_dir": run_dir}
 
         processing_cols_with_id = processing_cols + [TRACK_ID_COL]
 
@@ -633,40 +669,167 @@ class CadenzaOrchestrator:
         self,
         df: pd.DataFrame,
         input_cols: List[str],
-        output_cols: Dict[str, Optional[str]],
+        output_cols: Dict[str, Any],
         cadenza_config: Optional[CadenzaConfig] = None,
     ) -> Tuple[pd.DataFrame, dict]:
         """Extract structured fields from each row into new columns.
 
+        Each field is decomposed into an independent pipeline (planning → BO →
+        cascade).  Oracle synthesis runs sequentially per field to avoid API
+        rate-limit issues, then the per-field pipelines run in parallel.
+
         Args:
             df         : Input DataFrame.
             input_cols : Columns to read from.
-            output_cols: {field_name: description_or_None} to extract.
+            output_cols: {field_name: spec} where spec is one of:
+                         - list[str] : constrained domain (e.g. ["positive", "negative"])
+                         - str       : free-form description (e.g. "one-sentence summary")
+                         - None      : infer from field name
 
         Returns:
             (df_with_new_columns, stats_dict)
         """
         config = cadenza_config or self.config
-        model = config.common.direct_exec_model
-        if model is None:
-            model = config.logical.planning_model
 
-        if model is None:
+        # Verify at least one model is available
+        has_direct = config.common.direct_exec_model is not None
+        has_planning = config.logical.planning_model is not None
+        if not has_direct and not has_planning:
             raise ValueError("sem_extract requires at least one model configured "
                              "(direct_exec_model or planning_model)")
 
-        t0 = time.perf_counter()
-        result = self._direct_extract(df, input_cols, output_cols, model)
-        latency = time.perf_counter() - t0
+        # Direct execution path
+        if self._should_use_direct_exec(df, config):
+            direct_model = config.common.direct_exec_model or config.logical.planning_model
+            # Convert list specs to slash-separated strings for direct LLM
+            direct_cols = {
+                k: "/".join(v) if isinstance(v, list) else v
+                for k, v in output_cols.items()
+            }
+            t0 = time.perf_counter()
+            result = self._direct_extract(df, input_cols, direct_cols, direct_model)
+            latency = time.perf_counter() - t0
+            report = PipelineReport("sem_extract", str(output_cols), df)
+            report.record_summary(SummaryRecord(
+                total_latency_sec=latency, latency_breakdown={"execution": latency},
+                output_rows=len(result), input_rows=len(df),
+            ))
+            run_dir = self._save_report(report, "extract", config)
+            return result.reset_index(drop=True), {"direct_exec": True, "report": report, "run_dir": run_dir}
 
-        report = PipelineReport("sem_extract", str(output_cols), df)
-        report.record_summary(SummaryRecord(
-            total_latency_sec=latency,
-            latency_breakdown={"execution": latency},
-            output_rows=len(result), input_rows=len(df),
-        ))
-        stats = {"direct_exec": True, "report": report}
-        return result.reset_index(drop=True), stats
+        # ── Pipeline path ────────────────────────────────────────────────────
+
+        df_tracked = df.copy()
+        if TRACK_ID_COL not in df_tracked.columns:
+            df_tracked[TRACK_ID_COL] = df_tracked.index.tolist()
+
+        processing_cols = [c for c in input_cols if c != TRACK_ID_COL]
+        processing_cols_with_id = processing_cols + [TRACK_ID_COL]
+        processing_df = df_tracked[processing_cols_with_id]
+        table_schemas = {_INPUT_TABLE: processing_cols}
+
+        # Phase 1: Build per-field instruction + oracle (sequential)
+        field_data: Dict[str, Dict[str, Any]] = {}
+        for field_name, spec in output_cols.items():
+            is_constrained = isinstance(spec, list)
+
+            if is_constrained:
+                labels = spec
+                label_str = ", ".join(labels)
+                instruction = (
+                    f"Classify each row into exactly one of: {label_str}. "
+                    f"Answer with only the label, nothing else."
+                )
+                evaluator = GenerationTokenF1Evaluator(target_col=_INTERNAL_MAP_COL)
+            else:
+                instruction = spec or f"extract {field_name}"
+                evaluator = GenerationTokenF1Evaluator(target_col=_INTERNAL_MAP_COL)
+
+            validation_data, ground_truth_data = self._synthesize_map_validation_data(
+                df=df_tracked, instruction=instruction, cols=processing_cols, config=config,
+            )
+
+            # Few-shot enrichment
+            fewshot_docs, fewshot_answers = [], []
+            if ground_truth_data is not None and not ground_truth_data.empty:
+                if _INTERNAL_MAP_COL in ground_truth_data.columns:
+                    sample = ground_truth_data.sample(n=min(len(ground_truth_data), 3), random_state=42)
+                    fewshot_docs = _df_to_docs(sample, processing_cols)
+                    fewshot_answers = sample[_INTERNAL_MAP_COL].tolist()
+
+            enriched = self._construct_fewshot_map_prompt(instruction, fewshot_docs, fewshot_answers)
+
+            field_data[field_name] = {
+                "instruction": enriched,
+                "validation_data": validation_data,
+                "ground_truth_data": ground_truth_data,
+                "evaluator": evaluator,
+            }
+
+        # Phase 2: Per-field pipelines — sequential
+        # (_run_pipeline mutates shared state like self.physical_planner,
+        #  so parallel execution causes race conditions)
+        final_df = df.copy()
+        all_stats: Dict[str, dict] = {}
+
+        for field_name in output_cols:
+            fd = field_data[field_name]
+            field_physical = PhysicalConfig(
+                bo_n_trials=config.physical.bo_n_trials,
+                w_quality=config.physical.w_quality,
+                w_cost=config.physical.w_cost,
+                w_latency=config.physical.w_latency,
+                router_strategy=config.physical.router_strategy,
+                planning_lm=config.physical.planning_lm,
+                enable_symbolic=config.physical.enable_symbolic,
+                max_workers=config.physical.max_workers,
+                quality_evaluator=fd["evaluator"],
+            )
+            field_config = CadenzaConfig(
+                common=config.common,
+                logical=config.logical,
+                physical=field_physical,
+                execution=config.execution,
+            )
+            report = PipelineReport("sem_extract", field_name, df)
+            try:
+                result_df, field_stats = self._run_pipeline(
+                    instruction=fd["instruction"],
+                    df=processing_df,
+                    table_schemas=table_schemas,
+                    validation_data=fd["validation_data"],
+                    ground_truth_data=fd["ground_truth_data"],
+                    config=field_config,
+                    report=report,
+                    operation_type=f"extract_{field_name}",
+                )
+                target_col = _INTERNAL_MAP_COL if _INTERNAL_MAP_COL in result_df.columns else None
+                if target_col is None:
+                    skip = set(processing_cols_with_id) | {
+                        "score", "all_scores", "top_score", "response", "input",
+                    }
+                    candidates = [c for c in result_df.columns if c not in skip]
+                    target_col = candidates[0] if candidates else None
+
+                if target_col and TRACK_ID_COL in result_df.columns:
+                    mapped = result_df[[TRACK_ID_COL, target_col]].rename(columns={target_col: field_name})
+                    if TRACK_ID_COL not in final_df.columns:
+                        final_df[TRACK_ID_COL] = final_df.index.tolist()
+                    final_df = final_df.merge(mapped, on=TRACK_ID_COL, how="left")
+                elif target_col and len(result_df) == len(final_df):
+                    final_df[field_name] = result_df[target_col].values
+                else:
+                    final_df[field_name] = None
+                all_stats[field_name] = field_stats
+            except Exception as e:
+                logger.warning("[sem_extract] Field %r failed: %s", field_name, e)
+                final_df[field_name] = None
+                all_stats[field_name] = {"error": str(e)}
+
+        if TRACK_ID_COL not in df.columns and TRACK_ID_COL in final_df.columns:
+            final_df = final_df.drop(columns=[TRACK_ID_COL])
+
+        return final_df.reset_index(drop=True), {"fields": all_stats}
 
     # ── sem_agg ──────────────────────────────────────────────────────────
 
@@ -772,7 +935,8 @@ class CadenzaOrchestrator:
             total_latency_sec=latency, latency_breakdown={"execution": latency},
             output_rows=1, input_rows=len(df),
         ))
-        return pd.DataFrame([{suffix: summary}]), {"direct_exec": True, "report": report}
+        run_dir = self._save_report(report, "agg", config)
+        return pd.DataFrame([{suffix: summary}]), {"direct_exec": True, "report": report, "run_dir": run_dir}
 
     # ── sem_topk ─────────────────────────────────────────────────────────
 
@@ -929,7 +1093,8 @@ class CadenzaOrchestrator:
             total_latency_sec=0, latency_breakdown={},
             output_rows=len(result_df), input_rows=len(df),
         ))
-        return result_df, {"direct_exec": True, "k": actual_k, "n": n, "report": report}
+        run_dir = self._save_report(report, "topk", config)
+        return result_df, {"direct_exec": True, "k": actual_k, "n": n, "report": report, "run_dir": run_dir}
 
     # ── Pipeline ──────────────────────────────────────────────────────────────
 
@@ -1075,7 +1240,13 @@ class CadenzaOrchestrator:
 
         # 3. Physical planning
         t0 = time.perf_counter()
-        val_df = validation_data if validation_data is not None else pd.DataFrame()
+        # Fallback: if oracle failed, use original df sample as validation data
+        # (BO can still optimize cost/latency even without ground truth)
+        if validation_data is not None and not validation_data.empty:
+            val_df = validation_data
+        else:
+            n = min(len(df), 20)
+            val_df = df.head(n).copy() if n > 0 else pd.DataFrame()
         gt_df = ground_truth_data if ground_truth_data is not None else pd.DataFrame()
         # Pass instruction and sample to compiler for symbolic stage synthesis
         self.physical_planner.compiler.instruction = instruction
@@ -1083,6 +1254,9 @@ class CadenzaOrchestrator:
         # Enable symbolic stage synthesis when planning LM is available
         if config.physical.planning_lm is not None:
             config.physical.enable_symbolic = True
+        # Sync per-call config to physical planner (evaluator, BO weights, etc.)
+        self.physical_planner.optimizer.config = config.physical
+        self.physical_planner.compiler.config = config.physical
         physical_plan = self.physical_planner.plan(
             candidates=candidates,
             validation_data=val_df,

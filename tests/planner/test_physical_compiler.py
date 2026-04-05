@@ -277,7 +277,7 @@ def test_ppc_06_non_catalog_nodes_untouched():
     )
     plan = _plan(
         ScanNode(id="n0", table="docs"),
-        FilterNode(id="n1", input="n0", where="score > 0.5"),
+        FilterNode(id="n1", input="n0", where={"fn": "gt", "args": [{"col": "score"}, 0.5]}),
         CatalogNode(id="n2", name="TwoStageOp", input="n1", output_prefix="op_"),
         output="n2",
     )

@@ -227,7 +227,7 @@ def test_par_07_single_node_levels():
 
     plan = Plan(nodes=[
         ScanNode(id="s", table="data"),
-        FilterNode(id="f", input="s", where="score > 0.5"),
+        FilterNode(id="f", input="s", where={"fn": "gt", "args": [{"col": "score"}, 0.5]}),
         LimitNode(id="l", input="f", n=1),
     ], output="l")
 

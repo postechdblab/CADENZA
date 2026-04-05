@@ -143,7 +143,7 @@ def test_filter_not_contains(engine):
     df = pd.DataFrame({"text": ["hello world", "foo bar", "hello foo"]})
     result = _run(engine, [
         ScanNode(id="s", table="t"),
-        FilterNode(id="f", input="s", where="not_contains(text, 'hello')"),
+        FilterNode(id="f", input="s", where={"fn": "not_contains", "args": [{"col": "text"}, "hello"]}),
     ], {"t": df}, "f")
     assert result["text"].tolist() == ["foo bar"]
 
@@ -154,7 +154,7 @@ def test_filter_not_isin(engine):
     df = pd.DataFrame({"label": ["a", "b", "c", "a"]})
     result = _run(engine, [
         ScanNode(id="s", table="t"),
-        FilterNode(id="f", input="s", where="not_isin(label, ['a', 'b'])"),
+        FilterNode(id="f", input="s", where={"fn": "not_isin", "args": [{"col": "label"}, ["a", "b"]]}),
     ], {"t": df}, "f")
     assert result["label"].tolist() == ["c"]
 

@@ -89,7 +89,7 @@ class TestInlineNodes:
         n = FilterNode(
             id="n2",
             input="n1",
-            where="score > ${threshold}",
+            where={"fn": "gt", "args": [{"col": "score"}, {"tune": "threshold"}]},
             tune={"threshold": TuneSpec(default=0.5, range=(0.0, 1.0))},
         )
         assert n.op == "FILTER"
@@ -223,7 +223,7 @@ class TestNodeInputs:
 
     def test_single_input_nodes(self):
         for node in [
-            FilterNode(id="n", input="n0", where="x > 1"),
+            FilterNode(id="n", input="n0", where={"fn": "gt", "args": [{"col": "x"}, 1]}),
             LimitNode(id="n", input="n0", n=5),
             DistinctNode(id="n", input="n0"),
             CatalogNode(id="n", name="Op", input="n0", output_prefix="op_"),
@@ -251,7 +251,7 @@ class TestTopoOrder:
     def test_linear_chain(self):
         id_map = {
             "n0": ScanNode(id="n0", table="t"),
-            "n1": FilterNode(id="n1", input="n0", where="x > 1"),
+            "n1": FilterNode(id="n1", input="n0", where={"fn": "gt", "args": [{"col": "x"}, 1]}),
             "n2": LimitNode(id="n2", input="n1", n=10),
         }
         order = topo_order(id_map)
@@ -275,8 +275,8 @@ class TestTopoOrder:
     def test_cycle_raises(self):
         # Manually build a cyclic id_map (bypasses Plan validation)
         id_map = {
-            "n0": FilterNode(id="n0", input="n1", where="x > 1"),
-            "n1": FilterNode(id="n1", input="n0", where="y > 1"),
+            "n0": FilterNode(id="n0", input="n1", where={"fn": "gt", "args": [{"col": "x"}, 1]}),
+            "n1": FilterNode(id="n1", input="n0", where={"fn": "gt", "args": [{"col": "y"}, 1]}),
         }
         with pytest.raises(ValueError, match="Cycle detected"):
             topo_order(id_map)
@@ -290,7 +290,7 @@ class TestTopoLevels:
         """A → B → C: 3 levels, 1 node each."""
         id_map = {
             "n0": ScanNode(id="n0", table="t"),
-            "n1": FilterNode(id="n1", input="n0", where="x > 1"),
+            "n1": FilterNode(id="n1", input="n0", where={"fn": "gt", "args": [{"col": "x"}, 1]}),
             "n2": LimitNode(id="n2", input="n1", n=10),
         }
         levels = topo_levels(id_map)
@@ -322,8 +322,8 @@ class TestTopoLevels:
         id_map = {
             "sa": ScanNode(id="sa", table="a"),
             "sb": ScanNode(id="sb", table="b"),
-            "fa": FilterNode(id="fa", input="sa", where="x > 1"),
-            "fb": FilterNode(id="fb", input="sb", where="y > 2"),
+            "fa": FilterNode(id="fa", input="sa", where={"fn": "gt", "args": [{"col": "x"}, 1]}),
+            "fb": FilterNode(id="fb", input="sb", where={"fn": "gt", "args": [{"col": "y"}, 2]}),
             "j":  JoinNode(id="j", left="fa", right="fb", on=on),
         }
         levels = topo_levels(id_map)
@@ -341,10 +341,10 @@ class TestTopoLevels:
         """SCAN → 4 independent FILTERs."""
         id_map = {
             "s":  ScanNode(id="s", table="t"),
-            "fa": FilterNode(id="fa", input="s", where="a > 1"),
-            "fb": FilterNode(id="fb", input="s", where="b > 1"),
-            "fc": FilterNode(id="fc", input="s", where="c > 1"),
-            "fd": FilterNode(id="fd", input="s", where="d > 1"),
+            "fa": FilterNode(id="fa", input="s", where={"fn": "gt", "args": [{"col": "a"}, 1]}),
+            "fb": FilterNode(id="fb", input="s", where={"fn": "gt", "args": [{"col": "b"}, 1]}),
+            "fc": FilterNode(id="fc", input="s", where={"fn": "gt", "args": [{"col": "c"}, 1]}),
+            "fd": FilterNode(id="fd", input="s", where={"fn": "gt", "args": [{"col": "d"}, 1]}),
         }
         levels = topo_levels(id_map)
         assert len(levels) == 2
@@ -362,7 +362,7 @@ class TestTopoLevels:
             "sa":  ScanNode(id="sa", table="a"),
             "sb":  ScanNode(id="sb", table="b"),
             "ca":  CatalogNode(id="ca", name="OpA", input="sa", output_prefix="a_"),
-            "fb":  FilterNode(id="fb", input="sb", where="x > 1"),
+            "fb":  FilterNode(id="fb", input="sb", where={"fn": "gt", "args": [{"col": "x"}, 1]}),
             "cb":  CatalogNode(id="cb", name="OpB", input="fb", output_prefix="b_"),
             "j":   JoinNode(id="j", left="ca", right="cb", on=on),
         }
@@ -395,7 +395,7 @@ class TestTopoLevels:
         id_map = {
             "l": ScanNode(id="l", table="a"),
             "r": ScanNode(id="r", table="b"),
-            "fl": FilterNode(id="fl", input="l", where="x > 1"),
+            "fl": FilterNode(id="fl", input="l", where={"fn": "gt", "args": [{"col": "x"}, 1]}),
             "j": JoinNode(id="j", left="fl", right="r", on=on),
         }
         levels = topo_levels(id_map)
@@ -417,7 +417,7 @@ def _simple_plan(physical=False) -> Plan:
             FilterNode(
                 id="n1",
                 input="n0",
-                where="score > ${thr}",
+                where={"fn": "gt", "args": [{"col": "score"}, {"tune": "thr"}]},
                 tune={"thr": TuneSpec(default=0.5, range=(0.0, 1.0), value=tune_val)},
             ),
         ],
@@ -452,7 +452,7 @@ class TestPlan:
     def test_missing_input_reference_raises(self):
         with pytest.raises(ValidationError, match="unknown input"):
             Plan(
-                nodes=[FilterNode(id="n1", input="ghost", where="x > 1")],
+                nodes=[FilterNode(id="n1", input="ghost", where={"fn": "gt", "args": [{"col": "x"}, 1]})],
                 output="n1",
             )
 

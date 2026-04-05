@@ -49,16 +49,17 @@ def test_catalog_map_adds_columns(tiny_tables, rm):
     assert "id" in result.output.columns
 
 
-# ── T25: CATALOG bind wires columns ───────────────────────────────────────────
+# ── T25: CATALOG params wires columns ────────────────────────────────────────
 
-def test_catalog_bind_wired(tiny_tables, rm):
+def test_catalog_params_wired(tiny_tables, rm):
     op = _MockMapOp()
     catalog = _make_catalog("MockOp", op)
     engine = CadenzaEngine(catalog=catalog, rm=rm)
 
     plan = _plan(
         ScanNode(id="n0", table="docs"),
-        CatalogNode(id="n1", name="MockOp", input="n0", bind={"input": "text"}, output_prefix="op_"),
+        CatalogNode(id="n1", name="MockOp", input="n0",
+                    params={"input": {"col": "text"}}, output_prefix="op_"),
         output="n1",
     )
     engine.execute(plan, tiny_tables)
