@@ -116,17 +116,9 @@ class CadenzaOrchestrator:
             b_ref=self.config.logical.b_ref,
         )
 
-        # Build physical planner — pass models for baseline profiling + router synthesis
-        self.config.physical._direct_exec_model = self.config.common.direct_exec_model
+        # Prepare physical config defaults (router LM bridge)
         if self.config.physical.planning_lm is None and planning_model is not None:
-            # Router factory expects LMAdapter.complete(), not LLMAdapter.generate()
             self.config.physical.planning_lm = _LMAdapterBridge(planning_model)
-        self.physical_planner = PhysicalPlanner(
-            catalog,
-            config=self.config.physical,
-            engine=self.execution_engine,
-            rm=rm,
-        )
 
     def _wrap_models_with_cache(self) -> None:
         """Wrap all configured LLM adapters with request-level caching.
@@ -767,8 +759,8 @@ class CadenzaOrchestrator:
             }
 
         # Phase 2: Per-field pipelines — sequential
-        # (_run_pipeline mutates shared state like self.physical_planner,
-        #  so parallel execution causes race conditions)
+        # (could be parallelized now that _run_pipeline creates per-call planners,
+        #  but kept sequential to avoid API rate-limit issues during BO trials)
         final_df = df.copy()
         all_stats: Dict[str, dict] = {}
 
@@ -1238,37 +1230,49 @@ class CadenzaOrchestrator:
                 total_candidates=len(candidates),
             ))
 
-        # 3. Physical planning
+        # 3. Physical planning — create per-call planner (fresh config, profiling, state)
         t0 = time.perf_counter()
         # Fallback: if oracle failed, use original df sample as validation data
-        # (BO can still optimize cost/latency even without ground truth)
         if validation_data is not None and not validation_data.empty:
             val_df = validation_data
         else:
             n = min(len(df), 20)
             val_df = df.head(n).copy() if n > 0 else pd.DataFrame()
         gt_df = ground_truth_data if ground_truth_data is not None else pd.DataFrame()
-        # Pass instruction and sample to compiler for symbolic stage synthesis
-        self.physical_planner.compiler.instruction = instruction
-        self.physical_planner.compiler.sample_df = df.head(3) if not df.empty else None
-        # Enable symbolic stage synthesis when planning LM is available
-        if config.physical.planning_lm is not None:
-            config.physical.enable_symbolic = True
-        # Sync per-call config to physical planner (evaluator, BO weights, etc.)
-        self.physical_planner.optimizer.config = config.physical
-        self.physical_planner.compiler.config = config.physical
-        physical_plan = self.physical_planner.plan(
+
+        # Build per-call physical config with all necessary fields
+        phys_config = config.physical
+        if phys_config.planning_lm is None and self.config.physical.planning_lm is not None:
+            phys_config.planning_lm = self.config.physical.planning_lm
+        if not hasattr(phys_config, "_direct_exec_model") or phys_config._direct_exec_model is None:
+            phys_config._direct_exec_model = config.common.direct_exec_model
+        if phys_config.planning_lm is not None:
+            phys_config.enable_symbolic = True
+
+        planner = PhysicalPlanner(
+            self.catalog,
+            config=phys_config,
+            engine=self.execution_engine,
+            rm=self.rm,
+        )
+        planner.compiler.instruction = instruction
+        planner.compiler.sample_df = df.head(3) if not df.empty else None
+
+        physical_plan = planner.plan(
             candidates=candidates,
             validation_data=val_df,
             ground_truth_data=gt_df,
             tables={_INPUT_TABLE: df},
         )
+        # Store for report access
+        self._last_planner = planner
+
         phys_latency = round(time.perf_counter() - t0, 4)
         stats["physical_planning"] = {"latency_sec": phys_latency}
 
         if report is not None:
-            self._record_compilation(report)
-            self._record_optimization(report, physical_plan, config, phys_latency)
+            self._record_compilation(report, planner)
+            self._record_optimization(report, physical_plan, config, phys_latency, planner)
 
         # 4. Execution
         t0 = time.perf_counter()
@@ -1455,9 +1459,10 @@ class CadenzaOrchestrator:
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 
-    def _record_compilation(self, report: PipelineReport) -> None:
+    def _record_compilation(self, report: PipelineReport, planner: Optional[PhysicalPlanner] = None) -> None:
         """Populate the compilation section of the report from physical planner results."""
-        plan_results = getattr(self.physical_planner, "last_plan_results", [])
+        _planner = planner or getattr(self, "_last_planner", self.physical_planner)
+        plan_results = getattr(_planner, "last_plan_results", [])
         entries: List[PhysicalCompilationEntry] = []
 
         for i, result in enumerate(plan_results):
@@ -1482,7 +1487,7 @@ class CadenzaOrchestrator:
 
             # Router strategy
             router_strategy = getattr(
-                self.physical_planner.compiler.config, "router_strategy", ""
+                _planner.compiler.config, "router_strategy", ""
             )
 
             # Stages from the physical operator
@@ -1510,10 +1515,12 @@ class CadenzaOrchestrator:
         physical_plan: PhysicalPlan,
         config: CadenzaConfig,
         latency: float,
+        planner: Optional[PhysicalPlanner] = None,
     ) -> None:
         """Populate optimization section of the report from optimizer history."""
-        plan_results = getattr(self.physical_planner, "last_plan_results", [])
-        best_idx = getattr(self.physical_planner, "last_best_idx", 0)
+        _planner = planner or getattr(self, "_last_planner", self.physical_planner)
+        plan_results = getattr(_planner, "last_plan_results", [])
+        best_idx = getattr(_planner, "last_best_idx", 0)
 
         bo_plans: List[BOPlanRecord] = []
         for i, result in enumerate(plan_results):
@@ -1562,8 +1569,8 @@ class CadenzaOrchestrator:
         winner_score = plan_results[best_idx].get("score", 0) if plan_results else 0
 
         opt_record = OptimizationRecord(
-            baseline_cost=getattr(self.physical_planner.optimizer, "max_cost", 0),
-            baseline_latency=getattr(self.physical_planner.optimizer, "max_latency", 0),
+            baseline_cost=getattr(_planner.optimizer, "max_cost", 0),
+            baseline_latency=getattr(_planner.optimizer, "max_latency", 0),
             objective=config.physical.objective_term,
             weights={
                 "quality": config.physical.w_quality,
