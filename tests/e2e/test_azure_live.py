@@ -358,14 +358,14 @@ def test_live_sem_extract(orchestrator, live_config):
     # ── Quality: sentiment ──
     neg_ids = {1, 2, 3, 4, 5, 6, 7}
     pos_ids = {11, 12, 13, 14, 15, 16, 17, 18, 19, 20}
-    sentiments = dict(zip(result["id"], result["sentiment"].str.lower()))
+    sentiments = dict(zip(result["id"], result["sentiment"].fillna("").str.lower()))
     neg_correct = sum(1 for i in neg_ids if "neg" in sentiments.get(i, ""))
     pos_correct = sum(1 for i in pos_ids if "pos" in sentiments.get(i, ""))
     assert neg_correct >= 5, f"Expected >=5 negative for IDs 1-7, got {neg_correct}"
     assert pos_correct >= 7, f"Expected >=7 positive for IDs 11-20, got {pos_correct}"
 
     # ── Quality: topic ──
-    topics = dict(zip(result["id"], result["topic"].str.lower()))
+    topics = dict(zip(result["id"], result["topic"].fillna("").str.lower()))
     battery_correct = sum(
         1 for i in {1, 2, 3, 4, 5}
         if any(kw in topics.get(i, "") for kw in ("battery", "power", "charge"))

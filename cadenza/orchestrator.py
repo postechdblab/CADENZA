@@ -829,6 +829,15 @@ class CadenzaOrchestrator:
                     final_df[field_name] = None
                     all_stats[field_name] = {"error": str(e)}
 
+        # ── Normalize: map operator output to user-specified labels ────────
+        for field_name, spec in output_cols.items():
+            if isinstance(spec, list) and field_name in final_df.columns:
+                label_map = {l.strip().lower(): l for l in spec}
+                final_df[field_name] = final_df[field_name].apply(
+                    lambda v, lm=label_map: lm.get(str(v).strip().lower(), v)
+                    if pd.notna(v) else v
+                )
+
         if TRACK_ID_COL not in df.columns:
             final_df = final_df.drop(columns=[TRACK_ID_COL], errors="ignore")
 
