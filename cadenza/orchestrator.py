@@ -895,6 +895,10 @@ class CadenzaOrchestrator:
     ) -> Tuple[pd.DataFrame, dict]:
         """Semantically aggregate (reduce) rows into a summary.
 
+        Pipeline optimization is not supported for aggregation (ground-truth
+        synthesis is equivalent to the task itself). Always uses direct LLM
+        with tree-reduce.
+
         Args:
             instruction: Natural language aggregation instruction.
             df         : Input DataFrame.
@@ -911,6 +915,7 @@ class CadenzaOrchestrator:
             model = config.logical.planning_model
         if model is None:
             raise ValueError("sem_agg requires at least one model configured")
+        logger.info("[sem_agg] Pipeline optimization unsupported; using direct LLM.")
 
         processing_cols = cols or [c for c in df.columns if c not in (group_by or [])]
 
@@ -1047,6 +1052,10 @@ class CadenzaOrchestrator:
         cadenza_config: Optional[CadenzaConfig] = None,
     ) -> Tuple[pd.DataFrame, dict]:
         """Select top-K rows by semantic ranking via pairwise LLM comparison.
+
+        Pipeline optimization is not supported for ranking (ranking criteria
+        are inherently subjective and hard to evaluate automatically). Always
+        uses direct LLM with pairwise comparison.
 
         Args:
             instruction: Ranking criterion in natural language.
