@@ -514,21 +514,33 @@ class LotusConnector(AbstractConnector):
         logger.info("[LotusConnector] building CadenzaOrchestrator (first call)...")
         t0 = time.perf_counter()
         try:
-            from cadenza.catalog.catalog import CadenzaCatalog
-            from cadenza.catalog.registration import register_all_operators
+            from cadenza.catalog import CADENZA_CATALOG
             from cadenza.orchestrator import CadenzaOrchestrator
+            from cadenza.adapters.registry import ClientRegistry
+            from cadenza.resource.resource_manager import ResourceManager, set_resource_manager
 
             config = self._resolve_config()
-            catalog = CadenzaCatalog()
-            register_all_operators(catalog)
+            catalog = CADENZA_CATALOG
             n_logical = len(catalog.logical_ops)
             n_physical = len(catalog.physical_impls)
             logger.info("[LotusConnector] catalog loaded: %d logical ops, %d physical impls",
                         n_logical, n_physical)
 
+            # Register LLM adapter in ResourceManager so cascade general_purpose stage works
+            registry = ClientRegistry()
+            lm_adapter = config.common.oracle_model or config.logical.planning_model
+            if lm_adapter is not None:
+                model_name = getattr(lm_adapter, "model", "default-lm")
+                registry.register_llm(model_name, lm_adapter)
+                logger.info("[LotusConnector] registered LLM '%s' in ClientRegistry", model_name)
+
+            rm = ResourceManager(registry=registry, auto_discover=True)
+            set_resource_manager(rm)
+
             self._orchestrator = CadenzaOrchestrator(
                 catalog=catalog,
                 config=config,
+                rm=rm,
             )
             elapsed = time.perf_counter() - t0
             logger.info("[LotusConnector] CadenzaOrchestrator ready (%.3fs)", elapsed)

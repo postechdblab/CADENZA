@@ -68,6 +68,10 @@ class InMemoryLLMCache:
         while len(self._data) > self.max_entries:
             self._data.popitem(last=False)
 
+    def clear(self) -> None:
+        self._data.clear()
+        self.hits = 0
+
 
 class InMemoryEmbeddingCache:
     def __init__(self, max_entries: int = 2048) -> None:

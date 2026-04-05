@@ -1302,17 +1302,32 @@ class CadenzaOrchestrator:
 
         # 4. Execution
         t0 = time.perf_counter()
-        tables = self._build_tables(physical_plan, df)
-        exec_result = self.execution_engine.execute(
-            physical_plan.plan,
-            tables,
-            router_fns=physical_plan.router_fns,
-        )
-        exec_latency = round(time.perf_counter() - t0, 4)
-        stats["execution"] = {"latency_sec": exec_latency}
+        try:
+            tables = self._build_tables(physical_plan, df)
+            exec_result = self.execution_engine.execute(
+                physical_plan.plan,
+                tables,
+                router_fns=physical_plan.router_fns,
+            )
+            exec_latency = round(time.perf_counter() - t0, 4)
+            stats["execution"] = {"latency_sec": exec_latency}
 
-        if report is not None:
-            self._record_execution(report, physical_plan, exec_result, df, exec_latency)
+            if report is not None:
+                self._record_execution(report, physical_plan, exec_result, df, exec_latency)
+        except Exception:
+            exec_latency = round(time.perf_counter() - t0, 4)
+            stats["execution"] = {"latency_sec": exec_latency}
+            # Save partial report before re-raising
+            if run_dir and report is not None:
+                import os
+                total = sum(v.get("latency_sec", 0) for v in stats.values())
+                report.record_summary(SummaryRecord(
+                    total_latency_sec=total, latency_breakdown=stats,
+                    output_rows=0, input_rows=len(df),
+                ))
+                report.save(os.path.join(run_dir, "pipeline_report.txt"), fmt="text")
+                report.save(os.path.join(run_dir, "pipeline_report.json"), fmt="json")
+            raise
 
         total = sum(v["latency_sec"] for v in stats.values())
         stats["summary"] = {"total_latency_sec": round(total, 4)}
