@@ -24,12 +24,26 @@
 | sem_filter | 5/5 | 0.96 | 18% |
 | sem_map | 5/5 | 0.99 | 6% |
 | sem_join | 5/5 | 0.90 | 11% |
-| sem_extract | 1/1 | 1.00 | 5~70% |
+| sem_extract | 5/5 | 0.96 | 5~100% |
 | sem_filter_images | 5/5 | 0.95 | 80% |
 | sem_map_images | 5/5 | 0.90 | 53% |
 | sem_join_images | 5/5 | 1.00 | 77% |
 
 이미지 LLM 비율(80%, 77%)은 cross-modal 특성상 본질적으로 높음.
+
+---
+
+## Open Issues
+
+### sem_extract LLM% 편차 (5~100%)
+- constrained field(`["battery", "camera", ...]`)에서 planner가 가끔 OpTextQA 등 부적합한 operator 선택 → LLM 100%
+- OpTextCls 선택 시 LLM 5~10%, OpTextQA/OpTextSenti 선택 시 50~100%
+- 방향: constrained field instruction에서 classification operator를 더 강하게 유도, 또는 operator 힌트 제공
+
+### sem_agg / sem_topk 파이프라인
+- sem_agg: GT 합성이 task 자체와 동일 (순환 문제). direct LLM(tree-reduce) 유지.
+- sem_topk: ranking 기준이 주관적, 자동 평가 불가. direct LLM(pairwise comparison) 유지.
+- 두 operation 모두 파이프라인 최적화의 실익이 불명확 — open.
 
 ---
 
