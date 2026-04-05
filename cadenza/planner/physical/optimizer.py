@@ -190,12 +190,14 @@ class PhysicalPlanOptimizer:
                 hv += thickness * area2d_origin_rects(lc)
             return float(hv)
 
+        wq, wc, wl = self.config.effective_weights()
+
         def weighted_utility(q: float, c_norm: float, l_norm: float) -> float:
             penalty = 10.0 if q < 0.01 else 0.0
             return (
-                self.config.w_quality * q
-                - self.config.w_cost * c_norm
-                - self.config.w_latency * l_norm
+                wq * q
+                - wc * c_norm
+                - wl * l_norm
                 - penalty
             )
 
@@ -209,9 +211,9 @@ class PhysicalPlanOptimizer:
             q = float(metrics.get("quality", 0.0))
             penalty = 10.0 if q < 0.01 else 0.0
             score = (
-                self.config.w_quality * q
-                - self.config.w_cost * 0.0
-                - self.config.w_latency * 0.0
+                wq * q
+                - wc * 0.0
+                - wl * 0.0
                 - penalty
             )
             logger.info(

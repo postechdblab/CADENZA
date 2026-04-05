@@ -766,6 +766,7 @@ class CadenzaOrchestrator:
             fd = field_data[field_name]
             field_physical = PhysicalConfig(
                 bo_n_trials=config.physical.bo_n_trials,
+                optimize_for=config.physical.optimize_for,
                 w_quality=config.physical.w_quality,
                 w_cost=config.physical.w_cost,
                 w_latency=config.physical.w_latency,
@@ -1580,9 +1581,9 @@ class CadenzaOrchestrator:
             baseline_latency=getattr(_planner.optimizer, "max_latency", 0),
             objective=config.physical.objective_term,
             weights={
-                "quality": config.physical.w_quality,
-                "cost": config.physical.w_cost,
-                "latency": config.physical.w_latency,
+                "quality": config.physical.effective_weights()[0],
+                "cost": config.physical.effective_weights()[1],
+                "latency": config.physical.effective_weights()[2],
             },
             plans=bo_plans,
             winner_idx=best_idx,

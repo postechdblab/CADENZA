@@ -388,9 +388,7 @@ CadenzaConfig(
     ),
     physical=PhysicalConfig(
         bo_n_trials=20,                # Bayesian optimisation trials
-        w_quality=1.0,                 # BO weight: quality
-        w_cost=0.4,                    # BO weight: cost
-        w_latency=0.3,                 # BO weight: latency
+        optimize_for="balanced",       # "quality" | "balanced" | "cost" | "fast"
         router_strategy="generative",  # "generative" (LLM-synthesised) or "random"
         planning_lm=llm,              # LLM for router synthesis (optional)
         quality_evaluator=None,        # auto-set by orchestrator
