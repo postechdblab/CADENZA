@@ -758,13 +758,11 @@ class CadenzaOrchestrator:
                 "evaluator": evaluator,
             }
 
-        # Phase 2: Per-field pipelines — sequential
-        # (could be parallelized now that _run_pipeline creates per-call planners,
-        #  but kept sequential to avoid API rate-limit issues during BO trials)
-        final_df = df.copy()
-        all_stats: Dict[str, dict] = {}
+        # Phase 2: Per-field pipelines — parallel
+        # Each _run_pipeline creates its own PhysicalPlanner (no shared state).
+        from concurrent.futures import ThreadPoolExecutor, as_completed
 
-        for field_name in output_cols:
+        def _run_field_pipeline(field_name: str) -> Tuple[str, pd.DataFrame, dict]:
             fd = field_data[field_name]
             field_physical = PhysicalConfig(
                 bo_n_trials=config.physical.bo_n_trials,
@@ -784,42 +782,55 @@ class CadenzaOrchestrator:
                 execution=config.execution,
             )
             report = PipelineReport("sem_extract", field_name, df)
-            try:
-                result_df, field_stats = self._run_pipeline(
-                    instruction=fd["instruction"],
-                    df=processing_df,
-                    table_schemas=table_schemas,
-                    validation_data=fd["validation_data"],
-                    ground_truth_data=fd["ground_truth_data"],
-                    config=field_config,
-                    report=report,
-                    operation_type=f"extract_{field_name}",
-                )
-                target_col = _INTERNAL_MAP_COL if _INTERNAL_MAP_COL in result_df.columns else None
-                if target_col is None:
-                    skip = set(processing_cols_with_id) | {
-                        "score", "all_scores", "top_score", "response", "input",
-                    }
-                    candidates = [c for c in result_df.columns if c not in skip]
-                    target_col = candidates[0] if candidates else None
+            result_df, field_stats = self._run_pipeline(
+                instruction=fd["instruction"],
+                df=processing_df,
+                table_schemas=table_schemas,
+                validation_data=fd["validation_data"],
+                ground_truth_data=fd["ground_truth_data"],
+                config=field_config,
+                report=report,
+                operation_type=f"extract_{field_name}",
+            )
+            return field_name, result_df, field_stats
 
-                if target_col and TRACK_ID_COL in result_df.columns:
-                    mapped = result_df[[TRACK_ID_COL, target_col]].rename(columns={target_col: field_name})
-                    if TRACK_ID_COL not in final_df.columns:
-                        final_df[TRACK_ID_COL] = final_df.index.tolist()
-                    final_df = final_df.merge(mapped, on=TRACK_ID_COL, how="left")
-                elif target_col and len(result_df) == len(final_df):
-                    final_df[field_name] = result_df[target_col].values
-                else:
+        final_df = df.copy()
+        if TRACK_ID_COL not in final_df.columns:
+            final_df[TRACK_ID_COL] = final_df.index.tolist()
+        all_stats: Dict[str, dict] = {}
+
+        with ThreadPoolExecutor(max_workers=len(output_cols)) as pool:
+            futures = {
+                pool.submit(_run_field_pipeline, field): field
+                for field in output_cols
+            }
+            for fut in as_completed(futures):
+                field_name = futures[fut]
+                try:
+                    fname, result_df, field_stats = fut.result()
+                    target_col = _INTERNAL_MAP_COL if _INTERNAL_MAP_COL in result_df.columns else None
+                    if target_col is None:
+                        skip = set(processing_cols_with_id) | {
+                            "score", "all_scores", "top_score", "response", "input",
+                        }
+                        candidates = [c for c in result_df.columns if c not in skip]
+                        target_col = candidates[0] if candidates else None
+
+                    if target_col and TRACK_ID_COL in result_df.columns:
+                        mapped = result_df[[TRACK_ID_COL, target_col]].rename(columns={target_col: fname})
+                        final_df = final_df.merge(mapped, on=TRACK_ID_COL, how="left")
+                    elif target_col and len(result_df) == len(final_df):
+                        final_df[fname] = result_df[target_col].values
+                    else:
+                        final_df[fname] = None
+                    all_stats[fname] = field_stats
+                except Exception as e:
+                    logger.warning("[sem_extract] Field %r failed: %s", field_name, e)
                     final_df[field_name] = None
-                all_stats[field_name] = field_stats
-            except Exception as e:
-                logger.warning("[sem_extract] Field %r failed: %s", field_name, e)
-                final_df[field_name] = None
-                all_stats[field_name] = {"error": str(e)}
+                    all_stats[field_name] = {"error": str(e)}
 
-        if TRACK_ID_COL not in df.columns and TRACK_ID_COL in final_df.columns:
-            final_df = final_df.drop(columns=[TRACK_ID_COL])
+        if TRACK_ID_COL not in df.columns:
+            final_df = final_df.drop(columns=[TRACK_ID_COL], errors="ignore")
 
         return final_df.reset_index(drop=True), {"fields": all_stats}
 
