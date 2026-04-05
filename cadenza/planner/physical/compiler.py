@@ -93,7 +93,7 @@ class PhysicalPlanCompiler:
                 continue
 
             # Phase 1a-pre: synthesize symbolic stage if enabled
-            if self.config.enable_symbolic and self.config.planning_lm is not None:
+            if self.config.planning_lm is not None:
                 self._maybe_add_symbolic_stage(node.name, op)
 
             # Phase 1a: populate node.tune from op.param_space

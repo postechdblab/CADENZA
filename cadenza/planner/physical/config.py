@@ -25,9 +25,6 @@ class PhysicalConfig:
     router_strategy: Literal["generative", "random"] = "generative"
     planning_lm: Optional[LLMAdapter] = None
 
-    # ── Symbolic stage ───────────────────────────────────────────────────────
-    enable_symbolic: bool = False
-
     # ── Execution ─────────────────────────────────────────────────────────────
     max_workers: int = 16
     # (result_df: pd.DataFrame, gt_df: pd.DataFrame) -> float

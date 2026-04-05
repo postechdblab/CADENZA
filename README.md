@@ -393,7 +393,6 @@ CadenzaConfig(
         w_latency=0.3,                 # BO weight: latency
         router_strategy="generative",  # "generative" (LLM-synthesised) or "random"
         planning_lm=llm,              # LLM for router synthesis (optional)
-        enable_symbolic=False,         # enable symbolic (code-gen) cascade stage
         quality_evaluator=None,        # auto-set by orchestrator
     ),
     execution=ExecutionConfig(

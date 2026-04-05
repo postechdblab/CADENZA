@@ -771,7 +771,6 @@ class CadenzaOrchestrator:
                 w_latency=config.physical.w_latency,
                 router_strategy=config.physical.router_strategy,
                 planning_lm=config.physical.planning_lm,
-                enable_symbolic=config.physical.enable_symbolic,
                 max_workers=config.physical.max_workers,
                 quality_evaluator=fd["evaluator"],
             )
@@ -1257,9 +1256,6 @@ class CadenzaOrchestrator:
             phys_config.planning_lm = self.config.physical.planning_lm
         if not hasattr(phys_config, "_direct_exec_model") or phys_config._direct_exec_model is None:
             phys_config._direct_exec_model = config.common.direct_exec_model
-        if phys_config.planning_lm is not None:
-            phys_config.enable_symbolic = True
-
         planner = PhysicalPlanner(
             self.catalog,
             config=phys_config,
