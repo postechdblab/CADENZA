@@ -2,18 +2,29 @@
 
 ## Current Status: Stable ✅
 
-6개 핵심 sem_* 연산 (filter/map/join × text/image) 모두 동작.
-5회 반복 테스트 30/30 pass (100%).
+6개 sem_* 연산 모두 동작. 4개는 파이프라인 최적화, 2개는 direct LLM.
 
 ---
 
-## Azure Live 테스트 현황 (5회 반복, 2026-04-04)
+## Pipeline Support
+
+| Operation | Pipeline | Direct LLM | 비고 |
+|---|---|---|---|
+| sem_filter | ✅ | fallback | cascade, BO 최적화 |
+| sem_map | ✅ | fallback | cascade, BO 최적화 |
+| sem_join | ✅ | - | sem_filter 경유 |
+| sem_extract | ✅ | fallback | 필드별 sem_map 분해, 병렬 실행 |
+| sem_agg | - | ✅ only | GT 합성 = task 자체 (순환 문제) |
+| sem_topk | - | ✅ only | ranking 기준 주관적, 평가 불가 |
+
+## Azure Live 테스트 현황 (2026-04-05)
 
 | 테스트 | Pass Rate | Avg Q | Avg LLM% |
 |--------|-----------|-------|----------|
 | sem_filter | 5/5 | 0.96 | 18% |
 | sem_map | 5/5 | 0.99 | 6% |
 | sem_join | 5/5 | 0.90 | 11% |
+| sem_extract | 1/1 | 1.00 | 5~70% |
 | sem_filter_images | 5/5 | 0.95 | 80% |
 | sem_map_images | 5/5 | 0.90 | 53% |
 | sem_join_images | 5/5 | 1.00 | 77% |
@@ -24,20 +35,28 @@
 
 ## Completed
 
+### sem_extract 파이프라인 ✅
+- 필드별 독립 sem_map 파이프라인으로 분해
+- API: `list` = constrained domain (cascade 활용), `str` = free-form
+- Oracle 순차 합성 → pipeline 병렬 실행
+- per-call PhysicalPlanner로 config 전달 정비
+
+### Config 정비 ✅
+- `_run_pipeline`에서 per-call PhysicalPlanner 생성 (shared state 제거)
+- `enable_symbolic` 제거 → `planning_lm` 유무로 자동 결정
+- `optimization_profile` API: quality/balanced/cost/fast preset + w_* override
+- 모든 operation의 direct exec 경로에서 report 저장 지원
+
 ### Legacy 정리 ✅
-- bind/op_params 필드 완전 제거 → params 통합 완료
+- bind/op_params 필드 완전 제거 → params 통합
 - FILTER legacy string path 제거 → expression tree only
 - 미사용 image_classification_resource.py 제거
 
 ### Symbolic Stage 동적 합성 ✅
 - 3-stage cascade: symbolic(코드) → specialized(ML) → general_purpose(LLM)
 - `LogicalOpSpec.symbolic_mode`: binary / score / none
-  - binary (11): NER, Cls, Senti, Claim, RelEx, Event, NLI, Relevance, Tox, Lang, Keyphrase
-  - score (2): TextSim, ImageSim
-  - none (27): 생성, 임베딩, 이미지-only, 오디오
-- SymbolicStageFactory: LLM이 Python 코드 생성, sample verification 후 삽입
 - sem_filter에서 79% rows를 코드로 처리 (cost=0)
-- Router/symbolic 캐시: operator 단위 재활용, 병렬 컴파일 시 thread-safe
+- Router/symbolic 캐시: operator 단위 재활용, thread-safe
 
 ### Operator Model Upgrade ✅
 | 연산자 | Before | After |
@@ -56,29 +75,13 @@
 | OpImageEmbed | CLIP ViT-B/32 | SigLIP-so400m |
 | OpImageObj | YOLOv8 (미구현) | GroundingDINO (open-vocab) |
 
-### OpImageTextSim — Cross-Modal Join ✅
-- SigLIP image-text cosine similarity
-- sem_join_images 해결 (이전 FAIL → 5/5 PASS)
-
-### OpImagePairScore 제거 ✅
-- OpImageCls + OpImageTextSim으로 커버
-
-### Enum Contract 강제 ✅
-- open-vocab operators (GLiNER, GroundingDINO)에서 output이 candidate labels 밖이면 drop
-
-### Logging 통합 ✅
-- PipelineReport.record_*()에서 자동 logger.info
-- 노드별 실행 시간, cascade stage별 비율, BO trial별 LLM%
-
-### Sample Execution Validation ✅
-- plan candidates를 2 rows로 crash-test
-- crash 시 에러를 planner에 피드백 → plan 수정 (refine_with_error)
-
-### Router Prompt 개선 ✅
-- 이미지 PIL metadata feature 허용 (size, brightness, aspect ratio)
-- cross-modal operators에서 text column feature 추출 허용
-
 ### 이전 완료 항목
+- OpImageTextSim (Cross-Modal Join) ✅
+- OpImagePairScore 제거 ✅
+- Enum Contract 강제 ✅
+- Logging 통합 ✅
+- Sample Execution Validation ✅
+- Router Prompt 개선 ✅
 - Reasoning-Based Plan Diversity ✅
 - Unified Params + Expression Tree ✅
 - All Operators Read from df Columns ✅
