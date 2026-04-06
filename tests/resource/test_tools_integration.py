@@ -540,6 +540,56 @@ def test_face_emotion_detection(rm):
     assert 0.0 <= result["score"].iloc[0] <= 1.0
 
 
+# ---------------------------------------------------------------------------
+# Audio models
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.integration
+def test_clap_audio_text_similarity(rm):
+    """CLAP audio-text similarity: synthetic sine wave vs text descriptions."""
+    # Generate a 1-second 440 Hz sine wave (A4 note) at 48 kHz
+    import numpy as np
+    sr = 48_000
+    t = np.linspace(0, 1.0, sr, dtype=np.float32)
+    sine_wave = 0.5 * np.sin(2 * np.pi * 440 * t)
+
+    result = _run(rm, "audio-text-similarity/general/default", [
+        {"audio": sine_wave, "query": "a musical tone or beep"},
+        {"audio": sine_wave, "query": "a dog barking loudly"},
+    ])
+    assert "score" in result.columns
+    tone_score = result["score"].iloc[0]
+    bark_score = result["score"].iloc[1]
+    assert 0.0 <= tone_score <= 1.0
+    assert 0.0 <= bark_score <= 1.0
+    # Sine wave should match "tone" better than "dog barking"
+    assert tone_score > bark_score, (
+        f"Expected tone score ({tone_score:.3f}) > bark score ({bark_score:.3f})"
+    )
+
+
+@pytest.mark.integration
+def test_clap_audio_embedding(rm):
+    """CLAP audio embedding: synthetic sine wave produces 512-dim vector."""
+    import math
+    import numpy as np
+    sr = 48_000
+    t = np.linspace(0, 1.0, sr, dtype=np.float32)
+    sine_wave = 0.5 * np.sin(2 * np.pi * 440 * t)
+
+    result = _run(rm, "audio-embedding/general/clap", [
+        {"audio": sine_wave},
+    ])
+    assert "embedding" in result.columns
+    assert "dimension" in result.columns
+    assert result["dimension"].iloc[0] == 512
+    # Check L2 normalisation
+    emb = result["embedding"].iloc[0]
+    norm = math.sqrt(sum(x ** 2 for x in emb))
+    assert abs(norm - 1.0) < 1e-3
+
+
 # Speech emotion requires audio file — enable when an audio test fixture is available.
 # @pytest.mark.integration
 # def test_speech_emotion_recognition(rm):

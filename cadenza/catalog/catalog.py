@@ -1100,7 +1100,7 @@ def build_default_catalog() -> CadenzaCatalog:
     ))
 
     # ============================================================
-    # AUDIO (4)
+    # AUDIO (5)
     # ============================================================
     cat.register_logical(LogicalOpSpec(
         name="OpAudioASR",
@@ -1175,13 +1175,33 @@ def build_default_catalog() -> CadenzaCatalog:
         }
     ))
 
+    # --- Associative (MAP): audio-text cross-modal similarity ---
+    cat.register_logical(LogicalOpSpec(
+        name="OpAudioTextSim",
+        op_type="MAP",
+        modality="audio",
+        category="ASSOCIATIVE",
+        description=(
+            "Cross-modal audio-text similarity. Compares an audio clip against "
+            "a text query and returns a continuous relevance score. "
+            "Useful for audio-text matching ('does this audio contain elephant sounds?'), "
+            "cross-modal retrieval, and semantic join between audio and text tables."
+        ),
+        bindings={"audio": "audio", "query": "string"},
+        outputs=[SCORE],
+        symbolic_mode="score",
+    ))
+
     # --- Latent (MAP): audio embedding ---
     cat.register_logical(LogicalOpSpec(
         name="OpAudioEmbed",
         op_type="MAP",
         modality="audio",
         category="LATENT",
-        description="Embeds audio into a vector representation.",
+        description=(
+            "Embeds audio into a 512-dim vector in a joint audio-text space (CLAP). "
+            "Useful for audio similarity search, clustering, and cross-modal retrieval."
+        ),
         bindings={"audio": "audio"},
         outputs=[
             ColumnSpec("vector", "vector", description="Embedding vector (list of floats).", fmt="float_list")
@@ -1206,8 +1226,8 @@ def build_default_catalog() -> CadenzaCatalog:
         ],
     ))
 
-    if len(cat.logical_ops) != 40:
-        raise ValueError(f"Expected 40 logical ops, got {len(cat.logical_ops)}: {sorted(cat.logical_ops.keys())}")
+    if len(cat.logical_ops) != 41:
+        raise ValueError(f"Expected 41 logical ops, got {len(cat.logical_ops)}: {sorted(cat.logical_ops.keys())}")
 
     return cat
 

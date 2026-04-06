@@ -18,7 +18,7 @@ Exported:
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Dict, List, Optional
+from typing import TYPE_CHECKING, Dict, List, Optional, Set
 
 from cadenza.catalog.catalog import CadenzaCatalog
 from cadenza.execution.capability import ENGINE_CAPABILITY, EngineCapabilitySpec
@@ -67,8 +67,16 @@ class PromptBuilder:
 
     # ── Public API ────────────────────────────────────────────────────────────
 
-    def system_prompt(self) -> str:
-        """Build the static system prompt (node types + operators)."""
+    def system_prompt(
+        self,
+        data_samples: Optional[Dict[str, "pd.DataFrame"]] = None,
+    ) -> str:
+        """Build the static system prompt (node types + operators).
+
+        Args:
+            data_samples: If provided, used to detect input modalities and
+                          restrict the operator reference to relevant modalities.
+        """
         parts = [
             "You are a data pipeline planner for a tabular data processing engine.",
             "Given a natural language intent and table schemas, output a JSON object.",
@@ -85,7 +93,8 @@ class PromptBuilder:
             "",
         ]
 
-        ops_section = self._operator_reference()
+        allowed_modalities = self._detect_modalities(data_samples)
+        ops_section = self._operator_reference(allowed_modalities)
         if ops_section:
             parts += ["## Available CATALOG operators", ops_section, ""]
 
@@ -201,13 +210,49 @@ class PromptBuilder:
             lines.append("")
         return "\n".join(lines).rstrip()
 
-    def _operator_reference(self) -> str:
-        """Auto-generate CATALOG operator reference from catalog.logical_ops."""
+    def _detect_modalities(
+        self,
+        data_samples: Optional[Dict[str, "pd.DataFrame"]] = None,
+    ) -> Optional[Set[str]]:
+        """Detect input data modalities from sample rows.
+
+        Returns a set of allowed operator modalities, or None to allow all.
+        Text is always included since cross-modal conversion is always possible.
+        """
+        if not data_samples:
+            return None  # no samples → show all operators
+
+        modalities: Set[str] = {"text"}  # text is always available
+        for df in data_samples.values():
+            if df.empty:
+                continue
+            for col in df.columns:
+                val = df[col].iloc[0]
+                dtype = self._infer_dtype(val)
+                if dtype == "image":
+                    modalities.add("image")
+                elif dtype == "audio":
+                    modalities.add("audio")
+        return modalities
+
+    def _operator_reference(
+        self,
+        allowed_modalities: Optional[Set[str]] = None,
+    ) -> str:
+        """Auto-generate CATALOG operator reference from catalog.logical_ops.
+
+        Args:
+            allowed_modalities: If provided, only include operators whose
+                                modality is in this set.
+        """
         if not self._catalog.logical_ops:
             return ""
         lines: List[str] = []
         for name in sorted(self._catalog.logical_ops):
-            d = self._catalog.logical_ops[name].llm_dict()
+            spec = self._catalog.logical_ops[name]
+            if allowed_modalities is not None and spec.modality not in allowed_modalities:
+                continue
+            d = spec.llm_dict()
             lines.append(f"### {name}  [{d['op_type']}]")
             lines.append(d["description"])
             # Unified params: bindings as {"col": "..."} + const_params as literals

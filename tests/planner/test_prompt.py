@@ -195,3 +195,81 @@ def test_user_prompt_no_data_samples_no_sample_section(builder):
     """Without data_samples, no sample rows appear."""
     user = builder.user_prompt("find docs", {"docs": ["id", "text"]}, data_samples=None)
     assert "Sample rows:" not in user
+
+
+# ── T-PB-08: modality-based operator filtering ─────────────────────────────
+
+
+@pytest.fixture
+def multimodal_catalog() -> CadenzaCatalog:
+    """Catalog with one operator per modality: text, image, audio."""
+    cat = CadenzaCatalog()
+    cat.register_logical(LogicalOpSpec(
+        name="OpTextCls",
+        op_type="MAP",
+        modality="text",
+        category="ATTRIBUTIVE",
+        description="Classify text into labels.",
+        bindings={"input": "string"},
+        outputs=[ColumnSpec(name="label", dtype="string")],
+    ))
+    cat.register_logical(LogicalOpSpec(
+        name="OpImageCls",
+        op_type="MAP",
+        modality="image",
+        category="ATTRIBUTIVE",
+        description="Classify image content.",
+        bindings={"image": "image"},
+        outputs=[ColumnSpec(name="label", dtype="string")],
+    ))
+    cat.register_logical(LogicalOpSpec(
+        name="OpAudioCls",
+        op_type="MAP",
+        modality="audio",
+        category="ATTRIBUTIVE",
+        description="Classify audio content.",
+        bindings={"audio": "audio"},
+        outputs=[ColumnSpec(name="label", dtype="string")],
+    ))
+    return cat
+
+
+@pytest.fixture
+def multimodal_builder(multimodal_catalog) -> PromptBuilder:
+    return PromptBuilder(multimodal_catalog)
+
+
+def test_modality_filter_text_only(multimodal_builder):
+    """Text-only data → only text operators in system prompt."""
+    import pandas as pd
+    samples = {"docs": pd.DataFrame({"id": [1], "text": ["hello"]})}
+    system = multimodal_builder.system_prompt(data_samples=samples)
+    assert "OpTextCls" in system
+    assert "OpImageCls" not in system
+    assert "OpAudioCls" not in system
+
+
+def test_modality_filter_with_image(multimodal_builder):
+    """Image data present → text + image operators."""
+    import pandas as pd
+    samples = {"imgs": pd.DataFrame({"id": [1], "photo": [b"\x89PNG\x00"]})}
+    system = multimodal_builder.system_prompt(data_samples=samples)
+    assert "OpTextCls" in system
+    assert "OpImageCls" in system
+    assert "OpAudioCls" not in system
+
+
+def test_modality_filter_no_samples_shows_all(multimodal_builder):
+    """No data_samples → all operators shown (no filtering)."""
+    system = multimodal_builder.system_prompt(data_samples=None)
+    assert "OpTextCls" in system
+    assert "OpImageCls" in system
+    assert "OpAudioCls" in system
+
+
+def test_modality_filter_empty_samples_shows_all(multimodal_builder):
+    """Empty data_samples dict → all operators shown."""
+    system = multimodal_builder.system_prompt(data_samples={})
+    assert "OpTextCls" in system
+    assert "OpImageCls" in system
+    assert "OpAudioCls" in system

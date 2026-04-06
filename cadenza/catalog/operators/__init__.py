@@ -14,7 +14,9 @@ if TYPE_CHECKING:
 
 from cadenza.catalog.operators.audio.op_audio_asr import make_op_audio_asr
 from cadenza.catalog.operators.audio.op_audio_cls import make_op_audio_cls
+from cadenza.catalog.operators.audio.op_audio_embed import make_op_audio_embed
 from cadenza.catalog.operators.audio.op_audio_senti import make_op_audio_senti
+from cadenza.catalog.operators.audio.op_audio_text_sim import make_op_audio_text_sim
 from cadenza.catalog.operators.image.op_image_cap import make_op_image_cap
 from cadenza.catalog.operators.image.op_image_cls import make_op_image_cls
 from cadenza.catalog.operators.image.op_image_edit import make_op_image_edit
@@ -94,9 +96,11 @@ _OPERATOR_REGISTRY: Dict[str, Callable] = {
     "OpImageTextSim":   make_op_image_text_sim,
     "OpImageVQA":       make_op_image_vqa,
     # ── audio ─────────────────────────────────────────────────────────────
-    "OpAudioASR":   make_op_audio_asr,
-    "OpAudioCls":   make_op_audio_cls,
-    "OpAudioSenti": make_op_audio_senti,
+    "OpAudioASR":      make_op_audio_asr,
+    "OpAudioCls":      make_op_audio_cls,
+    "OpAudioEmbed":    make_op_audio_embed,
+    "OpAudioSenti":    make_op_audio_senti,
+    "OpAudioTextSim":  make_op_audio_text_sim,
 }
 
 

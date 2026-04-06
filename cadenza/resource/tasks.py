@@ -215,6 +215,16 @@ class AudioClassification:
     default = TaskSpec("audio-classification", "general", "default")
 
 
+class AudioTextSimilarity:
+    """Audio-text cross-modal similarity via CLAP."""
+    default = TaskSpec("audio-text-similarity", "general", "default")
+
+
+class AudioEmbedding:
+    """Audio embedding via CLAP audio encoder."""
+    clap = TaskSpec("audio-embedding", "general", "clap")
+
+
 class SpeechEmotion:
     """Speech-based emotion recognition."""
     default = TaskSpec("audio-classification", "speech-emotion", "default")

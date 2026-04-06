@@ -159,7 +159,7 @@ class LogicalPlanner:
                 "before calling sem_filter/sem_map/sem_join."
             )
 
-        system = self._prompt_builder.system_prompt()
+        system = self._prompt_builder.system_prompt(data_samples=data_samples)
         seeds: List[Plan] = []
         prior_reasonings: List[str] = []
         seen_signatures: set = set()
@@ -357,7 +357,7 @@ class LogicalPlanner:
         specific error (e.g. column references, node parameters).
         Returns the fixed plan, or None after max_retries.
         """
-        system = self._prompt_builder.system_prompt()
+        system = self._prompt_builder.system_prompt(data_samples=data_samples)
         plan_json = plan.to_json()
         ops = " → ".join(
             f"CATALOG({n.name})" if n.op == "CATALOG" and hasattr(n, "name") else n.op
