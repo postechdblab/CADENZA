@@ -1367,7 +1367,8 @@ def run_aflow_pipeline(
     ground_truth_data: Optional[pd.DataFrame] = None,
     config: Any,
     resource_manager: Any,
-) -> pd.DataFrame:
+    return_state: bool = False,
+) -> "pd.DataFrame | Tuple[pd.DataFrame, Dict[str, Any]]":
     """
     Entry point for the AFlow baseline planner.
 
@@ -1491,11 +1492,22 @@ def run_aflow_pipeline(
         best_score,
     )
 
+    result_df = full_res.df
     if output_cols:
-        missing = [c for c in output_cols if c not in full_res.df.columns]
+        missing = [c for c in output_cols if c not in result_df.columns]
         if missing:
             logger.warning("[AFLOW] missing required output cols=%s. Returning empty.", missing)
-            return df_full.iloc[:0].copy()
-        return full_res.df[output_cols]
+            result_df = df_full.iloc[:0].copy()
+        else:
+            result_df = result_df[output_cols]
 
-    return full_res.df
+    if return_state:
+        state_info = {
+            "best_code": best_code,
+            "best_score": best_score,
+            "total_cost": full_res.cost_usd,
+            "total_latency": full_res.latency_s,
+            "dump_dir": dump_dir,
+        }
+        return result_df, state_info
+    return result_df

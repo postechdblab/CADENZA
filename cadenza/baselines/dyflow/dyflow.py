@@ -410,7 +410,8 @@ def run_dyflow_pipeline(
     ground_truth_data: Optional[pd.DataFrame] = None,
     config: Any,
     resource_manager: Any,
-) -> pd.DataFrame:
+    return_state: bool = False,
+) -> "pd.DataFrame | Tuple[pd.DataFrame, Dict[str, Any]]":
     """
     Entry point for the DyFlow baseline planner.
 
@@ -545,19 +546,36 @@ def run_dyflow_pipeline(
                 full_res.n_rows_in, full_res.n_rows_out,
                 full_res.cost_usd, full_res.latency_s,
             )
+            result_df = full_res.df
             if output_cols:
-                missing = [c for c in output_cols if c not in full_res.df.columns]
+                missing = [c for c in output_cols if c not in result_df.columns]
                 if missing:
                     logger.warning("[DYFLOW] missing output cols=%s. Returning empty.", missing)
-                    return df_full.iloc[:0].copy()
-                return full_res.df[output_cols]
-            return full_res.df
+                    result_df = df_full.iloc[:0].copy()
+                else:
+                    result_df = result_df[output_cols]
         else:
             logger.warning(
                 "[DYFLOW] full execution failed: %s. Returning empty.",
                 full_res.error[:500] if full_res.error else "unknown",
             )
-            return df_full.iloc[:0].copy()
+            result_df = df_full.iloc[:0].copy()
     else:
         logger.warning("[DYFLOW] No final workflow produced. Returning empty.")
-        return df_full.iloc[:0].copy()
+        result_df = df_full.iloc[:0].copy()
+
+    if return_state:
+        state_info = {
+            "stages": dict(state.stages),
+            "workflow_log": list(state.workflow_log),
+            "error_log": list(state.error_log),
+            "reward_history": list(state.reward_history),
+            "best_reward": state.best_reward,
+            "best_code": state.best_code,
+            "final_code": final_code if final_code else None,
+            "total_time": total_time,
+            "total_cost": total_cost,
+            "n_stages": len(state.stages),
+        }
+        return result_df, state_info
+    return result_df
