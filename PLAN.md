@@ -1,9 +1,9 @@
 # PLAN
 
-## Current Status: Stable ✅
+## Current Status: Stable ✅ + SemBench 연동 완료
 
-6개 sem_* 연산 모두 동작. 4개는 파이프라인 최적화, 2개는 direct LLM.
-다음 단계: SemBench 실험.
+6개 sem_* 연산 모두 동작. SemBench 벤치마크 연동 완료.
+현재 단계: SemBench 실험 실행 (큰 scale_factor).
 
 ---
 
@@ -18,31 +18,59 @@
 | sem_agg | - | ✅ only | GT 합성 = task 자체 (순환 문제) |
 | sem_topk | - | ✅ only | ranking 기준 주관적, 평가 불가 |
 
-## Azure Live 테스트 현황 (2026-04-05)
+## SemBench 연동 현황
 
-| 테스트 | Pass Rate | Avg Q | Avg LLM% |
-|--------|-----------|-------|----------|
-| sem_filter | 5/5 | 0.96 | 18% |
-| sem_map | 5/5 | 0.99 | 6% |
-| sem_join | 5/5 | 0.90 | 11% |
-| sem_extract | 5/5 | 0.96 | 5~100% |
-| sem_filter_images | 5/5 | 0.95 | 80% |
-| sem_map_images | 5/5 | 0.90 | 53% |
-| sem_join_images | 5/5 | 1.00 | 77% |
+벤치마크 repo: `/root/sembench` (github: `rntlqvnf/SemBench-CADENZA`)
+cadenza는 `pip install -e /app`으로 editable 설치.
 
-이미지 LLM 비율(80%, 77%)은 cross-modal 특성상 본질적으로 높음.
-sem_extract LLM% 편차(5~100%)는 topic 등 주관적 태스크의 oracle GT 변동에 의한 본질적 편차.
+### Runner 구조 (구현 완료)
+
+```
+GenericLotusRunner (LOTUS LM + Azure AD 인증)
+  ├── GenericCadenzaRunner    → LotusConnector → Cadenza pipeline
+  ├── GenericAFlowRunner      → run_aflow_pipeline (MCTS 코드 탐색)
+  ├── GenericDyFlowRunner     → run_dyflow_pipeline (LLM 반복 설계)
+  └── GenericCoarseRunner     → 27 preset baseline (reviewer O2 대응)
+```
+
+### 테스트 결과 (movie Q1, scale_factor=20)
+
+| System | Rows | Time | Cost |
+|--------|------|------|------|
+| Cadenza (LOTUS fallback, threshold=300) | 3 | 1.5s | $0.006 |
+| Cadenza (pipeline, threshold=0) | 4 | 165s | $0.201 |
+| DyFlow | 2 | 30s | $0.179 |
+| AFlow | 7 | 140s | $0.306 |
+| Coarse HHH (LLM 100%) | 3 | 2.5s | $0.006 |
+| Coarse LLL (embedding 100%) | 0 | 3.3s | $0 |
+
+### LotusConnector 수정사항 (cadenza/connectors/lotus.py)
+
+- `cadenza.catalog.operators`로 import 수정 (registration → operators)
+- `CADENZA_CATALOG` 싱글턴 사용 (빈 CadenzaCatalog() 대신)
+- `ResourceManager` + `ClientRegistry`로 LLM adapter 등록 (cascade general_purpose stage용)
+- `InMemoryLLMCache.clear()` 추가 (쿼리간 독립 비용 측정)
+- Partial report 저장 (execution 실패 시에도)
+
+### DyFlow/AFlow 수정사항
+
+- `_get_latest_code_from_context` 수정: state.actions 우선 검색, metadata prefix 제거
+- safety check: `\bfrom\b` → `\bfrom\s+\w+...\s+import\b` (정상 코드 차단 방지)
+- `return_state=True` 옵션 추가 (pipeline 결과 + state info 반환)
+- runner에서 oracle GT 합성 + index-based evaluator 설정
 
 ---
 
-## SemBench 실험
+## Coarse Discrete Baseline (Reviewer O2)
 
-- 벤치마크 repo: `/root/sembench` (clone of `rntlqvnf/SemBench-CADENZA`)
-- 5개 시나리오: Movie, E-Commerce, BioDEX, Animals, MMQA (총 25 queries)
-- 비교 대상: LOTUS, Palimpzest, ThalamusDB, DocETL, AFlow 등
-- 실행: `python3 src/run.py --systems cadenza --use-cases <scenario> --model azure/gpt-4.1`
-- 결과: `files/{scenario}/raw_results/`, `files/{scenario}/metrics/`
-- 분석: `scripts/analysis.py`, 시각화: `src/plot.py`
+27개 preset: (Quality, Latency, Cost) × (H, M, L)
+
+- Q축 → LLM 모델: gpt-4.1 / mini / nano
+- L+C축 → LLM 비율 (0~100%), 나머지는 embedding(filter/join) 또는 fallback model(map/extract)
+- 실행: `python3 run.py --systems coarse --runner-args preset=HMM`
+
+구현된 연산: sem_filter, sem_map, sem_join, sem_extract
+구현된 시나리오: movie (Q1~Q10), ecomm
 
 ---
 
@@ -51,12 +79,12 @@ sem_extract LLM% 편차(5~100%)는 topic 등 주관적 태스크의 oracle GT �
 ### sem_agg / sem_topk 파이프라인
 - sem_agg: GT 합성이 task 자체와 동일 (순환 문제). direct LLM(tree-reduce) 유지.
 - sem_topk: ranking 기준이 주관적, 자동 평가 불가. direct LLM(pairwise comparison) 유지.
-- 두 operation 모두 파이프라인 최적화의 실익이 불명확 — open.
 
 ---
 
 ## Completed
 
+- SemBench 연동: LotusConnector + runner 4종 + coarse baseline ✅
 - sem_extract 파이프라인 (필드별 sem_map 분해, 병렬 실행) ✅
 - Config 정비 (per-call PhysicalPlanner, optimization_profile API) ✅
 - Legacy 정리 (bind/op_params → params 통합, expression tree only) ✅
