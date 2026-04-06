@@ -104,6 +104,7 @@ class OperatorExecutor:
             self.state.set_data_by_path(output_key, {"code": "", "metrics": {"error": err}})
             return "error", err
 
+        logger.warning("[DYFLOW] TEST_CODE extracted code (len=%d):\n%s", len(code), code[:800])
         result = self.workflow_runner.run(code, mode="validation")
 
         reward_val = _reward(
@@ -268,21 +269,26 @@ class OperatorExecutor:
 
     def _get_latest_code_from_context(self, context: str) -> str:
         """Extract the most recent workflow code from context or state."""
-        # First try extracting from context text
-        code = _extract_code(context)
-        if code and "def workflow" in code:
-            return code
-
-        # Fallback: search actions in reverse order for code
+        # First try: search actions in reverse order (most reliable source)
         act_keys = sorted(self.state.actions.keys(), reverse=True)
         for key in act_keys:
             action = self.state.actions[key]
             c = action.get("code")
             if c and "def workflow" in c:
-                return c
+                return _extract_code(c)
             c = action.get("content", "")
             extracted = _extract_code(str(c))
             if extracted and "def workflow" in extracted:
                 return extracted
+
+        # Fallback: try extracting from context text, but only the code block
+        # Context contains metadata like "act_1's Context:" which must be stripped
+        if "def workflow" in context:
+            import re
+            # Find the def workflow block
+            match = re.search(r"(def workflow\b.*)", context, re.DOTALL)
+            if match:
+                code = match.group(1).strip()
+                return _extract_code(code) if code else ""
 
         return ""

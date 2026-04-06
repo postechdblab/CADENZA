@@ -167,7 +167,7 @@ def _call_planner(model: Any, prompt: str, *, temperature: float = 0.2) -> str:
 
 _FORBIDDEN_PATTERNS = [
     r"\bimport\b",
-    r"\bfrom\b",
+    r"\bfrom\s+\w+(\.\w+)*\s+import\b",
     r"__import__",
     r"\bopen\s*\(",
     r"\bos\.",
