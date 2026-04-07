@@ -33,6 +33,17 @@ from cadenza.connectors.base import AbstractConnector
 logger = logging.getLogger(__name__)
 
 
+def _baseline_mode(config: Any) -> bool:
+    """True when pipeline_backend is a baseline (aflow / dyflow).
+
+    In baseline mode, exceptions inside Cadenza must propagate instead of
+    silently falling back to LOTUS — otherwise LOTUS does the work and the
+    measurement no longer represents the baseline.
+    """
+    common = getattr(config, "common", None)
+    return getattr(common, "pipeline_backend", "cadenza") in ("aflow", "dyflow")
+
+
 # ── LM Adapter Bridge ────────────────────────────────────────────────────────
 
 
@@ -206,8 +217,10 @@ class LotusConnector(AbstractConnector):
                         return result_df, stats
                     return result_df
                 except Exception:
-                    logger.exception("[LotusConnector] sem_filter failed in Cadenza, "
-                                     "falling back to LOTUS")
+                    logger.exception("[LotusConnector] sem_filter failed in Cadenza")
+                    if _baseline_mode(config):
+                        raise
+                    logger.warning("[LotusConnector] falling back to LOTUS")
 
             logger.info("[LotusConnector] sem_filter -> LOTUS (original path)")
             return connector._originals["filter"](self_accessor, user_instruction, **kwargs)
@@ -244,8 +257,10 @@ class LotusConnector(AbstractConnector):
                         logger.debug("[LotusConnector] sem_map stats: %s", stats)
                     return result_df
                 except Exception:
-                    logger.exception("[LotusConnector] sem_map failed in Cadenza, "
-                                     "falling back to LOTUS")
+                    logger.exception("[LotusConnector] sem_map failed in Cadenza")
+                    if _baseline_mode(config):
+                        raise
+                    logger.warning("[LotusConnector] falling back to LOTUS")
 
             logger.info("[LotusConnector] sem_map -> LOTUS (original path)")
             return connector._originals["map"](self_accessor, user_instruction, **kwargs)
@@ -299,8 +314,10 @@ class LotusConnector(AbstractConnector):
                         return result_df, stats
                     return result_df
                 except Exception:
-                    logger.exception("[LotusConnector] sem_join failed in Cadenza, "
-                                     "falling back to LOTUS")
+                    logger.exception("[LotusConnector] sem_join failed in Cadenza")
+                    if _baseline_mode(config):
+                        raise
+                    logger.warning("[LotusConnector] falling back to LOTUS")
 
             logger.info("[LotusConnector] sem_join -> LOTUS (original path)")
             return connector._originals["join"](
@@ -336,8 +353,10 @@ class LotusConnector(AbstractConnector):
                         logger.debug("[LotusConnector] sem_extract stats: %s", stats)
                     return result_df
                 except Exception:
-                    logger.exception("[LotusConnector] sem_extract failed in Cadenza, "
-                                     "falling back to LOTUS")
+                    logger.exception("[LotusConnector] sem_extract failed in Cadenza")
+                    if _baseline_mode(config):
+                        raise
+                    logger.warning("[LotusConnector] falling back to LOTUS")
 
             logger.info("[LotusConnector] sem_extract -> LOTUS (original path)")
             return connector._originals["extract"](
@@ -380,8 +399,10 @@ class LotusConnector(AbstractConnector):
                         logger.debug("[LotusConnector] sem_agg stats: %s", stats)
                     return result_df
                 except Exception:
-                    logger.exception("[LotusConnector] sem_agg failed in Cadenza, "
-                                     "falling back to LOTUS")
+                    logger.exception("[LotusConnector] sem_agg failed in Cadenza")
+                    if _baseline_mode(config):
+                        raise
+                    logger.warning("[LotusConnector] falling back to LOTUS")
 
             logger.info("[LotusConnector] sem_agg -> LOTUS (original path)")
             return connector._originals["agg"](
@@ -421,8 +442,10 @@ class LotusConnector(AbstractConnector):
                         return result_df, stats
                     return result_df
                 except Exception:
-                    logger.exception("[LotusConnector] sem_topk failed in Cadenza, "
-                                     "falling back to LOTUS")
+                    logger.exception("[LotusConnector] sem_topk failed in Cadenza")
+                    if _baseline_mode(config):
+                        raise
+                    logger.warning("[LotusConnector] falling back to LOTUS")
 
             logger.info("[LotusConnector] sem_topk -> LOTUS (original path)")
             return connector._originals["topk"](
@@ -437,11 +460,59 @@ class LotusConnector(AbstractConnector):
         SemAggDataframe.__call__ = _patched_agg
         SemTopKDataframe.__call__ = _patched_topk
 
+        # Patch LOTUS LM._get_top_choice to return empty string instead of
+        # raising on content-filter / safety blocks. This prevents one row
+        # from killing an entire batch (e.g., Azure content filter triggers
+        # on a movie review).
+        self._patch_lotus_lm_safety()
+
         self._installed = True
         logger.info("[LotusConnector] installed — patched sem_filter, sem_map, sem_join, "
                     "sem_extract, sem_agg, sem_topk")
         logger.info("[LotusConnector]   auto_wrap_lm=%s, custom_config=%s",
                     self._auto_wrap_lm, self._config is not None)
+
+    def _patch_lotus_lm_safety(self) -> None:
+        """Make LOTUS LM tolerant to content-filter / safety blocks.
+
+        Azure OpenAI returns ``content=None`` with ``finish_reason=content_filter``
+        when a request triggers safety filters. LOTUS's ``_get_top_choice``
+        raises ``ValueError`` on this, killing the whole batch. This patch
+        replaces it with a lenient version that logs a warning and returns
+        an empty string for filtered responses.
+        """
+        try:
+            from lotus.models import lm as lm_module
+        except ImportError:
+            return
+
+        if getattr(lm_module.LM, "_cadenza_safety_patched", False):
+            return
+
+        original_get_top_choice = lm_module.LM._get_top_choice
+
+        def lenient_get_top_choice(self_lm, response):
+            try:
+                return original_get_top_choice(self_lm, response)
+            except ValueError as e:
+                msg = str(e)
+                if "No content in response" in msg:
+                    finish = None
+                    try:
+                        finish = response.choices[0].finish_reason
+                    except Exception:
+                        pass
+                    logger.warning(
+                        "[LotusConnector] LLM returned empty content "
+                        "(finish_reason=%s) — substituting empty string",
+                        finish,
+                    )
+                    return ""
+                raise
+
+        lm_module.LM._get_top_choice = lenient_get_top_choice
+        lm_module.LM._cadenza_safety_patched = True
+        logger.info("[LotusConnector] patched lotus.LM._get_top_choice for content-filter tolerance")
 
     def uninstall(self) -> None:
         """Restore original LOTUS sem_ops."""

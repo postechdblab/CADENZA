@@ -10,10 +10,12 @@ bridges via _LMAdapterBridge when constructing LogicalPlanner instances.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from cadenza.adapters.protocol import LLMAdapter
 from cadenza.planner.physical.config import PhysicalConfig
+
+PipelineBackend = Literal["cadenza", "aflow", "dyflow"]
 
 
 def _fmt_lm(obj: Any) -> str:
@@ -35,6 +37,11 @@ class CommonConfig:
     direct_exec_model:     Optional[LLMAdapter]  = None
     oracle_model:          Optional[LLMAdapter]  = None
     sample_size:           Optional[int]         = 100
+    # Pipeline backend: "cadenza" (default planner), "aflow" (MCTS code search),
+    # or "dyflow" (LLM iterative code synthesis). The high-level sem_filter /
+    # sem_join / sem_map APIs are unchanged; only the internal planning +
+    # execution stage is swapped.
+    pipeline_backend:      PipelineBackend       = "cadenza"
 
     def __str__(self) -> str:
         return (
@@ -44,6 +51,7 @@ class CommonConfig:
             f" model={_fmt_lm(self.direct_exec_model)})\n"
             f"    - Oracle Model     : {_fmt_lm(self.oracle_model)}\n"
             f"    - Sample Size      : {self.sample_size}\n"
+            f"    - Pipeline Backend : {self.pipeline_backend}\n"
         )
 
 

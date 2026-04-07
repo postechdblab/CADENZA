@@ -1130,6 +1130,23 @@ class CadenzaOrchestrator:
         report: Optional[PipelineReport] = None,
         operation_type: Optional[str] = None,
     ) -> Tuple[pd.DataFrame, dict]:
+        # Pipeline backend dispatch — swap CADENZA's logical+physical+exec
+        # with an external baseline (AFlow / DyFlow). Same GT and column
+        # projection apply, only the planner+executor changes.
+        backend = getattr(config.common, "pipeline_backend", "cadenza")
+        if backend in ("aflow", "dyflow"):
+            return self._run_baseline_pipeline(
+                backend=backend,
+                instruction=instruction,
+                df=df,
+                table_schemas=table_schemas,
+                validation_data=validation_data,
+                ground_truth_data=ground_truth_data,
+                config=config,
+                report=report,
+                operation_type=operation_type,
+            )
+
         stats: Dict[str, Any] = {}
 
         # 1. Logical planning (B_log independent synthesis attempts)
@@ -1340,6 +1357,113 @@ class CadenzaOrchestrator:
 
         stats["run_dir"] = run_dir
         return exec_result.output, stats
+
+    def _run_baseline_pipeline(
+        self,
+        backend: str,
+        instruction: str,
+        df: pd.DataFrame,
+        table_schemas: Dict[str, List[str]],
+        validation_data: Optional[pd.DataFrame],
+        ground_truth_data: Optional[pd.DataFrame],
+        config: CadenzaConfig,
+        report: Optional[PipelineReport] = None,
+        operation_type: Optional[str] = None,
+    ) -> Tuple[pd.DataFrame, dict]:
+        """Run pipeline via an external baseline planner (AFlow / DyFlow).
+
+        Same inputs as _run_pipeline — the baseline receives the same
+        column-projected df and oracle GT, but replaces logical+physical
+        planning with code synthesis.
+
+        Input/output column inference:
+            - filter / join: input_cols == output_cols (filter-like)
+            - map: output_cols = input_cols + [_INTERNAL_MAP_COL]
+        """
+        stats: Dict[str, Any] = {}
+        t0 = time.perf_counter()
+
+        # Infer input/output cols from operation_type and table_schemas.
+        # _run_pipeline is called with df already projected to processing_cols
+        # plus TRACK_ID_COL (system column).
+        user_cols = list(table_schemas.get(_INPUT_TABLE, []))
+        if operation_type == "map":
+            input_cols = user_cols
+            output_cols = user_cols + [_INTERNAL_MAP_COL]
+        else:
+            # filter / join (sem_join is converted to sem_filter upstream)
+            input_cols = user_cols
+            output_cols = user_cols
+
+        # Pass through df with TRACK_ID_COL preserved so output can be
+        # mapped back to original rows.
+        df_full = df
+
+        # Use validation_data if provided; AFlow / DyFlow will use df_full
+        # otherwise.
+        df_val = validation_data if validation_data is not None and not validation_data.empty else df_full
+
+        if backend == "aflow":
+            from cadenza.baselines.aflow import run_aflow_pipeline
+            result_df = run_aflow_pipeline(
+                user_instruction=instruction,
+                input_cols=input_cols,
+                output_cols=output_cols,
+                df=df_full,
+                validation_data=df_val,
+                ground_truth_data=ground_truth_data,
+                config=config,
+                resource_manager=self.rm,
+            )
+        elif backend == "dyflow":
+            from cadenza.baselines.dyflow import run_dyflow_pipeline
+            result_df = run_dyflow_pipeline(
+                user_instruction=instruction,
+                input_cols=input_cols,
+                output_cols=output_cols,
+                df=df_full,
+                validation_data=df_val,
+                ground_truth_data=ground_truth_data,
+                config=config,
+                resource_manager=self.rm,
+            )
+        else:
+            raise ValueError(f"Unknown pipeline_backend: {backend}")
+
+        # Ensure TRACK_ID_COL survives so upstream sem_filter / sem_map can
+        # map results back to original rows.
+        if TRACK_ID_COL not in result_df.columns and TRACK_ID_COL in df_full.columns:
+            result_df = result_df.copy()
+            if len(result_df) == len(df_full):
+                # Same length: positional alignment.
+                result_df[TRACK_ID_COL] = df_full[TRACK_ID_COL].values
+            elif len(result_df) > 0 and result_df.index.isin(df_full.index).all():
+                # Filter-like with preserved index (e.g. df[mask]): recover via index.
+                result_df[TRACK_ID_COL] = df_full.loc[result_df.index, TRACK_ID_COL].values
+            else:
+                # Last resort: join on user input columns. Works when input
+                # rows are unique; otherwise upstream will hit KeyError.
+                join_cols = [c for c in input_cols if c in result_df.columns and c in df_full.columns]
+                if join_cols:
+                    id_lookup = (
+                        df_full[join_cols + [TRACK_ID_COL]]
+                        .drop_duplicates(subset=join_cols, keep="first")
+                    )
+                    result_df = result_df.merge(id_lookup, on=join_cols, how="left")
+
+        latency = round(time.perf_counter() - t0, 4)
+        stats["baseline"] = {"backend": backend, "latency_sec": latency}
+        stats["summary"] = {"total_latency_sec": latency}
+
+        if report is not None:
+            report.record_summary(SummaryRecord(
+                total_latency_sec=latency,
+                latency_breakdown={f"{backend}_pipeline": latency},
+                output_rows=len(result_df),
+                input_rows=len(df),
+            ))
+
+        return result_df, stats
 
     # ── Sample-based semantic plan validation ────────────────────────────────
 
