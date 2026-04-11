@@ -34,14 +34,14 @@ logger = logging.getLogger(__name__)
 
 
 def _baseline_mode(config: Any) -> bool:
-    """True when pipeline_backend is a baseline (aflow / dyflow).
+    """True when pipeline_backend is a baseline (aflow / dyflow / coarse).
 
     In baseline mode, exceptions inside Cadenza must propagate instead of
     silently falling back to LOTUS — otherwise LOTUS does the work and the
     measurement no longer represents the baseline.
     """
     common = getattr(config, "common", None)
-    return getattr(common, "pipeline_backend", "cadenza") in ("aflow", "dyflow")
+    return getattr(common, "pipeline_backend", "cadenza") in ("aflow", "dyflow", "coarse")
 
 
 # ── LM Adapter Bridge ────────────────────────────────────────────────────────
@@ -137,9 +137,11 @@ class LotusConnector(AbstractConnector):
         self,
         cadenza_config: Optional[CadenzaConfig] = None,
         auto_wrap_lm: bool = True,
+        rm: Any = None,
     ) -> None:
         self._config = cadenza_config
         self._auto_wrap_lm = auto_wrap_lm
+        self._rm = rm  # externally constructed ResourceManager (optional)
         self._installed = False
         self._originals: Dict[str, Any] = {}
         self._orchestrator: Any = None  # lazily built
@@ -563,17 +565,14 @@ class LotusConnector(AbstractConnector):
             logger.debug("[LotusConnector] auto-wrapped lotus.settings.lm (%s) as planning_model",
                          lm.model)
 
-        if config.common.direct_exec_model is None:
-            config.common.direct_exec_model = adapter
-            if config.common.direct_exec_threshold <= 0:
-                config.common.direct_exec_threshold = 10
-            logger.debug("[LotusConnector] auto-wrapped lotus.settings.lm (%s) as direct_exec_model "
-                         "(threshold=%d)", lm.model, config.common.direct_exec_threshold)
-
         if config.common.oracle_model is None:
             config.common.oracle_model = adapter
             logger.debug("[LotusConnector] auto-wrapped lotus.settings.lm (%s) as oracle_model",
                          lm.model)
+
+        # Default execution-tier threshold for auto-wrap convenience
+        if config.common.direct_exec_threshold <= 0:
+            config.common.direct_exec_threshold = 10
 
         return config
 
@@ -589,6 +588,7 @@ class LotusConnector(AbstractConnector):
             from cadenza.orchestrator import CadenzaOrchestrator
             from cadenza.adapters.registry import ClientRegistry
             from cadenza.resource.resource_manager import ResourceManager, set_resource_manager
+            from cadenza.resource.tasks import TextGeneration
 
             config = self._resolve_config()
             catalog = CADENZA_CATALOG
@@ -597,15 +597,40 @@ class LotusConnector(AbstractConnector):
             logger.info("[LotusConnector] catalog loaded: %d logical ops, %d physical impls",
                         n_logical, n_physical)
 
-            # Register LLM adapter in ResourceManager so cascade general_purpose stage works
-            registry = ClientRegistry()
-            lm_adapter = config.common.oracle_model or config.logical.planning_model
-            if lm_adapter is not None:
-                model_name = getattr(lm_adapter, "model", "default-lm")
-                registry.register_llm(model_name, lm_adapter)
-                logger.info("[LotusConnector] registered LLM '%s' in ClientRegistry", model_name)
+            if self._rm is not None:
+                # Externally-built ResourceManager: use as-is. Caller is
+                # responsible for registering adapters and assigning
+                # TextGeneration.default / .strong roles.
+                rm = self._rm
+                logger.info("[LotusConnector] using externally provided ResourceManager")
+            else:
+                # Build internal RM from config slots. Auto-assigns the first
+                # registered LLM to TextGeneration.default; with auto_wrap_lm
+                # this means the wrapped lotus.settings.lm becomes the default.
+                registry = ClientRegistry()
+                seen: Dict[str, Any] = {}
+                for adapter in (config.logical.planning_model, config.common.oracle_model):
+                    if adapter is None:
+                        continue
+                    name = getattr(adapter, "model", None) or "default-lm"
+                    if name in seen:
+                        continue
+                    registry.register_llm(name, adapter)
+                    seen[name] = adapter
+                    logger.info("[LotusConnector] registered LLM '%s' in ClientRegistry", name)
 
-            rm = ResourceManager(registry=registry, auto_discover=True)
+                rm = ResourceManager(registry=registry, auto_discover=True)
+                # If planning and oracle differ, pin .strong → planning so kernel
+                # code that asks for the strong tier (rare) gets the planning model.
+                plan_adapter = config.logical.planning_model
+                if plan_adapter is not None:
+                    plan_name = getattr(plan_adapter, "model", None) or "default-lm"
+                    if plan_name in rm.list_names():
+                        try:
+                            rm.assign(TextGeneration.strong, plan_name)
+                        except KeyError:
+                            pass
+
             set_resource_manager(rm)
 
             self._orchestrator = CadenzaOrchestrator(
@@ -637,15 +662,15 @@ def _should_use_cadenza(
     config: Optional[CadenzaConfig],
     df_2: Optional[pd.DataFrame] = None,
 ) -> bool:
-    """Decide whether Cadenza optimisation should kick in."""
-    from cadenza.orchestrator import CadenzaOrchestrator
-    result = CadenzaOrchestrator.is_optimization_available(df, config, df_2)
-    if not result:
-        threshold = config.common.direct_exec_threshold if config else 0
-        input_size = len(df) * len(df_2) if df_2 is not None else len(df)
-        logger.debug("[LotusConnector] optimization not available: input_size=%d, threshold=%d",
-                     input_size, threshold)
-    return result
+    """Decide whether Cadenza should handle this operator.
+
+    Always True when a Cadenza config is present. The orchestrator itself
+    decides between full optimization (large inputs) and the direct-exec
+    branch (small inputs, below ``direct_exec_threshold``).
+    """
+    if config is None:
+        return False
+    return True
 
 
 def _parse_lotus_cols(instruction: str) -> list[str]:

@@ -379,7 +379,6 @@ CadenzaConfig(
         oracle_model=llm,              # ground-truth synthesis for BO evaluation
         sample_size=100,               # oracle sample size
         direct_exec_threshold=50,      # rows <= this → skip optimisation, call LLM directly
-        direct_exec_model=llm,         # LLM for direct execution
     ),
     logical=LogicalConfig(
         planning_model=llm,            # intent → execution plan
@@ -388,7 +387,7 @@ CadenzaConfig(
     ),
     physical=PhysicalConfig(
         bo_n_trials=20,                # Bayesian optimisation trials
-        optimize_for="balanced",       # "quality" | "balanced" | "cost" | "fast"
+        optimize_for="balanced",       # "quality" | "balanced" | "efficiency"
         router_strategy="generative",  # "generative" (LLM-synthesised) or "random"
         planning_lm=llm,              # LLM for router synthesis (optional)
         quality_evaluator=None,        # auto-set by orchestrator
@@ -429,8 +428,8 @@ config = PhysicalConfig(
 | `logical.planning_model` | Logical planner | Translates natural language intent into an operator plan |
 | `physical.planning_lm` | Physical planner | Synthesises data-aware routers (optional) |
 | `common.oracle_model` | Validation synthesis | Generates ground-truth samples for BO quality evaluation |
-| `common.direct_exec_model` + `direct_exec_threshold` | Direct execution | Bypasses optimisation for small inputs |
-| `ClientRegistry` LLMs via `ResourceManager` | Operator execution | Called at execution time by operator implementations |
+| `ResourceManager` (`TextGeneration.default`) | Direct execution + operator execution | Bypass path for small inputs, and all cascade `general_purpose` stages. Configured by registering an LLM adapter and assigning the `TextGeneration.default` role. |
+| `common.direct_exec_threshold` | Direct execution gate | Rows ≤ threshold take the bypass path instead of full optimisation |
 
 ## Resource Manager
 

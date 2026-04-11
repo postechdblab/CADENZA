@@ -79,7 +79,6 @@ def live_config(llm_adapter, planning_adapter) -> CadenzaConfig:
     return CadenzaConfig(
         common=CommonConfig(
             direct_exec_threshold=0,
-            direct_exec_model=llm_adapter,
             oracle_model=planning_adapter,
             sample_size=20,
             log_path="/tmp/cadenza_live_reports",

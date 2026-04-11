@@ -443,7 +443,6 @@ class TestLotusConnectorConfig:
 
             assert config.logical.planning_model is not None
             assert isinstance(config.logical.planning_model, LotusLMAdapter)
-            assert config.common.direct_exec_model is not None
             assert config.common.oracle_model is not None
 
     def test_no_auto_wrap(self):
@@ -453,7 +452,6 @@ class TestLotusConnectorConfig:
             config = conn._resolve_config()
 
             assert config.logical.planning_model is None
-            assert config.common.direct_exec_model is None
             assert config.common.oracle_model is None
 
     def test_auto_wrap_no_lm_set(self):

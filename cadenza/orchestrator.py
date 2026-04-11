@@ -45,6 +45,7 @@ from cadenza.planner.logical.enumerator import RuleEnumerator
 from cadenza.planner.logical.logical_planner import LogicalPlanner
 from cadenza.planner.physical.config import PhysicalConfig
 from cadenza.planner.physical.physical_planner import PhysicalPlanner
+from cadenza.resource.tasks import TextGeneration
 
 logger = logging.getLogger(__name__)
 
@@ -135,8 +136,6 @@ class CadenzaOrchestrator:
                 return adapter
             return CachingLLMAdapter(adapter, self._llm_cache)
 
-        if self.config.common.direct_exec_model is not None:
-            self.config.common.direct_exec_model = _wrap(self.config.common.direct_exec_model)
         if self.config.common.oracle_model is not None:
             self.config.common.oracle_model = _wrap(self.config.common.oracle_model)
 
@@ -149,6 +148,27 @@ class CadenzaOrchestrator:
                     if not isinstance(resource._adapter, CachingLLMAdapter):
                         resource._adapter = _wrap(resource._adapter)
 
+    # ── Default LLM accessor (replaces direct_exec_model) ─────────────────────
+
+    def _get_default_lm(self) -> Optional[Any]:
+        """Return the LLM adapter registered as TextGeneration.default in rm.
+
+        This is the canonical "execution-tier default" LLM, used by:
+          - Direct execution paths (sem_filter / sem_map / sem_extract / sem_agg / sem_topk)
+          - Cascade general_purpose stages (via rm.get(TextGeneration.default))
+        Returns None if rm is not configured or no default is registered.
+        """
+        if self.rm is None:
+            return None
+        try:
+            from cadenza.resource.bridges import LLMAdapterResource
+            resource = self.rm.get(TextGeneration.default)
+            if isinstance(resource, LLMAdapterResource):
+                return resource._adapter
+        except KeyError:
+            pass
+        return None
+
     # ── Public API ────────────────────────────────────────────────────────────
 
     @staticmethod
@@ -157,14 +177,17 @@ class CadenzaOrchestrator:
         config: Optional[CadenzaConfig],
         df_2: Optional[pd.DataFrame] = None,
     ) -> bool:
-        """Return False when direct execution is preferred (small data or no config)."""
+        """Return False when direct execution is preferred (small data or no config).
+
+        Threshold-only check: model availability is no longer part of the decision
+        because the default execution model is owned by the ResourceManager, not
+        CadenzaConfig.
+        """
         if config is None:
             return False
 
         threshold = config.common.direct_exec_threshold
-        model = config.common.direct_exec_model
-
-        if threshold <= 0 or model is None:
+        if threshold <= 0:
             return True
 
         input_size = len(df) * len(df_2) if df_2 is not None else len(df)
@@ -175,10 +198,19 @@ class CadenzaOrchestrator:
         df: pd.DataFrame,
         config: CadenzaConfig,
     ) -> bool:
-        """Return True when data is small enough to skip the optimization pipeline."""
-        model = config.common.direct_exec_model
+        """Return True when data is small enough to skip the optimization pipeline.
+
+        Baseline backends (aflow / dyflow / coarse) must always run through
+        their own dispatch — direct exec would silently route the call to
+        cadenza's default LLM filter and the baseline would never execute.
+        """
+        backend = getattr(config.common, "pipeline_backend", "cadenza")
+        if backend in ("aflow", "dyflow", "coarse"):
+            return False
         threshold = config.common.direct_exec_threshold
-        if model is None or threshold <= 0:
+        if threshold <= 0:
+            return False
+        if self._get_default_lm() is None:
             return False
         return len(df) <= threshold
 
@@ -208,21 +240,45 @@ class CadenzaOrchestrator:
         cols: List[str],
         model: Any,
     ) -> pd.DataFrame:
-        """Run filter directly via LLM — no planning or optimization."""
+        """Run filter directly via LLM — no planning or optimization.
+
+        Substitutes ``{col}`` placeholders in the instruction with row values
+        (LOTUS-style) before sending to the model. Uses a direct binary
+        classifier framing instead of the Context/Claim wrap, which empirically
+        improves recall of borderline-positive rows on small batches.
+        """
         docs = _df_to_docs(df, cols)
-        prompts = [
-            [Message(
-                role="user",
-                content=(
-                    f"Instruction: {instruction}\n\n"
-                    f"Row: {json.dumps(doc, ensure_ascii=False)}\n\n"
-                    "Answer with exactly 'true' or 'false'."
-                ),
-            )]
-            for doc in docs
-        ]
+        sys_instruction = (
+            "You are a binary classifier. Read the user's question carefully "
+            "and respond with exactly one word: True or False."
+        )
+        prompts = []
+        for doc in docs:
+            substituted = instruction
+            any_substituted = False
+            for col in cols:
+                placeholder = "{" + col + "}"
+                if placeholder in substituted:
+                    substituted = substituted.replace(placeholder, str(doc.get(col, "")))
+                    any_substituted = True
+            # Trim trailing punctuation/whitespace so row text isn't followed
+            # by an orphan period from the instruction template.
+            substituted = substituted.rstrip(". \n\t")
+            if any_substituted:
+                user_content = substituted
+            else:
+                # Fallback when the user did not reference columns explicitly:
+                # provide the row data via the Context/Claim wrap.
+                user_content = (
+                    f"Context:\n{_format_row_text(doc)}\n\n"
+                    f"Claim: {substituted}"
+                )
+            prompts.append([
+                Message(role="system", content=sys_instruction),
+                Message(role="user", content=user_content),
+            ])
         result = model.generate(prompts)
-        keep = ["true" in r.lower() for r in result.outputs]
+        keep = [_parse_filter_answer(r) for r in result.outputs]
         return df[keep].copy()
 
     def _direct_map(
@@ -233,19 +289,36 @@ class CadenzaOrchestrator:
         model: Any,
         suffix: str,
     ) -> pd.DataFrame:
-        """Run map directly via LLM — no planning or optimization."""
+        """Run map directly via LLM — no planning or optimization.
+
+        Mirrors LOTUS ``map_formatter`` (zero-shot, non-CoT branch).
+        """
         docs = _df_to_docs(df, cols)
-        prompts = [
-            [Message(
-                role="user",
-                content=(
-                    f"Instruction: {instruction}\n\n"
-                    f"Row: {json.dumps(doc, ensure_ascii=False)}\n\n"
-                    "Output:"
-                ),
-            )]
-            for doc in docs
-        ]
+        sys_instruction = (
+            "You answer the user's instruction directly and concisely. "
+            "Do not add explanations or commentary unless the instruction asks for them."
+        )
+        prompts = []
+        for doc in docs:
+            substituted = instruction
+            any_substituted = False
+            for col in cols:
+                placeholder = "{" + col + "}"
+                if placeholder in substituted:
+                    substituted = substituted.replace(placeholder, str(doc.get(col, "")))
+                    any_substituted = True
+            substituted = substituted.rstrip(". \n\t")
+            if any_substituted:
+                user_content = substituted
+            else:
+                user_content = (
+                    f"Context:\n{_format_row_text(doc)}\n\n"
+                    f"Instruction: {substituted}"
+                )
+            prompts.append([
+                Message(role="system", content=sys_instruction),
+                Message(role="user", content=user_content),
+            ])
         result = model.generate(prompts)
         out = df.copy()
         out[suffix] = result.outputs
@@ -273,7 +346,7 @@ class CadenzaOrchestrator:
 
         # Direct execution path: bypass optimization for small inputs
         if self._should_use_direct_exec(df, config):
-            direct_model = config.common.direct_exec_model
+            direct_model = self._get_default_lm()
             t0 = time.perf_counter()
             filtered = self._direct_filter(instruction, df_tracked, processing_cols, direct_model)
             latency = time.perf_counter() - t0
@@ -395,7 +468,7 @@ class CadenzaOrchestrator:
 
         # Direct execution path: bypass optimization for small inputs
         if self._should_use_direct_exec(df, config):
-            direct_model = config.common.direct_exec_model
+            direct_model = self._get_default_lm()
             t0 = time.perf_counter()
             result = self._direct_map(instruction, df_tracked, processing_cols, direct_model, suffix)
             latency = time.perf_counter() - t0
@@ -684,15 +757,15 @@ class CadenzaOrchestrator:
         config = cadenza_config or self.config
 
         # Verify at least one model is available
-        has_direct = config.common.direct_exec_model is not None
+        default_lm = self._get_default_lm()
         has_planning = config.logical.planning_model is not None
-        if not has_direct and not has_planning:
+        if default_lm is None and not has_planning:
             raise ValueError("sem_extract requires at least one model configured "
-                             "(direct_exec_model or planning_model)")
+                             "(rm TextGeneration.default or planning_model)")
 
         # Direct execution path
         if self._should_use_direct_exec(df, config):
-            direct_model = config.common.direct_exec_model or config.logical.planning_model
+            direct_model = default_lm or config.logical.planning_model
             # Convert list specs to slash-separated strings for direct LLM
             direct_cols = {
                 k: "/".join(v) if isinstance(v, list) else v
@@ -919,7 +992,7 @@ class CadenzaOrchestrator:
             (df_with_one_row_per_group, stats_dict)
         """
         config = cadenza_config or self.config
-        model = config.common.direct_exec_model
+        model = self._get_default_lm()
         if model is None:
             model = config.logical.planning_model
         if model is None:
@@ -1076,7 +1149,7 @@ class CadenzaOrchestrator:
             (top_k_df, stats_dict)
         """
         config = cadenza_config or self.config
-        model = config.common.direct_exec_model
+        model = self._get_default_lm()
         if model is None:
             model = config.logical.planning_model
         if model is None:
@@ -1134,7 +1207,7 @@ class CadenzaOrchestrator:
         # with an external baseline (AFlow / DyFlow). Same GT and column
         # projection apply, only the planner+executor changes.
         backend = getattr(config.common, "pipeline_backend", "cadenza")
-        if backend in ("aflow", "dyflow"):
+        if backend in ("aflow", "dyflow", "coarse"):
             return self._run_baseline_pipeline(
                 backend=backend,
                 instruction=instruction,
@@ -1291,7 +1364,7 @@ class CadenzaOrchestrator:
         if phys_config.planning_lm is None and self.config.physical.planning_lm is not None:
             phys_config.planning_lm = self.config.physical.planning_lm
         if not hasattr(phys_config, "_direct_exec_model") or phys_config._direct_exec_model is None:
-            phys_config._direct_exec_model = config.common.direct_exec_model
+            phys_config._direct_exec_model = self._get_default_lm()
         planner = PhysicalPlanner(
             self.catalog,
             config=phys_config,
@@ -1427,6 +1500,18 @@ class CadenzaOrchestrator:
                 config=config,
                 resource_manager=self.rm,
             )
+        elif backend == "coarse":
+            from cadenza.baselines.coarse import run_coarse_pipeline
+            result_df = run_coarse_pipeline(
+                user_instruction=instruction,
+                input_cols=input_cols,
+                output_cols=output_cols,
+                df=df_full,
+                validation_data=df_val,
+                ground_truth_data=ground_truth_data,
+                config=config,
+                resource_manager=self.rm,
+            )
         else:
             raise ValueError(f"Unknown pipeline_backend: {backend}")
 
@@ -1476,6 +1561,12 @@ class CadenzaOrchestrator:
         cols: List[str],
         config: CadenzaConfig,
     ) -> Tuple[Optional[pd.DataFrame], Optional[pd.DataFrame]]:
+        # Coarse baseline never reads validation/ground_truth data, so calling
+        # the oracle here is pure cost waste (and pollutes the metric with
+        # spurious planning-LM tokens). aflow/dyflow keep using the oracle.
+        if getattr(config.common, "pipeline_backend", "cadenza") == "coarse":
+            return None, None
+
         oracle = config.common.oracle_model
         sample_size = config.common.sample_size or 0
 
@@ -1518,6 +1609,10 @@ class CadenzaOrchestrator:
         cols: List[str],
         config: CadenzaConfig,
     ) -> Tuple[Optional[pd.DataFrame], Optional[pd.DataFrame]]:
+        # See _synthesize_filter_validation_data: coarse ignores oracle data.
+        if getattr(config.common, "pipeline_backend", "cadenza") == "coarse":
+            return None, None
+
         oracle = config.common.oracle_model
         sample_size = config.common.sample_size or 0
 
@@ -1833,6 +1928,33 @@ def _df_to_docs(df: pd.DataFrame, cols: List[str]) -> List[Dict]:
     """Convert DataFrame rows to list of dicts (only specified columns)."""
     available = [c for c in cols if c in df.columns]
     return df[available].to_dict(orient="records")
+
+
+def _format_row_text(doc: Dict) -> str:
+    """Format a single row as ``key: value`` lines.
+
+    Matches LOTUS ``df2text`` DEFAULT serialization so that direct-exec
+    prompts are byte-equivalent to ``lotus.sem_filter`` / ``sem_map``
+    contexts (sans the few-shot examples and CoT scaffolding).
+    """
+    return "\n".join(f"{k}: {v}" for k, v in doc.items())
+
+
+def _parse_filter_answer(output: str) -> bool:
+    """Parse a LOTUS-style filter response into a boolean.
+
+    LOTUS expects 'True' or 'False' (with optional surrounding text).
+    We accept any response that contains 'true' as True; everything else
+    (including unparseable / content-filtered empty strings) is False.
+    """
+    if not output:
+        return False
+    text = output.strip().lower()
+    # Strip a leading "answer:" if present
+    if text.startswith("answer:"):
+        text = text[len("answer:"):].strip()
+    # Match the first standalone token
+    return text.startswith("true") or text == "true"
 
 
 def _is_pil_image(value: object) -> bool:

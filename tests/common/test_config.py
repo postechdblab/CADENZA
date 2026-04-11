@@ -64,11 +64,6 @@ def test_cfg_04_oracle_model_default_is_none():
     assert cfg.oracle_model is None
 
 
-def test_cfg_04_direct_exec_model_default_is_none():
-    cfg = CommonConfig()
-    assert cfg.direct_exec_model is None
-
-
 # ── T-CFG-05 ──────────────────────────────────────────────────────────────────
 
 def test_cfg_05_physical_config_accessible():

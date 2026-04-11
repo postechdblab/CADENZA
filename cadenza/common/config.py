@@ -15,7 +15,7 @@ from typing import Any, Literal, Optional
 from cadenza.adapters.protocol import LLMAdapter
 from cadenza.planner.physical.config import PhysicalConfig
 
-PipelineBackend = Literal["cadenza", "aflow", "dyflow"]
+PipelineBackend = Literal["cadenza", "aflow", "dyflow", "coarse"]
 
 
 def _fmt_lm(obj: Any) -> str:
@@ -34,7 +34,6 @@ def _fmt_lm(obj: Any) -> str:
 class CommonConfig:
     log_path:              Optional[str]         = None
     direct_exec_threshold: int                   = 0
-    direct_exec_model:     Optional[LLMAdapter]  = None
     oracle_model:          Optional[LLMAdapter]  = None
     sample_size:           Optional[int]         = 100
     # Pipeline backend: "cadenza" (default planner), "aflow" (MCTS code search),
@@ -46,12 +45,11 @@ class CommonConfig:
     def __str__(self) -> str:
         return (
             f"  [CommonConfig]\n"
-            f"    - Log Path         : {self.log_path}\n"
-            f"    - Direct Exec      : (threshold={self.direct_exec_threshold},"
-            f" model={_fmt_lm(self.direct_exec_model)})\n"
-            f"    - Oracle Model     : {_fmt_lm(self.oracle_model)}\n"
-            f"    - Sample Size      : {self.sample_size}\n"
-            f"    - Pipeline Backend : {self.pipeline_backend}\n"
+            f"    - Log Path             : {self.log_path}\n"
+            f"    - Direct Exec Threshold: {self.direct_exec_threshold}\n"
+            f"    - Oracle Model         : {_fmt_lm(self.oracle_model)}\n"
+            f"    - Sample Size          : {self.sample_size}\n"
+            f"    - Pipeline Backend     : {self.pipeline_backend}\n"
         )
 
 

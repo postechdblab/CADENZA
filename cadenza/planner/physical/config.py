@@ -11,17 +11,16 @@ from typing import Any, Callable, Literal, Optional, Tuple
 from cadenza.adapters.protocol import LLMAdapter
 
 _PROFILES = {
-    "quality":  (1.0, 0.1, 0.1),
-    "balanced": (1.0, 0.4, 0.3),
-    "cost":     (0.6, 1.0, 0.3),
-    "fast":     (0.6, 0.2, 1.0),
+    "quality":    (1.0, 0.1, 0.1),
+    "balanced":   (1.0, 0.4, 0.3),
+    "efficiency": (0.3, 1.0, 1.0),
 }
 
 
 @dataclass
 class PhysicalConfig:
     # ── Optimization profile ─────────────────────────────────────────────────
-    optimize_for: Literal["quality", "balanced", "cost", "fast"] = "balanced"
+    optimize_for: Literal["quality", "balanced", "efficiency"] = "balanced"
     w_quality: Optional[float] = None   # override profile weight
     w_cost: Optional[float] = None      # override profile weight
     w_latency: Optional[float] = None   # override profile weight

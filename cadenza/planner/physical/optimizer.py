@@ -63,7 +63,7 @@ class PhysicalPlanOptimizer:
     def _profile_baseline(self, val_df: pd.DataFrame) -> None:
         """Estimate cost/latency baselines from a small LLM sample.
 
-        Sends 3 sample rows through the direct_exec_model to measure
+        Sends 3 sample rows through the default LLM (TextGeneration.default) to measure
         per-row cost and latency, then scales to the full validation set.
         These baselines are used for log-normalization in the BO objective.
         """

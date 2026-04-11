@@ -51,11 +51,16 @@ def _exec_result(df: pd.DataFrame) -> ExecutionResult:
 def _make_orchestrator(
     result_df: pd.DataFrame,
     physical_plan: Optional[PhysicalPlan] = None,
+    default_lm: Any = None,
 ) -> CadenzaOrchestrator:
     """Build an orchestrator with mocked planners and engine.
 
     Uses the config-based constructor, then replaces internal components with
     mocks so tests exercise only orchestrator logic (tracking, merging, etc.).
+
+    If ``default_lm`` is given, it is exposed via ``_get_default_lm()`` so
+    direct-exec paths can find it (replaces the old ``direct_exec_model``
+    config slot).
     """
     catalog = CadenzaCatalog()
     pp = physical_plan or _physical_plan()
@@ -71,6 +76,10 @@ def _make_orchestrator(
 
     orch.execution_engine = MagicMock()
     orch.execution_engine.execute.return_value = _exec_result(result_df)
+
+    # Inject default LLM (replaces old direct_exec_model config slot)
+    if default_lm is not None:
+        orch._get_default_lm = lambda: default_lm
 
     return orch
 
@@ -234,21 +243,12 @@ def test_orch_09_zero_threshold_returns_true():
     assert CadenzaOrchestrator.is_optimization_available(df, cfg) is True
 
 
-def test_orch_09_no_direct_exec_model_returns_true():
-    df = pd.DataFrame({"x": range(5)})
-    cfg = CadenzaConfig.default()
-    cfg.common.direct_exec_threshold = 100
-    cfg.common.direct_exec_model = None
-    assert CadenzaOrchestrator.is_optimization_available(df, cfg) is True
-
-
 # ── T-ORCH-10: is_optimization_available input_size <= threshold ─────────────
 
 def test_orch_10_small_input_returns_false():
     df = pd.DataFrame({"x": range(5)})
     cfg = CadenzaConfig.default()
     cfg.common.direct_exec_threshold = 10
-    cfg.common.direct_exec_model = MagicMock()  # non-None
 
     assert CadenzaOrchestrator.is_optimization_available(df, cfg) is False
 
@@ -257,7 +257,6 @@ def test_orch_10_large_input_returns_true():
     df = pd.DataFrame({"x": range(50)})
     cfg = CadenzaConfig.default()
     cfg.common.direct_exec_threshold = 10
-    cfg.common.direct_exec_model = MagicMock()
 
     assert CadenzaOrchestrator.is_optimization_available(df, cfg) is True
 
@@ -267,7 +266,6 @@ def test_orch_10_join_uses_cartesian_size():
     df2 = pd.DataFrame({"y": range(4)})  # 4*4=16 > threshold 10
     cfg = CadenzaConfig.default()
     cfg.common.direct_exec_threshold = 10
-    cfg.common.direct_exec_model = MagicMock()
 
     assert CadenzaOrchestrator.is_optimization_available(df1, cfg, df_2=df2) is True
 
@@ -339,9 +337,9 @@ def _mock_direct_model(outputs: list[str]) -> MagicMock:
 def test_orch_14_direct_filter_keeps_true_rows():
     df = pd.DataFrame({"text": ["good", "bad", "ok"]})
     model = _mock_direct_model(["true", "false", "True"])
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=10, direct_exec_model=model))
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=10))
 
-    orch = _make_orchestrator(pd.DataFrame())
+    orch = _make_orchestrator(pd.DataFrame(), default_lm=model)
 
     filtered, stats = orch.sem_filter("keep good rows", df, cadenza_config=cfg)
 
@@ -353,9 +351,9 @@ def test_orch_14_direct_filter_keeps_true_rows():
 def test_orch_14_direct_filter_removes_track_id_if_not_in_original():
     df = pd.DataFrame({"text": ["a", "b"]})
     model = _mock_direct_model(["true", "false"])
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=10, direct_exec_model=model))
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=10))
 
-    orch = _make_orchestrator(pd.DataFrame())
+    orch = _make_orchestrator(pd.DataFrame(), default_lm=model)
     filtered, _ = orch.sem_filter("keep", df, cadenza_config=cfg)
 
     assert TRACK_ID_COL not in filtered.columns
@@ -364,11 +362,11 @@ def test_orch_14_direct_filter_removes_track_id_if_not_in_original():
 def test_orch_14_direct_filter_not_triggered_above_threshold():
     df = pd.DataFrame({"text": [f"row{i}" for i in range(20)]})
     model = _mock_direct_model(["true"] * 20)
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=10, direct_exec_model=model))
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=10))
 
     # Engine returns subset to simulate pipeline
     result_df = pd.DataFrame({TRACK_ID_COL: list(range(20)), "text": [f"row{i}" for i in range(20)]})
-    orch = _make_orchestrator(result_df)
+    orch = _make_orchestrator(result_df, default_lm=model)
 
     orch.sem_filter("keep", df, cadenza_config=cfg)
 
@@ -379,7 +377,7 @@ def test_orch_14_direct_filter_not_triggered_above_threshold():
 
 def test_orch_14_direct_filter_no_model_uses_pipeline():
     df = pd.DataFrame({"text": ["a", "b", "c"]})
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=10, direct_exec_model=None))
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=10))
 
     result_df = pd.DataFrame({TRACK_ID_COL: [0, 1, 2], "text": ["a", "b", "c"]})
     orch = _make_orchestrator(result_df)
@@ -394,9 +392,9 @@ def test_orch_14_direct_filter_no_model_uses_pipeline():
 def test_orch_15_direct_map_adds_suffix_column():
     df = pd.DataFrame({"text": ["hello", "world"]})
     model = _mock_direct_model(["greeting", "noun"])
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=10, direct_exec_model=model))
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=10))
 
-    orch = _make_orchestrator(pd.DataFrame())
+    orch = _make_orchestrator(pd.DataFrame(), default_lm=model)
 
     mapped, stats = orch.sem_map("classify", df, suffix="_label", cadenza_config=cfg)
 
@@ -409,9 +407,9 @@ def test_orch_15_direct_map_adds_suffix_column():
 def test_orch_15_direct_map_preserves_original_columns():
     df = pd.DataFrame({"id": [1, 2], "text": ["a", "b"]})
     model = _mock_direct_model(["x", "y"])
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=10, direct_exec_model=model))
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=10))
 
-    orch = _make_orchestrator(pd.DataFrame())
+    orch = _make_orchestrator(pd.DataFrame(), default_lm=model)
     mapped, _ = orch.sem_map("classify", df, suffix="_out", cadenza_config=cfg)
 
     assert "id" in mapped.columns
@@ -422,14 +420,14 @@ def test_orch_15_direct_map_preserves_original_columns():
 def test_orch_15_direct_map_not_triggered_above_threshold():
     df = pd.DataFrame({"text": [f"row{i}" for i in range(20)]})
     model = _mock_direct_model(["x"] * 20)
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=10, direct_exec_model=model))
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=10))
 
     result_df = pd.DataFrame({
         TRACK_ID_COL: list(range(20)),
         "text": [f"row{i}" for i in range(20)],
         "map_output": ["v"] * 20,
     })
-    orch = _make_orchestrator(result_df)
+    orch = _make_orchestrator(result_df, default_lm=model)
 
     orch.sem_map("classify", df, cadenza_config=cfg)
 
@@ -446,9 +444,9 @@ def test_orch_16_extract_adds_output_columns():
         '{"sentiment": "positive", "rating": "5"}',
         '{"sentiment": "negative", "rating": "1"}',
     ])
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_model=model, direct_exec_threshold=1000))
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=1000))
 
-    orch = _make_orchestrator(pd.DataFrame())
+    orch = _make_orchestrator(pd.DataFrame(), default_lm=model)
     result, stats = orch.sem_extract(
         df, input_cols=["text"],
         output_cols={"sentiment": "positive/negative", "rating": "1-5"},
@@ -465,9 +463,9 @@ def test_orch_16_extract_adds_output_columns():
 def test_orch_16_extract_preserves_original_columns():
     df = pd.DataFrame({"id": [1, 2], "text": ["a", "b"]})
     model = _mock_direct_model(['{"mood": "happy"}', '{"mood": "sad"}'])
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_model=model, direct_exec_threshold=1000))
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=1000))
 
-    orch = _make_orchestrator(pd.DataFrame())
+    orch = _make_orchestrator(pd.DataFrame(), default_lm=model)
     result, _ = orch.sem_extract(
         df, input_cols=["text"],
         output_cols={"mood": None},
@@ -482,9 +480,9 @@ def test_orch_16_extract_preserves_original_columns():
 def test_orch_16_extract_handles_malformed_json():
     df = pd.DataFrame({"text": ["hello", "world"]})
     model = _mock_direct_model(["not json at all", "also bad"])
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_model=model, direct_exec_threshold=1000))
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=1000))
 
-    orch = _make_orchestrator(pd.DataFrame())
+    orch = _make_orchestrator(pd.DataFrame(), default_lm=model)
     result, _ = orch.sem_extract(
         df, input_cols=["text"],
         output_cols={"field": "something"},
@@ -499,9 +497,9 @@ def test_orch_16_extract_handles_malformed_json():
 def test_orch_16_extract_handles_json_embedded_in_text():
     df = pd.DataFrame({"text": ["test"]})
     model = _mock_direct_model(['Here is the result: {"topic": "AI"}'])
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_model=model, direct_exec_threshold=1000))
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=1000))
 
-    orch = _make_orchestrator(pd.DataFrame())
+    orch = _make_orchestrator(pd.DataFrame(), default_lm=model)
     result, _ = orch.sem_extract(
         df, input_cols=["text"],
         output_cols={"topic": None},
@@ -513,7 +511,7 @@ def test_orch_16_extract_handles_json_embedded_in_text():
 
 def test_orch_16_extract_no_model_raises():
     df = pd.DataFrame({"text": ["hello"]})
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_model=None))
+    cfg = CadenzaConfig(common=CommonConfig())
 
     orch = _make_orchestrator(pd.DataFrame())
     with pytest.raises(ValueError, match="sem_extract requires"):
@@ -526,9 +524,9 @@ def test_orch_16_extract_no_model_raises():
 def test_orch_17_agg_produces_single_row():
     df = pd.DataFrame({"text": ["doc1", "doc2", "doc3"]})
     model = _mock_direct_model(["Summary of all documents"])
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_model=model, direct_exec_threshold=1000))
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=1000))
 
-    orch = _make_orchestrator(pd.DataFrame())
+    orch = _make_orchestrator(pd.DataFrame(), default_lm=model)
     result, stats = orch.sem_agg(
         "Summarize the key points",
         df, cols=["text"],
@@ -544,9 +542,9 @@ def test_orch_17_agg_produces_single_row():
 def test_orch_17_agg_custom_suffix():
     df = pd.DataFrame({"text": ["a", "b"]})
     model = _mock_direct_model(["combined"])
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_model=model, direct_exec_threshold=1000))
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=1000))
 
-    orch = _make_orchestrator(pd.DataFrame())
+    orch = _make_orchestrator(pd.DataFrame(), default_lm=model)
     result, _ = orch.sem_agg(
         "Summarize", df, cols=["text"],
         suffix="_summary",
@@ -567,9 +565,9 @@ def test_orch_17_agg_with_group_by():
         outputs=[f"summary_{i}" for i in range(len(prompts))],
         usage=Usage(), model="mock",
     ))
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_model=model, direct_exec_threshold=1000))
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=1000))
 
-    orch = _make_orchestrator(pd.DataFrame())
+    orch = _make_orchestrator(pd.DataFrame(), default_lm=model)
     result, stats = orch.sem_agg(
         "Summarize", df,
         cols=["text"],
@@ -600,9 +598,9 @@ def test_orch_17_agg_hierarchical_batching():
             )
         return GenerateResult(outputs=["final summary"], usage=Usage(), model="mock")
     model.generate = fake_generate
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_model=model, direct_exec_threshold=1000))
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=1000))
 
-    orch = _make_orchestrator(pd.DataFrame())
+    orch = _make_orchestrator(pd.DataFrame(), default_lm=model)
     result, _ = orch.sem_agg("Summarize", df, cols=["text"], cadenza_config=cfg)
 
     assert len(result) == 1
@@ -612,7 +610,7 @@ def test_orch_17_agg_hierarchical_batching():
 
 def test_orch_17_agg_no_model_raises():
     df = pd.DataFrame({"text": ["a"]})
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_model=None))
+    cfg = CadenzaConfig(common=CommonConfig())
 
     orch = _make_orchestrator(pd.DataFrame())
     with pytest.raises(ValueError, match="sem_agg requires"):
@@ -630,9 +628,9 @@ def test_orch_18_topk_returns_k_rows():
         outputs=["Document 1"] * len(prompts),
         usage=Usage(), model="mock",
     ))
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_model=model, direct_exec_threshold=1000))
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=1000))
 
-    orch = _make_orchestrator(pd.DataFrame())
+    orch = _make_orchestrator(pd.DataFrame(), default_lm=model)
     result, stats = orch.sem_topk(
         "Most relevant to beginners",
         df, k=2, cols=["title"],
@@ -648,9 +646,9 @@ def test_orch_18_topk_returns_k_rows():
 def test_orch_18_topk_k_greater_than_n():
     df = pd.DataFrame({"text": ["a", "b"]})
     model = _mock_direct_model(["Document 1"])  # one comparison for 2 items
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_model=model, direct_exec_threshold=1000))
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=1000))
 
-    orch = _make_orchestrator(pd.DataFrame())
+    orch = _make_orchestrator(pd.DataFrame(), default_lm=model)
     result, stats = orch.sem_topk(
         "best", df, k=10, cols=["text"],
         cadenza_config=cfg,
@@ -667,9 +665,9 @@ def test_orch_18_topk_preserves_columns():
         outputs=["Document 1"] * len(prompts),
         usage=Usage(), model="mock",
     ))
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_model=model, direct_exec_threshold=1000))
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=1000))
 
-    orch = _make_orchestrator(pd.DataFrame())
+    orch = _make_orchestrator(pd.DataFrame(), default_lm=model)
     result, _ = orch.sem_topk("best", df, k=2, cadenza_config=cfg)
 
     assert "id" in result.columns
@@ -681,9 +679,9 @@ def test_orch_18_topk_naive_for_small_n():
     df = pd.DataFrame({"text": ["a", "b", "c"]})
     # 3 pairs: (a,b), (a,c), (b,c) → "Document 2" always wins → c wins
     model = _mock_direct_model(["Document 2", "Document 2", "Document 2"])
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_model=model, direct_exec_threshold=1000))
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=1000))
 
-    orch = _make_orchestrator(pd.DataFrame())
+    orch = _make_orchestrator(pd.DataFrame(), default_lm=model)
     result, _ = orch.sem_topk("best", df, k=1, cols=["text"], cadenza_config=cfg)
 
     assert len(result) == 1
@@ -693,7 +691,7 @@ def test_orch_18_topk_naive_for_small_n():
 
 def test_orch_18_topk_no_model_raises():
     df = pd.DataFrame({"text": ["a"]})
-    cfg = CadenzaConfig(common=CommonConfig(direct_exec_model=None))
+    cfg = CadenzaConfig(common=CommonConfig())
 
     orch = _make_orchestrator(pd.DataFrame())
     with pytest.raises(ValueError, match="sem_topk requires"):
