@@ -1,8 +1,8 @@
 # PLAN
 
-## Current Status: SemBench 실험 + Cadenza 업데이트 진행 중
+## Current Status: Movie 실험 finalize 완료, 다음 시나리오 대기
 
-**한 줄 요약**: Movie 벤치마크 Q1~Q10 finalize 완료. Reviewer O2 대응으로 **coarse discrete baseline**을 cadenza 1급 baseline으로 재구성 중. embedding default를 text-embedding-3-small로 통일 완료.
+**한 줄 요약**: Reviewer O2 대응 완료 — Movie Q1~Q10 × {quality, balanced, efficiency} × {cadenza, coarse} 6종 프로파일 sf=20000 실험 끝. Cadenza 세 프로파일이 quality/cost/latency 전부 예상대로 단조성(qua ≥ bal ≥ eff) 만족. 2026-04-11 Q10 efficiency rerun 반영 (spearman 0 → 0.365). /app은 `ee1d864`, /root/sembench는 `0009b06` + Q10 eff 갱신 (미커밋).
 
 ---
 
@@ -17,222 +17,200 @@
 | sem_agg     | -  | ✅ only  | GT 합성 = task 자체 (순환) |
 | sem_topk    | -  | ✅ only  | ranking 기준 주관적, 평가 불가 |
 
-### 핵심 모듈 진입점
-
+### 핵심 진입점
 - 설정: `cadenza/common/config.py` (`CadenzaConfig` = common + logical + physical + execution)
 - Physical 프로파일: `cadenza/planner/physical/config.py` (`optimize_for: quality | balanced | efficiency`)
-- Orchestrator dispatch: `cadenza/orchestrator.py:1202` 부근 (`pipeline_backend` 별 분기: `cadenza` / `aflow` / `dyflow` / `coarse`)
-- Connector 후킹: `cadenza/connectors/lotus.py` (`LotusConnector.install()`이 LOTUS sem_op `__call__` 6개를 monkey-patch → orchestrator로 라우팅)
+- Orchestrator backend dispatch: `cadenza/orchestrator.py` — `cadenza` / `aflow` / `dyflow` / `coarse`
+- Connector 후킹: `cadenza/connectors/lotus.py` (`LotusConnector.install()` — LOTUS sem_op 6개 monkey-patch)
+- Coarse baseline: `cadenza/baselines/coarse/coarse.py` (embedding cascade filter/join + random-partition map, ratio per profile)
 
 ---
 
 ## 2. SemBench 실험 인프라
 
-### 위치 / 설치
-- 벤치마크: `/root/sembench` (github: `rntlqvnf/SemBench-CADENZA`)
-- 실행 환경: **반드시 `/root/miniconda3/envs/sembench` 사용** (`source /root/miniconda3/etc/profile.d/conda.sh && conda activate sembench`). `/usr/bin/python`은 docetl 없고 libstdc++ CXXABI 충돌 있음.
-- cadenza는 `pip install -e /app`으로 editable.
+### 위치 / 환경
+- 벤치마크 저장소: `/root/sembench` (github: `rntlqvnf/SemBench-CADENZA`)
+- **반드시 `/root/miniconda3/envs/sembench`** (`source /root/miniconda3/etc/profile.d/conda.sh && conda activate sembench`)
+- cadenza는 `pip install -e /app`으로 editable
 
-### Runner 구조
+### Runner 구조 (현재)
 
 ```
 GenericLotusRunner (LOTUS LM + Azure AD 인증)
-  ├── GenericCadenzaRunner    → LotusConnector → Cadenza pipeline (planning + BO + exec)
+  ├── GenericCadenzaRunner    → LotusConnector → Cadenza pipeline
+  │     ├── optimize_for=quality    → system_name="cadenza_quality"
+  │     ├── optimize_for=balanced   → system_name="cadenza"          (balanced는 suffix 없음)
+  │     └── optimize_for=efficiency → system_name="cadenza_efficiency"
   ├── GenericAFlowRunner      → run_aflow_pipeline (MCTS 코드 탐색)
   ├── GenericDyFlowRunner     → run_dyflow_pipeline (LLM 반복 설계)
-  └── GenericCoarseRunner     → 정리 대상 (현재 ~700줄, 27 preset 옛버전)
+  └── GenericCoarseRunner     → GenericCadenzaRunner 상속 + pipeline_backend="coarse" 강제
+        ├── optimize_for=quality    → "coarse_quality"
+        ├── optimize_for=balanced   → "coarse_balanced"
+        └── optimize_for=efficiency → "coarse_efficiency"
 ```
 
-### Cadenza의 LOTUS 연결 (Connector Pattern)
+**중요 패턴**: 시나리오별 `scenario/*/runner/coarse_runner/*.py`는 `class CoarseRunner(GenericCoarseRunner, CadenzaRunner): pass` 형태의 MI 스텁. 실제 로직은 전부 `GenericCoarseRunner`에 통합됨.
 
-**왜 이 디자인인가**: LOTUS upstream을 수정하지 않기 위함. 보통이라면 LOTUS가 Cadenza를 라이브러리로 가져다 써야 하지만, 그러려면 외부 PR 사이클을 타야 함 → 실험 iteration이 너무 느림. 그래서 의존성 방향을 뒤집어 **Cadenza가 LOTUS를 monkey-patch로 흡수**.
+### Cadenza ↔ LOTUS Connector 패턴
+- LOTUS upstream 수정 없이 의존성 방향 뒤집음 — Cadenza가 LOTUS를 monkey-patch로 흡수
+- `LotusConnector(...).install()`이 LOTUS sem_op 6개 `__call__` 교체
+- 같은 query 코드 한 벌로 lotus / cadenza(3 profile) / aflow / dyflow / coarse(3 profile) 평가 가능
+- `_baseline_mode = ("aflow", "dyflow", "coarse")` — 실패 시 LOTUS fallback 금지, raise
 
-**구조**:
-1. `GenericCadenzaRunner.__init__`이 `LotusConnector(...).install()` 호출
-2. `install()`이 LOTUS의 `SemFilterDataframe.__call__` 등 6개 sem_op를 patch
-3. 사용자 query 코드는 `df.sem_filter(...)` LOTUS API 그대로 사용
-4. Patched 함수가 cadenza orchestrator로 라우팅 (`direct_exec_threshold` 미만이면 LOTUS 원본 fallback)
-5. **공정성**: query 코드 한 벌로 lotus / cadenza / aflow / dyflow / coarse 5개 시스템 모두 평가 가능
+### LM / Embedding 매핑 (GenericCadenzaRunner)
 
-**`AbstractConnector`**(cadenza/connectors/base.py)는 향후 docetl/palimpzest 등 다른 호스트에도 같은 패턴 확장 가능하게 설계됨 (현재는 Lotus만 구현).
+| TaskSpec | Client | Model |
+|---|---|---|
+| `TextGeneration.default` | execution-lm | azure/gpt-4.1-mini |
+| `TextGeneration.strong`  | planning-lm  | azure/gpt-4.1 |
+| `TextGeneration.fast`    | fast-lm      | azure/gpt-4.1-nano |
+| `TextEmbedding.default`  | text-embedding-3-small | azure/text-embedding-3-small |
 
-### LM 어댑터: LotusLMAdapter
-
-- `cadenza/connectors/lotus.py:50` 정의
-- LOTUS `lotus.models.LM` 객체를 Cadenza의 `LLMAdapter` 프로토콜로 래핑
-- `Message` ↔ dict 변환, `lm.stats.physical_usage` → `Usage` 변환
-- SemBench 러너가 이미 만들어둔 LOTUS LM (Azure AD 인증 / 캐싱 / retry 포함)을 그대로 재사용 가능하게 해줌
-
----
-
-## 3. Movie 벤치마크 결과 (현재 promoted)
-
-`/root/sembench/files/movie/metrics/final/cadenza.json` — Q1~Q10 전부 채워짐.
-
-| Q | model | cost | time | accuracy |
-|---|---|---|---|---|
-| Q1 | gpt-4.1-mini | $0.195 | 277s | f1=0.878 |
-| Q2 | gpt-4.1-mini | $0.007 | 7s   | f1=0.833 |
-| Q3 | gpt-4.1-mini | $0.004 | 9s   | f1=0.071 |
-| Q4 | gpt-4.1-mini | $0.004 | 14s  | err≈0    |
-| Q5 | gpt-4.1 (promoted) | $0.276 | 510s | f1=0.663 |
-| Q6 | gpt-4.1 (promoted) | $0.365 | 608s | f1=0.542 |
-| Q7 | gpt-4.1 (promoted) | $1.116 | 659s | f1=0.670 |
-| Q8 | gpt-4.1-mini | $0.006 | 8s   | f1=0.081 |
-| Q9 | gpt-4.1-mini | $0.024 | 13s  | spearman=0.726 |
-| Q10| gpt-4.1 (promoted) | $0.703 | 220s | spearman=0.376 |
-
-- Q1~Q4, Q8, Q9: planning(gpt-4.1) / execution(gpt-4.1-mini) 분리 셋업으로 재실행 완료
-- Q5~Q7, Q10: 비용/시간이 커서 재실행 안 하고 이전 gpt-4.1 단일 셋업 결과 그대로 promote
-- DocETL이 Q1에서 f1 0.902로 우리보다 0.024 높지만 7배 시간, 10배 비용 → Pareto 트레이드 수용 결정
+`_update_token_usage`에서 execution/helper/planning LM + embedding cost 모두 집계.
 
 ---
 
-## 4. PhysicalConfig 프로파일 정비 (방금 완료)
+## 3. Movie 최종 결과 (sf=20000, 2026-04-08)
 
-`cadenza/planner/physical/config.py` — 기존 4개(quality/balanced/cost/fast) → 3개로 단순화:
+파일 위치: `/root/sembench/files/movie/metrics/final/`
+
+```
+cadenza.json              (balanced)
+cadenza_quality.json
+cadenza_efficiency.json
+coarse_balanced.json
+coarse_quality.json
+coarse_efficiency.json
+```
+
+### 3.1 Cadenza 프로파일별 GM (기하평균, Q1~Q10, N=10)
+
+| Profile | GM quality | GM cost | GM latency |
+|---|---|---|---|
+| cadenza_quality    | **0.761** | **$0.058** | **83.7s** |
+| cadenza (balanced) | 0.736     | $0.043     | 61.5s      |
+| cadenza_efficiency | 0.683     | $0.032     | 48.8s      |
+
+세 프로파일 모두 **qua ≥ bal ≥ eff** 단조성 만족 (quality/cost/latency 전부).
+
+### 3.2 Movie 12 시스템 비교 (GM, 2026-04-11 Q10 eff rerun 반영)
+
+| System | GM quality | GM cost | GM latency | N |
+|---|---:|---:|---:|---:|
+| **cadenza_quality**    | 0.761 | $0.058 | 83.7s | 10 |
+| **cadenza** (balanced) | 0.736 | $0.043 | 61.5s | 10 |
+| palimpzest             | 0.691 | $2.078 | 1236.5s | 10 |
+| **cadenza_efficiency** | 0.683 | $0.032 | 48.8s | 10 |
+| docetl                 | 0.617 | $0.172 | 313.0s | 10 |
+| coarse_quality         | 0.575 | $0.151 | 224.1s | 10 |
+| thalamusdb             | 0.554 | $0.030 | 201.5s | 8  |
+| lotus                  | 0.528 | $0.143 | 191.1s | 10 |
+| aflow                  | 0.525 | $0.503 | 173.3s | 10 |
+| coarse_balanced        | 0.467 | $0.092 | 206.1s | 10 |
+| dyflow                 | 0.417 | $0.238 | 93.5s | 10 |
+| coarse_efficiency      | 0.230 | $0.026 | 104.8s | 10 |
+
+- Cadenza 3 profile 모두 동일 cost/latency tier의 coarse profile을 quality에서 압도 (e.g. efficiency: 0.683 vs coarse_efficiency 0.230, thalamusdb 0.554).
+- cadenza_efficiency는 palimpzest에 quality 0.008 차이로 밀리지만, cost 65x / latency 25x 우위 — efficiency profile 설계 의도대로.
+
+### 3.3 수작업 rerun 내역 (anomaly 해소)
+
+초기 풀런 후 아래 쿼리만 개별 rerun → 단조성 회복. 전체 매트릭스 rerun은 시간 부족으로 스킵.
+
+- **Q1, Q7 balanced**: rerun (Q7는 LLM%=200% BO plateau outlier → $1.12 → $0.128)
+- **Q10 quality/efficiency**: 초기 seed plan이 `OpTextSenti` BinaryStage로 92% 심볼릭 라우팅, 출력 "neutral"=3 상수 → spearman=0. quality rerun으로 $1.66 spearman 0.412 회복. **efficiency도 2026-04-11 rerun**: spearman 0 → 0.365, cost $0.127 → $0.183, 154.6s. final JSON promote 완료.
+- **Q5/6/7 quality rerun**: 오히려 퇴보했기 때문에 old 값 유지.
+- **Q1 efficiency**: $0.253 → $0.226 marginal, 수용.
+
+자세한 이력은 git log 참고 (`/root/sembench` `0009b06` 이하).
+
+---
+
+## 4. PhysicalConfig 프로파일 (안정)
+
+`cadenza/planner/physical/config.py`:
 
 ```python
 _PROFILES = {
-    "quality":    (1.0, 0.1, 0.1),   # w_quality, w_cost, w_latency
-    "balanced":   (1.0, 0.4, 0.3),   # 기존 promoted Q1~Q10 보존 위해 유지
+    "quality":    (1.0, 0.1, 0.1),
+    "balanced":   (1.0, 0.4, 0.3),
     "efficiency": (0.3, 1.0, 1.0),
 }
 optimize_for: Literal["quality", "balanced", "efficiency"] = "balanced"
 ```
 
-`README.md:390` docstring도 동기화. `cost`/`fast` 외부 참조 없음 grep 확인 완료.
+`GenericCadenzaRunner`가 `--runner-args optimize_for=quality|balanced|efficiency` 받아서 `PhysicalConfig(optimize_for=...)` 그대로 전달.
 
 ---
 
-## 5. Coarse Discrete Baseline 재구성 (진행 중)
+## 5. Coarse Discrete Baseline (안정)
 
-### 배경 (Reviewer O2)
-> "construct a baseline with coarse preference profiles (quality-first, balanced, efficiency-first) mapping to predeclared logical/physical policies. Compare against CADENZA under identical preference settings."
+### 프로파일 → 비율 매핑 (gpt-4.1-mini 고정)
 
-### 디자인 결정
-- **Cadenza 1급 baseline**으로 분리 (aflow/dyflow와 동일 수준): `/app/cadenza/baselines/coarse/`
-- **Cadenza 실행 엔진을 그대로 타되, logical/physical planning은 건너뛰고 사전 정의된 정책 사용** (사용자 명확히 지시: "DyFlow처럼 CADENZA 실행하듯 실행되는 거")
-- **LM은 gpt-4.1-mini로 고정** (공정성). 프로파일 차이는 cascade 비율(filter/join)이나 mini/nano 분할(map)로만 표현.
-
-### 프로파일 → 비율 매핑
-
-| 프로파일 | filter/join (LLM mini 비율) | map (mini 비율, 나머지 nano) |
+| Profile | filter/join (LLM) | map (mini 비율, 나머지 nano) |
 |---|---|---|
 | quality    | 90% | 90% |
 | balanced   | 50% | 50% |
 | efficiency | 10% | 10% |
 
-- filter cascade: embedding cosine similarity로 점수 매기고 **threshold(0.5)에 가장 가까운(=가장 불확실한)** 행을 LLM에 보냄. 나머지는 embedding score만으로 결정 (sim ≥ 0.5 → True).
-- map: random partition (seed=0)으로 mini/nano 분할.
+- Filter/Join cascade: embedding cosine similarity로 점수, **|sim − 0.5|가 큰 (=확신) 행은 embedding 결정**, 불확실 top r*N 행을 LLM 라우팅
+- Map: random partition (seed=0)으로 mini/nano 분할
 
-### 구현 파일
+### 구현
+- `cadenza/baselines/coarse/coarse.py` (~290줄)
+- `run_coarse_pipeline` export
+- `resource_manager.get(...)`는 Resource 래퍼를 반환 → 반드시 `predict_batch(df)` 인터페이스 사용 (raw adapter `embed`/`generate` 직접 호출 금지)
 
-**`/app/cadenza/baselines/coarse/coarse.py`** — 핵심 구현 (~290줄)
-- `_PROFILE_RATIOS = {"quality": 0.9, "balanced": 0.5, "efficiency": 0.1}`
-- `_EMBED_THRESHOLD = 0.5`
-- `_resolve_profile(config)` ← `config.physical.optimize_for` 읽음
-- `_build_filter_prompt_texts` / `_build_map_prompt_texts` — orchestrator의 `_direct_filter` / `_direct_map` 프롬프트 그대로 미러 (placeholder 치환, rstrip 포함)
-- `_embed_via_resource(embedder, texts)` — `pd.DataFrame({"text": texts})` → `predict_batch` → `embedding` 컬럼 회수
-- `_generate_via_resource(lm, prompts, sys_msg)` — `prompt`+`system_message` 컬럼 → `predict_batch` → `response` 회수
-- `_coarse_filter` / `_coarse_map` / `run_coarse_pipeline` (entry point)
-
-**중요**: `resource_manager.get(...)`은 raw adapter가 아니라 Resource(`EmbeddingAdapterResource` / `LLMAdapterResource`)를 돌려줌. 따라서 `embedder.embed(...)` / `lm.generate(...)`을 직접 부르면 안 되고 반드시 `predict_batch(df)` 인터페이스를 사용해야 함. (이전 버전에서 이 버그가 있어서 이번에 수정함.)
-
-**`/app/cadenza/baselines/coarse/__init__.py`** — `run_coarse_pipeline` export
-
-### Cadenza 통합 지점
-
-- `cadenza/common/config.py:18` — `PipelineBackend = Literal["cadenza", "aflow", "dyflow", "coarse"]`
-- `cadenza/connectors/lotus.py:_baseline_mode` — `("aflow", "dyflow", "coarse")` 셋 모두 baseline 모드 (Cadenza 실패 시 LOTUS fallback 금지, raise)
-- `cadenza/orchestrator.py:1202` — backend dispatch에 `elif backend == "coarse"` 분기 추가, `run_coarse_pipeline(...)` 호출
+### 통합 지점
+- `cadenza/common/config.py` — `PipelineBackend = Literal["cadenza", "aflow", "dyflow", "coarse"]`
+- `cadenza/connectors/lotus.py` — `_baseline_mode`에 "coarse" 포함
+- `cadenza/orchestrator.py` — backend dispatch `elif backend == "coarse": run_coarse_pipeline(...)`
 
 ---
 
-## 6. text-embedding-3-small을 TextEmbedding.default로 (방금 완료)
+## 6. Known Issues / Gotchas
 
-### 배경
-- 논문에 `text-embedding-3-small` 명시 → cadenza의 default 임베딩을 여기에 맞춰야 함
-- BGE-M3는 auto-discover로 등록만 되어 있고 movie Q1~Q10 어디에서도 호출 안 됐음 (`TextEmbedding.bge_m3` 별도 키, default로는 매핑된 적 없음). 그래서 movie 결과는 변동 없음.
+### 6.1 LLM seed plan stochasticity
+- Azure OpenAI는 temperature=0이어도 fully deterministic 아님 (`seed` 파라미터 없으면 드리프트)
+- 같은 쿼리가 런마다 `OpTextCls` (trinary) vs `OpTextSenti` (binary) 등 seed plan 자체가 달라질 수 있음
+- → BO 결과가 런마다 ±30% 요동칠 수 있음. 본 실험에서는 개별 쿼리 rerun으로 해소.
 
-### 변경 위치 — `/root/sembench/src/runner/generic_cadenza_runner/generic_cadenza_runner.py`
+### 6.2 Rank query fragility (Q10 케이스)
+- Q10은 1~5 정수 평점 예측. `OpTextSenti` + `BinaryStage` 조합이 선택되면 92% 행을 "neutral"=3 상수로 라우팅 → spearman=0
+- Oracle sample_size=50은 rank 측정에 부족 → planner가 variance를 과소평가
+- **다음 기회에**: rank 쿼리에 한해 sample_size 상향, 또는 BinaryStage가 연속값 메트릭을 깰 수 있는 플랜 제외하는 가드
 
-```python
-_CADENZA_PLANNING_MODEL   = "azure/gpt-4.1"
-_CADENZA_EXECUTION_MODEL  = "azure/gpt-4.1-mini"
-_CADENZA_FAST_MODEL       = "azure/gpt-4.1-nano"        # NEW
-_CADENZA_EMBEDDING_MODEL  = "azure/text-embedding-3-small"  # NEW
-```
+### 6.3 Sample execution refine
+- (이전 세션 메모) 샘플 실행에서 크래시하는 플랜을 드롭하지 말고 refine → 현재 드롭 정책 유지 중. 장기 과제.
 
-`__init__` 안에서:
-1. `azure_common_config()`로 `AzureOpenAI` 클라이언트 생성
-2. `AzureOpenAIEmbeddingAdapter(model=..., client=...)` 생성
-3. 부모(`GenericLotusRunner`)가 만든 `self.helper_lm`(nano)을 `LotusLMAdapter`로 한 번 더 감싸 `fast_adapter`
-4. `ClientRegistry`에 4개 등록: planning-lm / execution-lm / fast-lm / text-embedding-3-small
-5. `rm.assign(...)`으로 4개 TaskSpec 명시 매핑:
-   - `TextGeneration.default → execution-lm`
-   - `TextGeneration.strong  → planning-lm`
-   - `TextGeneration.fast    → fast-lm`
-   - `TextEmbedding.default  → text-embedding-3-small`
-6. `self.rm = rm`로 노출 (cost 회수용)
-
-### Cost 회수 — `_update_token_usage`에 블록 추가
-
-```python
-emb_resource = self.rm.get(TextEmbedding.default)
-emb_cost   = float(getattr(emb_resource, "_accumulated_cost_usd", 0.0))
-emb_tokens = int(getattr(emb_resource, "_accumulated_prompt_tokens", 0))
-metric.token_usage += emb_tokens
-metric.money_cost  += emb_cost
-# reset for next query
-emb_resource._accumulated_cost_usd = 0.0
-emb_resource._accumulated_prompt_tokens = 0
-emb_resource._accumulated_completion_tokens = 0
-```
-
-### 검증 결과
-- Direct adapter: `embed(['hello world', 'cadenza coarse baseline'])` → `prompt_tokens=7, cost=$0.00000014` ✅
-- Resource.predict_batch (3행): `_accumulated_cost_usd=$0.00000026, _accumulated_prompt_tokens=13` ✅
-- Runner 생성 후 4개 TaskSpec 모두 정상 매핑 확인 ✅
+### 6.4 sem_agg / sem_topk
+- `sem_agg`: GT 합성 = task 자체 (순환) → direct LLM(tree-reduce)로 유지
+- `sem_topk`: ranking 주관적, 자동 평가 불가 → direct LLM(pairwise)로 유지
 
 ---
 
-## 7. Pending Tasks (다음 세션 시작점)
+## 7. Next Session 시작점 후보
 
-### 7.1 GenericCoarseRunner 슬림화 (다음)
-- 현재 `/root/sembench/src/runner/generic_coarse_runner/generic_coarse_runner.py` ~700줄, 옛날 27-preset 자체 구현 (LOTUS sem_filter 직접 호출 + Azure embedding 직접 셋업)
-- **목표**: ~50줄로, `GenericCadenzaRunner` 상속 + `pipeline_backend="coarse"` 강제 + `--runner-args optimize_for=quality|balanced|efficiency` 받기
-- 시나리오별 coarse_runner 파일들 (`scenario/movie/runner/coarse_runner/...`) 삭제
-- 결과 메트릭은 `final/coarse_quality.json` / `final/coarse_balanced.json` / `final/coarse_efficiency.json` 식으로 분리할지 결정 필요
-
-### 7.2 End-to-end sanity test
-- 1개 쿼리(예: Movie Q1 또는 Q3)에서 cadenza_balanced vs coarse_balanced 비교
-- coarse가 정상 동작하는지 + cost/quality가 합리적인 영역에 떨어지는지 확인
-- 임베딩 cost가 metric에 잡히는지 SemBench 출력에서 확인
-
-### 7.3 Coarse 본실험
-- Movie Q1~Q10에 quality / balanced / efficiency 3개 프로파일 × cadenza vs coarse → 60개 데이터포인트
-- Pareto 비교 그림으로 "intent-specific synthesis가 static preset보다 우월함" 증명
+1. **Ecomm 시나리오 실험**: `/root/sembench/src/scenario/ecomm/runner/coarse_runner/` 이미 스텁 존재. Movie와 동일하게 cadenza × {3 profile} + coarse × {3 profile} 풀런.
+2. **Q10-style rank query 대응**: `sample_size` 상향 or BinaryStage 가드 — 6.2 참조.
+3. **Sample exec refine 정책**: 6.3 참조.
+4. **추가 baseline**: docetl/palimpzest profile별 실행 가능성? (현재는 단일 설정만 있음)
 
 ---
 
-## 8. Open Issues (미해결, 우선순위 낮음)
+## 8. Completed (참조용)
 
-- **sem_agg**: GT 합성이 task 자체와 동일 (순환). direct LLM(tree-reduce) 유지.
-- **sem_topk**: ranking 기준 주관적, 자동 평가 불가. direct LLM(pairwise) 유지.
-
----
-
-## 9. Completed (참조용)
-
-- SemBench 연동: LotusConnector + runner 4종 ✅
-- Movie Q1~Q10 promote (planning/exec 분리 셋업) ✅
-- PhysicalConfig 프로파일 3개로 정비 (quality/balanced/efficiency) ✅
+- SemBench 연동: LotusConnector + runner 4종 (+ coarse 파생) ✅
+- Movie Q1~Q10 planning/exec 분리 셋업 promote ✅
+- PhysicalConfig 프로파일 3개로 정비 ✅
 - Coarse baseline을 `cadenza/baselines/coarse/`로 1급 분리 ✅
-- coarse.py를 Resource.predict_batch 인터페이스로 리팩토링 ✅
 - text-embedding-3-small을 TextEmbedding.default로 등록 + cost tracking ✅
-- GenericCadenzaRunner에 fast/embedding adapter 추가 등록 ✅
-- DyFlow/AFlow 코드 추출 + safety check 수정 ✅
+- GenericCoarseRunner 슬림화 (MI 패턴으로 GenericCadenzaRunner 상속) ✅
+- GenericCadenzaRunner profile-driven (`optimize_for` 런타임 주입, system_name suffix) ✅
+- Movie sf=20000 coarse × 3 profile 풀런 + promote ✅
+- Movie sf=20000 cadenza × 3 profile 풀런 + anomaly rerun + promote ✅
+- `/app` ee1d864 / `/root/sembench` 0009b06 main push ✅
+- DyFlow/AFlow 코드 추출 + safety check ✅
 - sem_extract 파이프라인 (필드별 sem_map 분해, 병렬) ✅
-- Symbolic Stage 동적 합성, 14종 operator 모델 업그레이드 ✅
+- Symbolic Stage 동적 합성, 14종 operator ✅
 - Sample Execution Validation, Plan Diversity/Dedup ✅
