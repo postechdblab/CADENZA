@@ -57,5 +57,19 @@ services:
               count: all
               capabilities: [gpu]
 
+  # ── GPU dev + SemBench bind mount ────────────────────────────────────
+  # Mounts SemBench repo at /root/sembench so both codebases are live-edit.
+  # Override host path with:  SEMBENCH_PATH=/path/to/sembench docker compose up -d dev-gpu-sembench
+  dev-gpu-sembench:
+    extends:
+      service: dev-gpu
+    container_name: cadenza-dev-gpu-sembench
+    volumes:
+      - ..:/app
+      - cadenza-cache:/root/.cache
+      - ${SEMBENCH_PATH:-/mnt/md0/jhha/sembench}:/root/sembench
+      - sembench-conda:/root/miniconda3
+
 volumes:
   cadenza-cache:
+  sembench-conda:
