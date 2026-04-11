@@ -9,9 +9,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-dev \
     build-essential \
     git \
+    curl \
+    ca-certificates \
     libgl1-mesa-glx \
     libglib2.0-0 \
     && ln -sf /usr/bin/python3 /usr/bin/python \
+    && rm -rf /var/lib/apt/lists/*
+
+# Azure CLI (needed for `az login` — DefaultAzureCredential in sembench runners)
+RUN curl -sL https://aka.ms/InstallAzureCLIDeb | bash \
     && rm -rf /var/lib/apt/lists/*
 
 # uv for fast dependency resolution

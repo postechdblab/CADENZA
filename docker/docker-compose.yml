@@ -69,7 +69,9 @@ services:
       - cadenza-cache:/root/.cache
       - ${SEMBENCH_PATH:-/mnt/md0/jhha/sembench}:/root/sembench
       - sembench-conda:/root/miniconda3
+      - sembench-azure:/root/.azure                # persist `az login` state
 
 volumes:
   cadenza-cache:
   sembench-conda:
+  sembench-azure:
