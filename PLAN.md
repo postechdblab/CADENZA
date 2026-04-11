@@ -1,8 +1,8 @@
 # PLAN
 
-## Current Status: Movie 실험 finalize 완료, 다음 시나리오 대기
+## Current Status: Ecomm 진입 준비 완료
 
-**한 줄 요약**: Reviewer O2 대응 완료 — Movie Q1~Q10 × {quality, balanced, efficiency} × {cadenza, coarse} 6종 프로파일 sf=20000 실험 끝. Cadenza 세 프로파일이 quality/cost/latency 전부 예상대로 단조성(qua ≥ bal ≥ eff) 만족. 2026-04-11 Q10 efficiency rerun 반영 (spearman 0 → 0.365). /app은 `ee1d864`, /root/sembench는 `0009b06` + Q10 eff 갱신 (미커밋).
+**한 줄 요약**: Movie sf=20000 finalize 유지. 새 컨테이너(`dev-gpu-sembench` compose 서비스) 기반으로 환경 재구축 끝 — 이 과정에서 lockfile portability / az-cli / miniconda auto-bootstrap / `pyrate-limiter==3.7.0` 고정 등 재현성 구멍 다 메움. Movie Q1 sf=20 sanity 5개 시스템(lotus/cadenza/palimpzest/thalamusdb/docetl) 전원 ✅ 재검증. **Ecomm raw 데이터 (`paramaggarwal/fashion-product-images-dataset`, 24GB) Kaggle 경로로 수급 + post-process 완료** — Drive 는 "Too many users" quota 로 client-side 복구 불가. `files/ecomm/data/fashion_product_images/*.parquet` 생성, `source_data/fashion-dataset/images/*.jpg` 44441장 온전. Q10~Q14 (이미지 모달) 실행 가능 상태. /app `5b622d5`, /root/sembench `4c58d7d`.
 
 ---
 
@@ -191,7 +191,12 @@ optimize_for: Literal["quality", "balanced", "efficiency"] = "balanced"
 
 ## 7. Next Session 시작점 후보
 
-1. **Ecomm 시나리오 실험**: `/root/sembench/src/scenario/ecomm/runner/coarse_runner/` 이미 스텁 존재. Movie와 동일하게 cadenza × {3 profile} + coarse × {3 profile} 풀런.
+1. **Ecomm sanity → scale-up (현재 진입점)**:
+   - 데이터 준비 완료 (`files/ecomm/{data,source_data}` 참조)
+   - 먼저 **sf=200 × 5 시스템 × Q10** 같은 짧은 sanity 로 새 데이터 post-process 결과물 검증
+   - 그 다음 **sf=5000 cadenza × {3 profile} + coarse × {3 profile} × Q1~Q14** full matrix
+   - LOTUS ecomm 최종본은 현재 Q1~Q9 만 final 에 있음 → Q10~Q14 추가 실행 필요 (reviewer 지적 사항)
+   - `/root/sembench/src/scenario/ecomm/runner/coarse_runner/` 스텁 이미 존재, movie 와 동일 패턴
 2. **Q10-style rank query 대응**: `sample_size` 상향 or BinaryStage 가드 — 6.2 참조.
 3. **Sample exec refine 정책**: 6.3 참조.
 4. **추가 baseline**: docetl/palimpzest profile별 실행 가능성? (현재는 단일 설정만 있음)
@@ -210,6 +215,9 @@ optimize_for: Literal["quality", "balanced", "efficiency"] = "balanced"
 - Movie sf=20000 coarse × 3 profile 풀런 + promote ✅
 - Movie sf=20000 cadenza × 3 profile 풀런 + anomaly rerun + promote ✅
 - `/app` ee1d864 / `/root/sembench` 0009b06 main push ✅
+- 컨테이너 환경 재현성 정비 (`dev-gpu-sembench` compose + `sembench-conda`/`sembench-azure` named volumes, `az-cli` 이미지에 포함, `setup_from_lock.sh` miniconda 자동 bootstrap + conda ToS 자동 수락, portable `requirements.lock.txt` via `pip list --format=freeze`, `pyrate-limiter==3.7.0` pin, install-time import smoke-test) ✅
+- Movie sf=20 Q1 sanity 5 시스템 전원 재검증 on new container ✅
+- Ecomm `fashion-product-images-dataset` 24GB 다운로드 (Kaggle 경로 — Drive 는 "Too many users" quota-lock) + post-process 완료 (parquet 3종 + `images` symlink) ✅
 - DyFlow/AFlow 코드 추출 + safety check ✅
 - sem_extract 파이프라인 (필드별 sem_map 분해, 병렬) ✅
 - Symbolic Stage 동적 합성, 14종 operator ✅
