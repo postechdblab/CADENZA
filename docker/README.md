@@ -9,7 +9,7 @@ Services defined in `docker-compose.yml`. All commands assume you are on the **h
 | `dev` | `Dockerfile` (CPU) | cadenza repo → `/app` | Lightweight CPU dev / unit tests |
 | `test` | `Dockerfile` (CPU) | cadenza repo → `/app` | One-shot `pytest` run, exits after |
 | `dev-gpu` | `Dockerfile.gpu` | cadenza repo → `/app` | GPU dev, cadenza only |
-| `dev-gpu-sembench` | `Dockerfile.gpu` | cadenza repo → `/app`, sembench repo → `/root/sembench`, named volume `sembench-conda` → `/root/miniconda3` | GPU dev with SemBench benchmark repo + persistent miniconda env |
+| `dev-gpu-sembench` | `Dockerfile.gpu` (az-cli pre-installed) | cadenza repo → `/app`, sembench repo → `/root/sembench`, named volume `sembench-conda` → `/root/miniconda3`, named volume `sembench-azure` → `/root/.azure` | GPU dev with SemBench benchmark repo + persistent miniconda env + persistent Azure login |
 
 ## `dev-gpu-sembench` — full SemBench + Cadenza workflow
 
@@ -28,26 +28,25 @@ Host directory layout expected by default:
 Override the sembench path with `SEMBENCH_PATH=/other/path` if different.
 
 ```bash
-# 1. Start the container (first run creates the named volume sembench-conda)
+# 1. Start the container (first run creates the sembench-conda and sembench-azure volumes).
 cd /mnt/md0/jhha/cadenza/docker
 docker compose up -d dev-gpu-sembench
 
-# 2. Enter the container
-docker exec -it cadenza-dev-gpu-sembench bash
+# 2. Run the one-shot setup script inside the container.
+#    It auto-bootstraps miniconda into /root/miniconda3 if missing, auto-accepts conda ToS,
+#    and installs torch cu121 + lotus-ai + palimpzest + thalamusdb + docetl + cadenza editable
+#    from /app. Takes ~10 min. Idempotent — safe to re-run.
+docker exec -it cadenza-dev-gpu-sembench bash /root/sembench/scripts/setup_from_lock.sh
 
-# 3. Inside the container — install miniconda into /root/miniconda3 (persisted in named volume)
-wget https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh -O /tmp/miniconda.sh
-bash /tmp/miniconda.sh -b -p /root/miniconda3
-rm /tmp/miniconda.sh
+# 3. Azure login (az-cli is pre-installed in the image; token persisted in sembench-azure
+#    named volume and survives container recreation).
+docker exec -it cadenza-dev-gpu-sembench az login
 
-# 4. Inside the container — install sembench conda env from lockfile
-#    Installs: torch cu121, lotus-ai, palimpzest, thalamusdb, docetl, cadenza editable, ...
-bash /root/sembench/scripts/setup_from_lock.sh
-
-# 5. Verify
-source /root/miniconda3/etc/profile.d/conda.sh
-conda activate sembench
-python -c "import cadenza, lotus, palimpzest; print('OK')"
+# (optional) Verify
+docker exec -it cadenza-dev-gpu-sembench bash -lc '
+  source /root/miniconda3/etc/profile.d/conda.sh && conda activate sembench && \
+  python -c "import cadenza, lotus, palimpzest; from tdb.data.relational import Database; print(\"OK\")"
+'
 ```
 
 ### Daily use (after setup)
@@ -70,16 +69,15 @@ Stop / restart does **not** wipe the conda env — it lives on the `sembench-con
 ```bash
 docker compose down dev-gpu-sembench
 docker volume rm cadenza_sembench-conda    # prefix is compose project name, run `docker volume ls` to confirm
+# Also wipe Azure login if you want a truly clean slate:
+# docker volume rm cadenza_sembench-azure
 docker compose up -d dev-gpu-sembench
-# then re-run steps 2–5 above
+# then re-run steps 2–3 above (setup_from_lock.sh will re-bootstrap miniconda)
 ```
 
 ### Running Azure-authenticated workloads
 
-SemBench uses Azure OpenAI via `DefaultAzureCredential` (Azure CLI login). The existing compose does **not** mount `~/.azure`; if you get auth errors, either:
-
-- Run `az login` inside the container (token will live in writable layer, lost on recreate), or
-- Add `- ${HOME}/.azure:/root/.azure` to the `volumes:` list of `dev-gpu-sembench` to persist host Azure login.
+SemBench uses Azure OpenAI via `DefaultAzureCredential` (Azure CLI login). `az-cli` is baked into `Dockerfile.gpu`, and the `sembench-azure` named volume mounts `/root/.azure`, so one `az login` inside the container persists across container recreation. Only re-run `az login` when the Azure AD token actually expires.
 
 ## `dev-gpu` — cadenza only (no SemBench)
 

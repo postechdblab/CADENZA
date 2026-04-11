@@ -42,6 +42,12 @@ pytest tests/connectors/ -v
 ## Current Milestone & Status
 See `PLAN.md` for the current milestone, task breakdown, and progress.
 
+## SemBench Experiments
+For benchmark runs (Movie, Ecomm, ...) against LOTUS / Palimpzest / ThalamusDB / DocETL, see:
+- `/app/docker/README.md` — `dev-gpu-sembench` compose service, one-time container setup
+- `/root/sembench/CLAUDE.md` — runner architecture, CLI, Azure auth, data layout
+- `/root/sembench/ENVIRONMENT_SETUP.md` — `setup_from_lock.sh` flow, lockfile regeneration rules
+
 ## Code Standards
 - All code and comments must be written in **English**.
 - Follow existing python patterns in the codebase.
