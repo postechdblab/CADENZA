@@ -267,16 +267,39 @@ class CadenzaOrchestrator:
             if any_substituted:
                 user_content = substituted
             else:
-                # Fallback when the user did not reference columns explicitly:
-                # provide the row data via the Context/Claim wrap.
                 user_content = (
                     f"Context:\n{_format_row_text(doc)}\n\n"
                     f"Claim: {substituted}"
                 )
-            prompts.append([
-                Message(role="system", content=sys_instruction),
-                Message(role="user", content=user_content),
-            ])
+
+            # Check if any column values are image paths — if so, build
+            # multimodal message instead of plain text. This mirrors
+            # _build_oracle_content's image handling.
+            image_parts = []
+            for col in cols:
+                val = doc.get(col, "")
+                if _is_image_path(val):
+                    img = _load_image_from_path(val)
+                    if img is not None:
+                        from cadenza.adapters.content_types import ImageContent, TextContent
+                        image_parts.append(ImageContent(
+                            url=_pil_to_base64_url(img), detail="low",
+                        ))
+                        # Remove the file path from the text (already sent as image)
+                        user_content = user_content.replace(str(val), "[see attached image]")
+
+            if image_parts:
+                from cadenza.adapters.content_types import TextContent
+                parts = list(image_parts) + [TextContent(text=user_content)]
+                prompts.append([
+                    Message(role="system", content=sys_instruction),
+                    Message(role="user", content=parts),
+                ])
+            else:
+                prompts.append([
+                    Message(role="system", content=sys_instruction),
+                    Message(role="user", content=user_content),
+                ])
         result = model.generate(prompts)
         keep = [_parse_filter_answer(r) for r in result.outputs]
         return df[keep].copy()
@@ -625,12 +648,25 @@ class CadenzaOrchestrator:
             len(l1), len(l2), len(cartesian_df), semantic_cols,
         )
 
-        # Wrap instruction so LLM understands this is a filtering task
-        # over left/right pairs, not a scoring or similarity task.
+        # Rewrite instruction to use the renamed column references.
+        # sem_join renames columns with left_/right_ prefix, but the original
+        # instruction uses {original_col} placeholders. Without rewriting,
+        # _direct_filter can't substitute values → LLM sees literal {col}
+        # text → rejects everything.
+        rewritten = instruction
+        for orig_col, proj_col in left_on_map.items():
+            rewritten = rewritten.replace(
+                "{" + orig_col + "}", "{left_" + proj_col + "}"
+            )
+        for orig_col, proj_col in right_on_map.items():
+            rewritten = rewritten.replace(
+                "{" + orig_col + "}", "{right_" + proj_col + "}"
+            )
+
         col_desc = " and ".join(semantic_cols)
         filter_instruction = (
             f"Each row contains a pair ({col_desc}). "
-            f"Keep only rows where: {instruction}"
+            f"Keep only rows where: {rewritten}"
         )
 
         filtered_result_df, stats = self.sem_filter(
