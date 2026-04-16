@@ -1577,14 +1577,10 @@ class CadenzaOrchestrator:
         if n == 0:
             return None, None
 
-        sample_df = df.sample(n=n, random_state=42).copy()
-        docs = _df_to_docs(sample_df, cols)
-
         # Strip column references ({col_name}) from the instruction before
         # sending to the oracle — the actual data is already provided via
-        # multimodal message parts (images, text fields). Leaving literal
-        # "{images}" in the text confuses the LLM into treating it as a
-        # textual description rather than referencing the attached image.
+        # multimodal message parts. Leaving literal "{images}" in the text
+        # confuses the LLM.
         import re
         clean_instruction = re.sub(r"\{[^}]+\}", "", instruction).strip()
         clean_instruction = re.sub(r"\s{2,}", " ", clean_instruction)
@@ -1595,17 +1591,53 @@ class CadenzaOrchestrator:
             "Does this row satisfy the instruction? "
             "Answer with exactly 'true' or 'false'."
         )
-        prompts = [
-            [Message(
+
+        def _make_prompt(doc):
+            return [Message(
                 role="user",
                 content=_build_oracle_content(filter_prompt, doc),
             )]
-            for doc in docs
-        ]
+
+        # Sample with replacement for failed rows — maintain target sample size.
+        # Some rows may fail (e.g. Azure content filter on specific images).
+        # Draw replacements from the remaining pool until we reach n successes.
+        all_indices = list(df.index)
+        rng = __import__("random").Random(42)
+        sample_indices = rng.sample(all_indices, n)
+        used_indices = set(sample_indices)
+        remaining_pool = [i for i in all_indices if i not in used_indices]
+        rng.shuffle(remaining_pool)
+
+        sample_df = df.loc[sample_indices].copy()
+        docs = _df_to_docs(sample_df, cols)
+        prompts = [_make_prompt(doc) for doc in docs]
 
         try:
-            result = oracle.generate(prompts)
-            answers = [_parse_filter_answer(r) for r in result.outputs]
+            raw_answers = _robust_oracle_generate(oracle, prompts)
+
+            # Replace failed rows (None answers) with fresh samples
+            max_replacements = min(len(remaining_pool), n)
+            replaced = 0
+            for i, ans in enumerate(raw_answers):
+                if ans is None and replaced < max_replacements:
+                    # Draw replacement
+                    new_idx = remaining_pool[replaced]
+                    replaced += 1
+                    new_row = df.loc[[new_idx]]
+                    new_doc = _df_to_docs(new_row, cols)[0]
+                    try:
+                        result = oracle.generate([_make_prompt(new_doc)])
+                        raw_answers[i] = _parse_filter_answer(result.outputs[0])
+                        sample_df.iloc[i] = df.loc[new_idx]
+                    except Exception:
+                        raw_answers[i] = False  # ultimate fallback
+                elif ans is None:
+                    raw_answers[i] = False
+
+            if replaced > 0:
+                logger.info("[Oracle] Replaced %d failed samples with fresh ones", replaced)
+
+            answers = [bool(a) for a in raw_answers]
             filtered_df = sample_df[[TRACK_ID_COL] + cols][answers].copy()
             return sample_df[[TRACK_ID_COL] + cols], filtered_df
         except Exception as e:
@@ -1948,6 +1980,58 @@ def _format_row_text(doc: Dict) -> str:
     contexts (sans the few-shot examples and CoT scaffolding).
     """
     return "\n".join(f"{k}: {v}" for k, v in doc.items())
+
+
+def _robust_oracle_generate(
+    oracle, prompts: list, *, chunk_size: int = 10, max_retries: int = 2,
+) -> list[bool]:
+    """Run oracle generate with per-chunk error isolation and retry.
+
+    Splits prompts into chunks so a single bad input (e.g. an image that
+    triggers Azure content filter) doesn't kill the entire oracle call.
+    Failed chunks are retried, then individual rows are retried. Rows that
+    still fail are marked None (handled by caller).
+    """
+    answers: list[bool | None] = [None] * len(prompts)
+
+    for start in range(0, len(prompts), chunk_size):
+        chunk = prompts[start : start + chunk_size]
+        chunk_answers = None
+
+        for attempt in range(max_retries + 1):
+            try:
+                result = oracle.generate(chunk)
+                chunk_answers = [_parse_filter_answer(r) for r in result.outputs]
+                break
+            except Exception as e:
+                logger.warning(
+                    "[Oracle] Chunk %d-%d failed (attempt %d/%d): %s",
+                    start, start + len(chunk), attempt + 1, max_retries + 1, e,
+                )
+                if attempt < max_retries:
+                    import time as _time
+                    _time.sleep(2 ** attempt)
+
+        if chunk_answers is None:
+            logger.warning("[Oracle] Per-row fallback for chunk %d-%d", start, start + len(chunk))
+            chunk_answers = []
+            for p in chunk:
+                row_ans = None
+                for attempt in range(max_retries + 1):
+                    try:
+                        result = oracle.generate([p])
+                        row_ans = _parse_filter_answer(result.outputs[0])
+                        break
+                    except Exception:
+                        if attempt < max_retries:
+                            import time as _time
+                            _time.sleep(1)
+                chunk_answers.append(row_ans)
+
+        for i, ans in enumerate(chunk_answers):
+            answers[start + i] = ans
+
+    return answers
 
 
 def _parse_filter_answer(output: str) -> bool:
