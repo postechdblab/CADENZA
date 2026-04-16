@@ -1,8 +1,38 @@
 # PLAN
 
-## Current Status: Ecomm 진입 준비 완료
+## Current Status: Ecomm 경쟁 시스템 완료, Cadenza image pipeline 디버그 중
 
-**한 줄 요약**: Movie sf=20000 finalize 유지. 새 컨테이너(`dev-gpu-sembench` compose 서비스) 기반으로 환경 재구축 끝 — 이 과정에서 lockfile portability / az-cli / miniconda auto-bootstrap / `pyrate-limiter==3.7.0` 고정 등 재현성 구멍 다 메움. Movie Q1 sf=20 sanity 5개 시스템(lotus/cadenza/palimpzest/thalamusdb/docetl) 전원 ✅ 재검증. **Ecomm raw 데이터 (`paramaggarwal/fashion-product-images-dataset`, 24GB) Kaggle 경로로 수급 + post-process 완료** — Drive 는 "Too many users" quota 로 client-side 복구 불가. `files/ecomm/data/fashion_product_images/*.parquet` 생성, `source_data/fashion-dataset/images/*.jpg` 44441장 온전. Q10~Q14 (이미지 모달) 실행 가능 상태. /app `5b622d5`, /root/sembench `4c58d7d`.
+**한 줄 요약**: Ecomm 경쟁 시스템 (LOTUS 14/14, PZ 13/13, DocETL 4/4, ThalamusDB 5/5) final 완료. Cadenza ecomm Q10-Q14 dialect 구현 완료. **Cadenza image modality 에서 5개 infra 버그 발견 → fix**: (1) modality detection, (2) oracle image loading, (3) LotusLMAdapter multimodal serialization, (4) LLM bridge image loading, (5) join column aliasing. 현재 sf=500 Q10 **filter quality 는 정상** (footwear 113→10 gold 정확 일치), **join quality 개선 중** (F1 0→0.158, R=0.75).
+
+### Ecomm Final Status (경쟁 시스템)
+
+| System | Coverage | Q10-Q14 | Note |
+|---|---|---|---|
+| LOTUS | 14/14 | Q10 f1=0, Q12-Q14 ok, Q8/Q11 (*) | cascade×model 이슈 Q10/Q11 |
+| Palimpzest | 13/13 | Q10/Q11 (*), Q12/Q13 Abacus ON | Q14 dialect 없음 (sem_topk) |
+| DocETL | 4/14 | text-only (Q1/Q3/Q5/Q7) | Q7 24h timeout → (*) |
+| ThalamusDB | 5/14 | dialect 미구현 (Q3-Q6, Q10-Q14) | |
+| **Cadenza** | **14/14 dialect** | **image pipeline 디버그 중** | sf=5000 실험 대기 |
+
+(*) = sf=500 외삽, EXPERIMENT_NOTES.md §1 방법론
+
+### Cadenza Image Pipeline 진행
+
+**해결된 것**:
+- Filter (direct exec, sf=500): footwear 113→10 (perfect), bottomwear 113→17, topwear 113→51
+- Oracle: image 실제 전달 + robust chunked generation + column-ref strip
+- Image operators: CLIP rejection label "other item" + LLM NONE_OF_THE_ABOVE
+
+**진행 중**:
+- Join 2 에서 FP 과다 (408→68, gold 6). LLM 직접 호출은 정확 (reject) 인데 cadenza direct_exec 경유 시 over-permissive → **메시지 구성 차이** 조사 필요
+- sf=5000 에서는 filter 가 pipeline (threshold 300 < 1080 rows) 으로 가는데, pipeline image operator quality 가 direct exec 대비 낮음 → 개선 또는 threshold 조정 필요
+
+### 환경
+
+세 개의 conda env (`setup_from_lock.sh` 자동 생성):
+- `sembench`: LOTUS, ThalamusDB, DocETL
+- `sembench-pz`: Palimpzest (full deps, numpy 2.0.2)
+- `sembench-cadenza`: Cadenza (torch 2.6, transformers 4.57, botorch)
 
 ---
 
@@ -191,15 +221,15 @@ optimize_for: Literal["quality", "balanced", "efficiency"] = "balanced"
 
 ## 7. Next Session 시작점 후보
 
-1. **Ecomm sanity → scale-up (현재 진입점)**:
-   - 데이터 준비 완료 (`files/ecomm/{data,source_data}` 참조)
-   - 먼저 **sf=200 × 5 시스템 × Q10** 같은 짧은 sanity 로 새 데이터 post-process 결과물 검증
-   - 그 다음 **sf=5000 cadenza × {3 profile} + coarse × {3 profile} × Q1~Q14** full matrix
-   - LOTUS ecomm 최종본은 현재 Q1~Q9 만 final 에 있음 → Q10~Q14 추가 실행 필요 (reviewer 지적 사항)
-   - `/root/sembench/src/scenario/ecomm/runner/coarse_runner/` 스텁 이미 존재, movie 와 동일 패턴
-2. **Q10-style rank query 대응**: `sample_size` 상향 or BinaryStage 가드 — 6.2 참조.
-3. **Sample exec refine 정책**: 6.3 참조.
-4. **추가 baseline**: docetl/palimpzest profile별 실행 가능성? (현재는 단일 설정만 있음)
+1. **Cadenza image join quality 개선 (현재 진입점)**:
+   - Join 2 direct_exec 에서 LLM 이 정확 (직접 호출 시 reject) 인데 cadenza 경유 시 over-accept → **메시지 구성 비교** 해서 차이 찾기
+   - 목표: Q10 sf=500 F1 0.158 → 0.4+ (PZ sf=500 f1=0.444 수준)
+   - `EXPERIMENT_NOTES.md` §1-§4, anti-overfitting rule (CLAUDE.md) 참조
+2. **Cadenza ecomm sf=5000 실험**:
+   - Filter: sf=5000 에서 1080 rows > threshold=300 → pipeline 으로 감. Pipeline image operator quality 가 direct exec 대비 낮음 → threshold 조정 또는 operator 개선
+   - Q10-Q14 × {quality, balanced, efficiency} 3 profile 풀런 + coarse × 3 profile
+3. **Q10-style rank query 대응**: `sample_size` 상향 or BinaryStage 가드 — 6.2 참조.
+4. **Sample exec refine 정책**: 6.3 참조.
 
 ---
 
@@ -219,6 +249,13 @@ optimize_for: Literal["quality", "balanced", "efficiency"] = "balanced"
 - Movie sf=20 Q1 sanity 5 시스템 전원 재검증 on new container ✅
 - Ecomm `fashion-product-images-dataset` 24GB 다운로드 (Kaggle 경로 — Drive 는 "Too many users" quota-lock) + post-process 완료 (parquet 3종 + `images` symlink) ✅
 - DyFlow/AFlow 코드 추출 + safety check ✅
+- LOTUS ecomm Q10-Q14 dialect fix + final promote (14/14) ✅
+- Palimpzest ecomm Q10-Q13 (env 분리 + AzureModelShim→native Model fix + Abacus analysis) ✅
+- DocETL ecomm Q1/Q3/Q5/Q7 runner 구현 + final promote ✅
+- Cadenza ecomm Q10-Q14 dialect 구현 ✅
+- Cadenza image modality infra fix 5건 (prompt.py modality detection, orchestrator oracle/direct_filter image loading, bridges.py LLM image loading, LotusLMAdapter multimodal serialization, join column aliasing) ✅
+- 3-env setup (sembench / sembench-pz / sembench-cadenza) + setup_from_lock.sh 자동 생성 ✅
+- EXPERIMENT_NOTES.md (extrapolation method + LOTUS cascade issue + PZ env/Abacus analysis + DocETL text-only) ✅
 - sem_extract 파이프라인 (필드별 sem_map 분해, 병렬) ✅
 - Symbolic Stage 동적 합성, 14종 operator ✅
 - Sample Execution Validation, Plan Diversity/Dedup ✅
