@@ -227,6 +227,15 @@ class PromptBuilder:
             if df.empty:
                 continue
             for col in df.columns:
+                # Check pandas dtype name first (e.g. LOTUS ImageArray → "ImageDtype")
+                dtype_name = str(df[col].dtype).lower()
+                if "image" in dtype_name:
+                    modalities.add("image")
+                    continue
+                if "audio" in dtype_name:
+                    modalities.add("audio")
+                    continue
+                # Fall back to value-level inference
                 val = df[col].iloc[0]
                 dtype = self._infer_dtype(val)
                 if dtype == "image":
@@ -318,5 +327,9 @@ class PromptBuilder:
         if hasattr(value, "size") and hasattr(value, "mode"):
             return "image"
         if isinstance(value, str):
+            # Detect image file paths (e.g. LOTUS ImageArray stores paths as strings)
+            lower = value.lower()
+            if lower.endswith((".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tiff", ".webp")):
+                return "image"
             return "string"
         return "any"

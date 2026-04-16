@@ -106,6 +106,20 @@ class LLMAdapterResource(BaseAPIResource[LLMResourceInput, LLMResourceOutput]):
         # URL string (http:// or data:)
         if isinstance(img, str) and (img.startswith("http") or img.startswith("data:")):
             return img
+        # Local file path (e.g. from LOTUS ImageArray)
+        if isinstance(img, str):
+            import os
+            if os.path.isfile(img):
+                try:
+                    from PIL import Image as PILImage
+                    pil_img = PILImage.open(img).convert("RGB")
+                    pil_img.thumbnail((512, 512))
+                    buf = io.BytesIO()
+                    pil_img.save(buf, format="JPEG", quality=85)
+                    b64 = base64.b64encode(buf.getvalue()).decode()
+                    return f"data:image/jpeg;base64,{b64}"
+                except Exception:
+                    pass
         return None
 
     def _predict_batch_impl(

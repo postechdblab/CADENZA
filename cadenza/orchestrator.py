@@ -1962,6 +1962,33 @@ def _is_pil_image(value: object) -> bool:
     return hasattr(value, "size") and hasattr(value, "mode") and hasattr(value, "tobytes")
 
 
+def _is_image_path(value: object) -> bool:
+    """Check if a value is a file path to an image."""
+    if not isinstance(value, str):
+        return False
+    return value.lower().endswith((".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tiff", ".webp"))
+
+
+def _load_image_from_path(path: str, max_size: int = 512) -> object:
+    """Load a PIL Image from a file path, resized for LLM context efficiency.
+
+    Large product images (e.g. 2400×1600) base64-encode to ~30k tokens each.
+    With 50 samples that exceeds any model's context window. Resizing to
+    max_size keeps quality sufficient for classification while reducing tokens
+    to ~2-4k per image.
+    """
+    try:
+        from PIL import Image
+        import os
+        if os.path.isfile(path):
+            img = Image.open(path).convert("RGB")
+            img.thumbnail((max_size, max_size))
+            return img
+    except Exception:
+        pass
+    return None
+
+
 def _pil_to_base64_url(img: object) -> str:
     """Convert a PIL Image to a base64 data URI."""
     import base64
@@ -1993,6 +2020,12 @@ def _build_oracle_content(
             import base64
             b64 = base64.b64encode(value).decode()
             image_parts.append((key, f"data:image/png;base64,{b64}"))
+        elif _is_image_path(value):
+            img = _load_image_from_path(value)
+            if img is not None:
+                image_parts.append((key, img))
+            else:
+                text_parts[key] = value
         else:
             text_parts[key] = value
 
