@@ -52,3 +52,11 @@ For benchmark runs (Movie, Ecomm, ...) against LOTUS / Palimpzest / ThalamusDB /
 - All code and comments must be written in **English**.
 - Follow existing python patterns in the codebase.
 - Do not add new dependencies without explicit discussion.
+
+## Anti-Overfitting Rule (Critical)
+When tuning cadenza's operators, prompts, or pipeline logic:
+- **NEVER hardcode domain-specific knowledge** (e.g., "e-commerce", "fashion", "primary product"). The fix must work for any domain (medical images, satellite photos, wildlife, etc.).
+- **Prefer general methodology** over case-specific hacks: prompt rewriting (strip column references), rejection-class injection (auto-derived from positive labels), image preprocessing (resolution normalization), etc.
+- **Test generality**: if a change mentions a specific dataset or query, it's probably overfitting. The right fix should be expressible as a general rule or transformation.
+- **Example (bad)**: "Add 'primary product being sold' to oracle prompt" — e-commerce specific.
+- **Example (good)**: "Strip `{col_name}` placeholders from oracle instruction since data is provided via multimodal message" — applies to any column-reference-based instruction.

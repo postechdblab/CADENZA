@@ -1580,8 +1580,18 @@ class CadenzaOrchestrator:
         sample_df = df.sample(n=n, random_state=42).copy()
         docs = _df_to_docs(sample_df, cols)
 
+        # Strip column references ({col_name}) from the instruction before
+        # sending to the oracle — the actual data is already provided via
+        # multimodal message parts (images, text fields). Leaving literal
+        # "{images}" in the text confuses the LLM into treating it as a
+        # textual description rather than referencing the attached image.
+        import re
+        clean_instruction = re.sub(r"\{[^}]+\}", "", instruction).strip()
+        clean_instruction = re.sub(r"\s{2,}", " ", clean_instruction)
+
         filter_prompt = (
-            f"Instruction: {instruction}\n\n"
+            f"Instruction: {clean_instruction}\n\n"
+            "The row data (including any images) is provided above. "
             "Does this row satisfy the instruction? "
             "Answer with exactly 'true' or 'false'."
         )
@@ -1595,7 +1605,7 @@ class CadenzaOrchestrator:
 
         try:
             result = oracle.generate(prompts)
-            answers = ["true" in r.strip().lower()[:20] for r in result.outputs]
+            answers = [_parse_filter_answer(r) for r in result.outputs]
             filtered_df = sample_df[[TRACK_ID_COL] + cols][answers].copy()
             return sample_df[[TRACK_ID_COL] + cols], filtered_df
         except Exception as e:
@@ -1941,20 +1951,20 @@ def _format_row_text(doc: Dict) -> str:
 
 
 def _parse_filter_answer(output: str) -> bool:
-    """Parse a LOTUS-style filter response into a boolean.
+    """Parse a filter response into a boolean.
 
-    LOTUS expects 'True' or 'False' (with optional surrounding text).
-    We accept any response that contains 'true' as True; everything else
-    (including unparseable / content-filtered empty strings) is False.
+    Accepts 'true', 'True', 'answer: true', etc. Rejects anything that
+    doesn't START with 'true' after stripping — prevents false positives
+    from responses like "not true" or "the instruction is not truly met".
     """
     if not output:
         return False
     text = output.strip().lower()
-    # Strip a leading "answer:" if present
     if text.startswith("answer:"):
         text = text[len("answer:"):].strip()
-    # Match the first standalone token
-    return text.startswith("true") or text == "true"
+    # Only accept if the first token is exactly "true" (with optional punctuation)
+    first_token = text.split()[0].rstrip(".,;:!") if text.split() else ""
+    return first_token == "true"
 
 
 def _is_pil_image(value: object) -> bool:

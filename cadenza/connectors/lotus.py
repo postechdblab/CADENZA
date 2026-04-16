@@ -74,13 +74,41 @@ class LotusLMAdapter:
     def max_batch_size(self) -> int:
         return self._lm.max_batch_size
 
+    @staticmethod
+    def _convert_content(content):
+        """Convert Message.content to LOTUS LM format.
+
+        - str → str (text-only, passed through)
+        - list[ContentPart] → list[dict] (multimodal, OpenAI API format)
+
+        Without this conversion, multimodal content (images) gets serialized
+        as a Python repr string and the LLM never sees the actual image data.
+        """
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            from cadenza.adapters.content_types import ImageContent, TextContent
+            parts = []
+            for part in content:
+                if isinstance(part, TextContent):
+                    parts.append({"type": "text", "text": part.text})
+                elif isinstance(part, ImageContent):
+                    parts.append({
+                        "type": "image_url",
+                        "image_url": {"url": part.url, "detail": part.detail},
+                    })
+                else:
+                    parts.append({"type": "text", "text": str(part)})
+            return parts
+        return str(content)
+
     def generate(self, batch: list[list[Message]], **kwargs: Any) -> GenerateResult:
         """Convert Message objects to dicts, call LOTUS LM, wrap result."""
         logger.debug("[LotusLMAdapter] generate called: batch_size=%d, model=%s",
                       len(batch), self.model)
 
-        dict_batch: list[list[dict[str, str]]] = [
-            [{"role": m.role, "content": m.content if isinstance(m.content, str) else str(m.content)}
+        dict_batch = [
+            [{"role": m.role, "content": self._convert_content(m.content)}
              for m in conversation]
             for conversation in batch
         ]
