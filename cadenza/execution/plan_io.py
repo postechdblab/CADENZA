@@ -50,7 +50,10 @@ def dump_plan(
 
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as f:
+    # Plans frequently contain non-ASCII characters (curly quotes, arrows,
+    # unicode ellipsis from planner prose). Open in utf-8 so ensure_ascii=False
+    # actually survives the file write.
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(bundle, f, indent=2, ensure_ascii=False)
     logger.info("[plan_io] Dumped plan to %s", path)
 
@@ -63,7 +66,7 @@ def load_plan(path: str | Path) -> Dict[str, Any]:
         "table_schemas" (dict), "data_path" (str or None)
     """
     path = Path(path)
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         bundle = json.load(f)
 
     plan = Plan.model_validate(bundle["plan"])

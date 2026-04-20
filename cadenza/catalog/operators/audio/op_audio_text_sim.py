@@ -38,13 +38,20 @@ def _spec_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 # ── GP prepare / post-process ─────────────────────────────────────────────────
 
 def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
-    """Build LLM prompt for audio-text similarity scoring via ASR transcript."""
+    """Build multimodal LLM prompt: audio bytes + text rating instruction.
+
+    The ``audio`` column is forwarded verbatim so
+    ``LLMAdapterResource._predict_batch_impl`` can wrap it into an
+    ``AudioContent`` part alongside the text prompt. Audio-only
+    models (e.g. ``gpt-4o-mini-audio-preview``) reject prompts that
+    don't carry any audio, so this stage MUST pass the bytes through
+    — not just reference them textually.
+    """
     df = df.copy()
     df["prompt"] = df["query"].apply(
         lambda q: (
-            f"You are given an audio recording. Rate how well this audio matches "
-            f"the following description on a scale of 0.0 to 1.0.\n"
-            f'Description: "{q}"\n\n'
+            f"Rate how well the attached audio matches the following "
+            f'description on a scale of 0.0 to 1.0.\nDescription: "{q}"\n\n'
             f"Respond with ONLY a single number between 0.0 and 1.0."
         )
     )
@@ -52,6 +59,8 @@ def _gp_prepare(df: pd.DataFrame) -> pd.DataFrame:
         "You are an audio-text relevance scorer. "
         "Return only a single float between 0.0 and 1.0."
     )
+    # audio column already present from input_col_map — bridge picks
+    # it up via LLMResourceInput.audio.
     return df
 
 
@@ -81,7 +90,11 @@ def make_op_audio_text_sim() -> PhysicalOperator:
 
     Direct cross-modal comparison using CLAP.
     ScoreStage quality: CLAP sigmoid score.
-    Falls back to LLM text generation when CLAP confidence is low.
+    Falls back to LLM text generation when CLAP confidence is low —
+    the LLM sees the raw audio bytes alongside the query text via
+    ``LLMResourceInput.audio`` (plumbed through the bridge so
+    audio-only models like ``gpt-4o-mini-audio-preview`` receive a
+    proper multimodal prompt).
     """
     return PhysicalOperator(
         stages=[
@@ -95,6 +108,7 @@ def make_op_audio_text_sim() -> PhysicalOperator:
             AlwaysStage(
                 role="general_purpose",
                 backend=ResourceBackend(spec=TextGeneration.default),
+                input_col_map={"audio": "audio", "query": "query"},
                 prepare_input_fn=_gp_prepare,
                 post_process_fn=_gp_post,
             ),

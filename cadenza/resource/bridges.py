@@ -21,7 +21,7 @@ from typing import Any, List, Optional, Type
 
 from pydantic import Field
 
-from cadenza.adapters.content_types import ImageContent, TextContent
+from cadenza.adapters.content_types import AudioContent, ImageContent, TextContent
 from cadenza.adapters.protocol import EmbeddingAdapter, LLMAdapter
 from cadenza.adapters.types import Message
 from cadenza.resource.base_resource import BaseAPIResource, DictCompatibleModel
@@ -40,6 +40,18 @@ class LLMResourceInput(DictCompatibleModel):
     prompt: str = Field(default="", description="Operator-prepared prompt (takes priority over text).")
     system_message: str = Field(default="", description="Optional system message for the LLM.")
     image: Any = Field(default=None, description="Optional image (PIL Image, bytes, or URL string) for vision LLMs.")
+    # Pairwise-input operators (e.g. OpImagePairMatch) use image_right to
+    # carry the second image alongside image. When both are set, the LLM
+    # bridge emits them as a single multimodal message with LEFT/RIGHT
+    # labels so a single LLM call can reason over both sides at once —
+    # same scaffold used by the direct-exec _direct_join helper.
+    image_right: Any = Field(default=None, description="Optional second image for pairwise multimodal prompts.")
+    # Audio-bearing operators (OpAudioTextSim, OpAudioCls general-purpose
+    # fallback, …) pass a file path / bytes here so the bridge can
+    # build an ``AudioContent`` part and send it to audio-capable LLMs
+    # (e.g. ``gpt-4o-mini-audio-preview``). Non-audio LLMs ignore this
+    # field. File-path strings are loaded into base64 bytes lazily.
+    audio: Any = Field(default=None, description="Optional audio (file path or bytes) for audio-capable LLMs.")
 
 
 class LLMResourceOutput(DictCompatibleModel):
@@ -122,6 +134,38 @@ class LLMAdapterResource(BaseAPIResource[LLMResourceInput, LLMResourceOutput]):
                     pass
         return None
 
+    @staticmethod
+    def _audio_to_content_part(aud: Any) -> Optional[AudioContent]:
+        """Convert a file-path or raw-bytes audio value into ``AudioContent``.
+
+        Returns ``None`` when the value is missing or can't be loaded,
+        so non-audio LLM callers (image / text workloads) silently fall
+        through without blowing up the pipeline. Supported input:
+
+        * ``bytes`` / ``bytearray`` — assumed to be a complete audio file
+          (format inferred as wav by default; caller can pre-encode as
+          needed). The payload is base64-wrapped before send.
+        * local file path string (``.wav``/``.mp3``/...) — file is
+          read, base64-encoded, and format is taken from the extension.
+        """
+        if aud is None:
+            return None
+        if isinstance(aud, (bytes, bytearray)):
+            b64 = base64.b64encode(bytes(aud)).decode()
+            return AudioContent(data=b64, format="wav")
+        if isinstance(aud, str):
+            import os
+            if os.path.isfile(aud):
+                try:
+                    with open(aud, "rb") as f:
+                        raw = f.read()
+                    fmt = os.path.splitext(aud)[1].lstrip(".").lower() or "wav"
+                    b64 = base64.b64encode(raw).decode()
+                    return AudioContent(data=b64, format=fmt)
+                except Exception:
+                    pass
+        return None
+
     def _predict_batch_impl(
         self, inputs: List[LLMResourceInput]
     ) -> List[LLMResourceOutput]:
@@ -132,26 +176,69 @@ class LLMAdapterResource(BaseAPIResource[LLMResourceInput, LLMResourceOutput]):
             if inp.system_message:
                 messages.append(Message(role="system", content=inp.system_message))
 
-            # Build multimodal message if image is present
+            # Build multimodal message if image(s) are present.
             image_uri = self._image_to_data_uri(inp.image)
-            if image_uri is not None:
+            image_right_raw = getattr(inp, "image_right", None)
+            image_right_uri = self._image_to_data_uri(image_right_raw)
+            # Pairwise mode: the caller EXPLICITLY populated image_right.
+            # If either side fails to marshal, fail closed with a stub
+            # response rather than silently falling back to a single-image
+            # prompt — a pair judgment where one image is missing would
+            # produce arbitrary answers AND spend LLM cost for nothing.
+            pairwise_requested = image_right_raw is not None
+            if pairwise_requested and (image_uri is None or image_right_uri is None):
+                # Skip this row entirely — downstream post_process_fn will
+                # see an empty/invalid response and can treat it as False.
+                messages = None
+            elif image_uri is not None and image_right_uri is not None:
+                parts = [
+                    TextContent(text="LEFT image:"),
+                    ImageContent(url=image_uri, detail="low"),
+                    TextContent(text="RIGHT image:"),
+                    ImageContent(url=image_right_uri, detail="low"),
+                    TextContent(text=user_text),
+                ]
+                messages.append(Message(role="user", content=parts))
+            elif image_uri is not None:
                 parts = [
                     ImageContent(url=image_uri, detail="low"),
                     TextContent(text=user_text),
                 ]
                 messages.append(Message(role="user", content=parts))
             else:
-                messages.append(Message(role="user", content=user_text))
+                # Audio path: only build a multimodal message when the
+                # caller supplied an ``audio`` column. Non-audio callers
+                # fall through to the plain text branch below.
+                audio_raw = getattr(inp, "audio", None)
+                audio_part = self._audio_to_content_part(audio_raw)
+                if audio_part is not None:
+                    parts = [audio_part, TextContent(text=user_text)]
+                    messages.append(Message(role="user", content=parts))
+                else:
+                    messages.append(Message(role="user", content=user_text))
 
             batch.append(messages)
-        result = self._adapter.generate(batch)
-        # Accumulate the Usage.cost populated by the adapter (adapter owns pricing)
-        self._accumulated_cost_usd += result.usage.cost
-        self._accumulated_prompt_tokens += result.usage.prompt_tokens
-        self._accumulated_completion_tokens += result.usage.completion_tokens
-        # Accumulate estimated production latency from cache layer
-        self._accumulated_estimated_latency += result.usage.estimated_latency_sec
-        return [LLMResourceOutput(response=r) for r in result.outputs]
+
+        # Skip rows whose pairwise images failed to marshal — we never want
+        # to pay LLM cost on an incomplete pair. The output order is
+        # preserved with empty strings for the skipped positions.
+        valid_positions = [i for i, m in enumerate(batch) if m is not None]
+        if valid_positions:
+            valid_batch = [batch[i] for i in valid_positions]
+            result = self._adapter.generate(valid_batch)
+            # Accumulate usage only for the rows we actually sent.
+            self._accumulated_cost_usd += result.usage.cost
+            self._accumulated_prompt_tokens += result.usage.prompt_tokens
+            self._accumulated_completion_tokens += result.usage.completion_tokens
+            self._accumulated_estimated_latency += result.usage.estimated_latency_sec
+            valid_outputs = result.outputs
+        else:
+            valid_outputs = []
+
+        outputs: list = [""] * len(batch)
+        for pos, out in zip(valid_positions, valid_outputs):
+            outputs[pos] = out
+        return [LLMResourceOutput(response=r) for r in outputs]
 
 
 # ---------------------------------------------------------------------------

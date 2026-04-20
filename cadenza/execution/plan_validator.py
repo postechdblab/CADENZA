@@ -25,6 +25,140 @@ from cadenza.execution.capability import ENGINE_CAPABILITY, EngineCapabilitySpec
 from cadenza.execution.oracle import ColumnOracle
 
 
+# ── Helpers: column modality inference for Stage 2b ──────────────────────────
+
+_IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tiff", ".webp")
+_AUDIO_EXTS = (".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".opus")
+
+
+def _value_modality(value: Any) -> "str | None":
+    """Infer the modality of a single cell value.
+
+    Returns one of ``"string"`` / ``"image"`` / ``"audio"`` / ``None``
+    (unknown — e.g. non-image bytes we can't confidently classify, int, float).
+    """
+    if value is None:
+        return None
+    # PIL-like image (duck-typed to avoid importing PIL at import time).
+    if hasattr(value, "size") and hasattr(value, "mode") and hasattr(value, "tobytes"):
+        return "image"
+    if isinstance(value, (bytes, bytearray)):
+        # Bytes are ambiguous (could be image or audio) — don't claim a
+        # modality unless we can sniff it.
+        return None
+    if isinstance(value, str):
+        lower = value.lower()
+        if lower.endswith(_IMAGE_EXTS):
+            try:
+                import os
+                if os.path.isfile(value):
+                    return "image"
+            except (OSError, ValueError):
+                pass
+        if lower.endswith(_AUDIO_EXTS):
+            try:
+                import os
+                if os.path.isfile(value):
+                    return "audio"
+            except (OSError, ValueError):
+                pass
+        return "string"
+    return None
+
+
+def _column_modality_from_samples(
+    col: str,
+    data_samples: Any,
+    before_cols: List[str],
+) -> "str | None":
+    """Look up a column across data_samples and return its dominant modality.
+
+    Guards against two subtle bugs:
+
+    * Multi-table plans where two tables share a column name — we collect
+      modalities from every table whose columns include ``col`` and only
+      return a modality when they all agree. Disagreement means we can't
+      tell which upstream side the bound column actually refers to, so we
+      report ``None`` (i.e. "don't flag").
+    * Mixed / sparse rows — a single leading PIL or path value used to
+      decide the whole column. We now tally modalities across every
+      sampled row and return the majority; if no modality reaches
+      majority we return ``None`` rather than guessing.
+
+    Returns ``None`` when no usable sample values are found, tables
+    disagree, or the column is genuinely ambiguous.
+    """
+    if col not in before_cols:
+        return None
+    try:
+        import pandas as pd  # noqa: F401
+    except ImportError:
+        return None
+
+    per_table_modalities: "list[str]" = []
+    for df in data_samples.values():
+        if df is None:
+            continue
+        if col not in getattr(df, "columns", []):
+            continue
+        series = df[col]
+        if len(series) == 0:
+            continue
+        # Prefer pandas dtype when it's explicitly image/audio (e.g. LOTUS
+        # ImageArray → ImageDtype); fall back to per-value tally.
+        dtype_name = str(series.dtype).lower()
+        if "image" in dtype_name:
+            per_table_modalities.append("image")
+            continue
+        if "audio" in dtype_name:
+            per_table_modalities.append("audio")
+            continue
+
+        tally: Dict[str, int] = {}
+        for pos in range(len(series)):
+            v = series.iloc[pos]
+            if v is None:
+                continue
+            m = _value_modality(v)
+            if m is None:
+                continue
+            tally[m] = tally.get(m, 0) + 1
+        if not tally:
+            continue
+        total = sum(tally.values())
+        # Only call a winner when it has a strict majority — otherwise the
+        # column is mixed/ambiguous and we abstain.
+        winner, count = max(tally.items(), key=lambda kv: kv[1])
+        if count * 2 > total:
+            per_table_modalities.append(winner)
+
+    if not per_table_modalities:
+        return None
+    if len(set(per_table_modalities)) == 1:
+        return per_table_modalities[0]
+    return None  # tables disagree on this column name — unsafe to flag
+
+
+def _modalities_compatible(expected_dtype: str, actual: str) -> bool:
+    """Decide whether a concrete column modality may feed a slot dtype.
+
+    ``expected_dtype`` is the operator's declared slot dtype ("string",
+    "image", "audio", or something numeric / any). ``actual`` is the column
+    modality we inferred from samples. We only reject clear cross-modality
+    mismatches — everything else (numeric, unknown, exotic) passes so we
+    don't block legitimate plans we simply can't categorise.
+    """
+    expected = (expected_dtype or "").lower()
+    actual = (actual or "").lower()
+    if expected in {"image", "audio"} and actual == "string":
+        return False
+    if expected == "string" and actual in {"image", "audio"}:
+        return False
+    if expected in {"image", "audio"} and actual in {"image", "audio"} and expected != actual:
+        return False
+    return True
+
+
 # ── Helper: extract column references from FILTER where clause ────────────────
 
 def _extract_expr_tree_columns(expr: Any) -> Set[str]:
@@ -82,10 +216,18 @@ class PlanValidator:
         self,
         plan: Plan,
         table_schemas: Dict[str, List[str]],
+        data_samples: Any = None,
     ) -> List[ValidationError]:
-        """Run all stages. Returns [] if the plan is valid."""
+        """Run all stages. Returns [] if the plan is valid.
+
+        ``data_samples`` (optional): ``{table_name: DataFrame}`` mini-sample
+        used by the modality check to verify that CATALOG slots declared as
+        e.g. ``image`` or ``audio`` are actually bound to columns carrying
+        that modality. When omitted the modality check is skipped.
+        """
         errors: List[ValidationError] = []
         errors += self._stage2_columns(plan, table_schemas)
+        errors += self._stage2b_modality(plan, table_schemas, data_samples)
         errors += self._stage3_catalog(plan)
         errors += self._stage4_capability(plan)
         return errors
@@ -117,7 +259,22 @@ class PlanValidator:
                     available_columns=sorted(available),
                 )
 
-            if op == "FILTER":
+            if op == "SCAN":
+                if node.table not in table_schemas:
+                    errors.append(ValidationError(
+                        stage=2,
+                        node_id=node_id,
+                        error_code="UNKNOWN_TABLE",
+                        detail=(
+                            f"SCAN.table={node.table!r} is not a known table. "
+                            f"Available tables: {sorted(table_schemas.keys())}. "
+                            f"Use one of those exact names in SCAN (do not use "
+                            f"a column name as the table name)."
+                        ),
+                        available_columns=sorted(table_schemas.keys()),
+                    ))
+
+            elif op == "FILTER":
                 # Best-effort column reference check for where clause
                 filter_cols = _extract_filter_columns(node.where)
                 for col in filter_cols:
@@ -151,11 +308,11 @@ class PlanValidator:
                         ))
 
             elif op == "CATALOG":
+                spec = self.catalog.logical_ops.get(node.name)
+                output_names = [o.name for o in spec.outputs] if spec else []
                 # Every CATALOG node must have output_prefix to prevent column
                 # name collisions (like SQL table aliases for self-joins).
                 if not getattr(node, "output_prefix", None):
-                    spec = self.catalog.logical_ops.get(node.name)
-                    outputs = [o.name for o in spec.outputs] if spec else []
                     errors.append(ValidationError(
                         stage=2,
                         node_id=node_id,
@@ -163,10 +320,36 @@ class PlanValidator:
                         detail=(
                             f"CATALOG node '{node.name}' must have 'output_prefix' "
                             f"(e.g., output_prefix='{node_id}_'). "
-                            f"Outputs {outputs} will become ['{node_id}_' + name] "
+                            f"Outputs {output_names} will become ['{node_id}_' + name] "
                             f"and downstream nodes must reference the prefixed names."
                         ),
                     ))
+                else:
+                    # The node's output_prefix + output_name must not collide
+                    # with any column already in the upstream schema. This is
+                    # how "two CATALOG nodes with the same prefix on the same
+                    # branch" silently overwrite each other's outputs — the
+                    # first one's columns are still in scope, so the second
+                    # one's write collides.
+                    prefix = node.output_prefix
+                    produced = [f"{prefix}{n}" for n in output_names]
+                    clashed = [c for c in produced if c in before_set]
+                    if clashed:
+                        errors.append(ValidationError(
+                            stage=2,
+                            node_id=node_id,
+                            error_code="OUTPUT_COLUMN_COLLISION",
+                            detail=(
+                                f"CATALOG node '{node.name}' with "
+                                f"output_prefix={prefix!r} would produce columns "
+                                f"{clashed} that already exist in the upstream "
+                                f"schema. Pick a different output_prefix so each "
+                                f"CATALOG node writes uniquely-named columns "
+                                f"(e.g., 'left_type_', 'right_type_', "
+                                f"'left_brand_', 'right_brand_')."
+                            ),
+                            available_columns=sorted(before_set),
+                        ))
                 # Check column references in params exist in upstream schema
                 resolved = node.resolved_params()
                 for slot, expr in resolved.items():
@@ -197,6 +380,68 @@ class PlanValidator:
                         if m.input and m.input not in before_set:
                             errors.append(_col_err(m.input, before))
 
+        return errors
+
+    # ── Stage 2b: Slot-modality validation ────────────────────────────────────
+
+    def _stage2b_modality(
+        self,
+        plan: Plan,
+        table_schemas: Dict[str, List[str]],
+        data_samples: Any,
+    ) -> List[ValidationError]:
+        """Verify that CATALOG slot dtypes match the bound column's modality.
+
+        The planner prompt already nudges the LLM toward the right operator
+        per modality, but prose alone can produce structurally valid but
+        semantically wrong plans (e.g. ``OpTextCls`` consuming an
+        ``images`` column). This stage rejects those plans at validation
+        time so the retry / refine loop can self-correct.
+
+        Skipped silently when no data_samples are provided — we need at
+        least one concrete row to infer the column's actual modality.
+        """
+        if not data_samples:
+            return []
+
+        errors: List[ValidationError] = []
+        oracle = ColumnOracle(plan, table_schemas, self.catalog)
+        id_map = plan.to_id_map()
+
+        for node_id in plan.topo():
+            node = id_map[node_id]
+            if node.op != "CATALOG":
+                continue
+            spec = self.catalog.logical_ops.get(node.name)
+            if spec is None or not getattr(spec, "bindings", None):
+                continue
+            resolved = node.resolved_params()
+            for slot, expected_dtype in spec.bindings.items():
+                if slot not in resolved:
+                    continue
+                expr = resolved[slot]
+                if not (isinstance(expr, dict) and "col" in expr and len(expr) == 1):
+                    continue
+                src_col = expr["col"]
+                actual = _column_modality_from_samples(
+                    src_col, data_samples, oracle.columns_before(node_id),
+                )
+                if actual is None:
+                    continue  # unknown — don't guess
+                if not _modalities_compatible(expected_dtype, actual):
+                    errors.append(ValidationError(
+                        stage=2,
+                        node_id=node_id,
+                        error_code="MODALITY_MISMATCH",
+                        detail=(
+                            f"Operator {node.name!r} slot {slot!r} expects "
+                            f"dtype {expected_dtype!r}, but column "
+                            f"{src_col!r} contains {actual!r} content. "
+                            f"Pick an operator whose binding accepts "
+                            f"{actual!r} data, or route through a conversion "
+                            f"operator first."
+                        ),
+                    ))
         return errors
 
     # ── Stage 3: Catalog validation ───────────────────────────────────────────

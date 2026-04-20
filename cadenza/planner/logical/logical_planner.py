@@ -257,7 +257,7 @@ class LogicalPlanner:
                 continue
 
             # Validate
-            errors = self._validator.validate(candidate, table_schemas)
+            errors = self._validator.validate(candidate, table_schemas, data_samples=data_samples)
             if not errors:
                 ops = " → ".join(
                     f"CATALOG({n.name})" if n.op == "CATALOG" and hasattr(n, "name") else n.op
@@ -270,6 +270,28 @@ class LogicalPlanner:
                 "[planner] seed=%d %s validation errors: %s",
                 seed_idx, phase, [e.error_code for e in errors],
             )
+            for e in errors:
+                logger.warning(
+                    "[planner] seed=%d %s   · %s @ %s: %s",
+                    seed_idx, phase, e.error_code, e.node_id, e.detail,
+                )
+            # Dump the rejected plan for debugging.
+            try:
+                import json as _json
+                node_dump = []
+                for n in candidate.nodes:
+                    nd = {"id": n.id, "op": n.op}
+                    for fld in ("table", "input", "name", "output_prefix", "left", "right"):
+                        v = getattr(n, fld, None)
+                        if v is not None:
+                            nd[fld] = v
+                    node_dump.append(nd)
+                logger.warning(
+                    "[planner] seed=%d %s rejected plan nodes: %s",
+                    seed_idx, phase, _json.dumps(node_dump),
+                )
+            except Exception:  # pragma: no cover
+                pass
 
             # Refinement: use reflexion if enabled and not last round
             if self._use_reflexion and round_idx < total_rounds - 1:
@@ -394,7 +416,7 @@ class LogicalPlanner:
                 )]
                 continue
 
-            errors = self._validator.validate(candidate, table_schemas)
+            errors = self._validator.validate(candidate, table_schemas, data_samples=data_samples)
             if errors:
                 logger.warning("[planner] exec-refine attempt %d validation errors: %s", attempt, [e.error_code for e in errors])
                 prior_errors = errors

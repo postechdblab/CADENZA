@@ -74,7 +74,7 @@ def test_scan_does_not_mutate_original(engine, tiny_tables, tiny_df):
 
 def test_scan_missing_table_raises(engine):
     plan = _plan(ScanNode(id="n0", table="ghost"), output="n0")
-    with pytest.raises(KeyError):
+    with pytest.raises((KeyError, ExecutionError)):
         engine.execute(plan, {})
 
 

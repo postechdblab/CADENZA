@@ -441,7 +441,21 @@ class PipelineReport:
             sep("SUMMARY", section_num)
             s = self.summary
             bd = s.latency_breakdown
-            bd_str = ", ".join(f"{k}={v:.1f}s" for k, v in bd.items())
+            def _fmt_bd(k: str, v: object) -> str:
+                # Some callers shove a nested summary dict into an entry
+                # (e.g. ``{"execution": {...}}``). Render those as just
+                # the total if we can find one, else skip formatting
+                # with ``.1f`` which would raise TypeError on dicts.
+                if isinstance(v, dict):
+                    num = v.get("total") or v.get("sec") or v.get("seconds")
+                    if isinstance(num, (int, float)):
+                        return f"{k}={float(num):.1f}s"
+                    return f"{k}=<nested>"
+                try:
+                    return f"{k}={float(v):.1f}s"
+                except (TypeError, ValueError):
+                    return f"{k}={v!r}"
+            bd_str = ", ".join(_fmt_bd(k, v) for k, v in bd.items())
             lines.append(f"  Total latency: {s.total_latency_sec:.1f}s ({bd_str})")
             lines.append(f"  Output       : {s.output_rows} / {s.input_rows} rows kept ({100*s.output_rows/max(s.input_rows,1):.0f}%)")
             if s.quality_vs_oracle:

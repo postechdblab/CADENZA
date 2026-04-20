@@ -265,6 +265,145 @@ class TestStage2Columns:
         assert _validator().validate(plan, _SCHEMAS) == []
 
 
+# ── Stage 2b: Slot modality validation ───────────────────────────────────────
+
+class TestStage2bModality:
+
+    def test_text_op_on_image_column_rejected(self):
+        import pandas as pd
+        cat = _catalog_with_logical("OpTxt", {"input": "string"})
+        plan = _plan(
+            ScanNode(id="s", table="docs"),
+            CatalogNode(id="c", name="OpTxt", input="s",
+                        params={"input": {"col": "images"}},
+                        output_prefix="op_"),
+            output="c",
+        )
+        # Sample shows `images` is a PIL-like image object.
+        class _FakePil:
+            size = (1, 1); mode = "RGB"
+            def tobytes(self): return b""
+        samples = {"docs": pd.DataFrame({"id": [1], "text": ["x"], "score": [0.0], "images": [_FakePil()]})}
+        schemas = {"docs": ["id", "text", "score", "images"]}
+        errs = PlanValidator(cat).validate(plan, schemas, data_samples=samples)
+        assert any(e.error_code == "MODALITY_MISMATCH" for e in errs)
+
+    def test_image_op_on_image_column_passes(self):
+        import pandas as pd
+        cat = _catalog_with_logical("OpImg", {"image": "image"})
+        plan = _plan(
+            ScanNode(id="s", table="docs"),
+            CatalogNode(id="c", name="OpImg", input="s",
+                        params={"image": {"col": "images"}},
+                        output_prefix="op_"),
+            output="c",
+        )
+        class _FakePil:
+            size = (1, 1); mode = "RGB"
+            def tobytes(self): return b""
+        samples = {"docs": pd.DataFrame({"id": [1], "text": ["x"], "score": [0.0], "images": [_FakePil()]})}
+        schemas = {"docs": ["id", "text", "score", "images"]}
+        errs = PlanValidator(cat).validate(plan, schemas, data_samples=samples)
+        assert not any(e.error_code == "MODALITY_MISMATCH" for e in errs)
+
+    def test_no_data_samples_skips_check(self):
+        cat = _catalog_with_logical("OpTxt", {"input": "string"})
+        plan = _plan(
+            ScanNode(id="s", table="docs"),
+            CatalogNode(id="c", name="OpTxt", input="s",
+                        params={"input": {"col": "text"}},
+                        output_prefix="op_"),
+            output="c",
+        )
+        # No data_samples → modality stage silently skipped.
+        errs = PlanValidator(cat).validate(plan, _SCHEMAS)
+        assert not any(e.error_code == "MODALITY_MISMATCH" for e in errs)
+
+    def test_multi_table_same_col_different_modality_abstains(self):
+        # Two tables each define `photo` — one holds strings, the other PILs.
+        # The planner's actual reference could resolve either way without
+        # provenance, so Stage 2b must abstain rather than emit a false
+        # MODALITY_MISMATCH against one of them.
+        import pandas as pd
+
+        class _FakePil:
+            size = (1, 1); mode = "RGB"
+            def tobytes(self): return b""
+
+        cat = _catalog_with_logical("OpTxt", {"input": "string"})
+        plan = _plan(
+            ScanNode(id="s", table="docs"),
+            CatalogNode(id="c", name="OpTxt", input="s",
+                        params={"input": {"col": "photo"}},
+                        output_prefix="op_"),
+            output="c",
+        )
+        samples = {
+            "docs": pd.DataFrame({"id": [1], "text": ["x"], "score": [0.0],
+                                  "photo": ["caption of the photo"]}),
+            "other": pd.DataFrame({"photo": [_FakePil()]}),
+        }
+        schemas = {"docs": ["id", "text", "score", "photo"], "other": ["photo"]}
+        errs = PlanValidator(cat).validate(plan, schemas, data_samples=samples)
+        assert not any(e.error_code == "MODALITY_MISMATCH" for e in errs)
+
+    def test_mixed_column_with_leading_none_does_not_false_flag(self):
+        import pandas as pd
+        cat = _catalog_with_logical("OpTxt", {"input": "string"})
+        plan = _plan(
+            ScanNode(id="s", table="docs"),
+            CatalogNode(id="c", name="OpTxt", input="s",
+                        params={"input": {"col": "blurb"}},
+                        output_prefix="op_"),
+            output="c",
+        )
+        # blurb starts with None, then plain text — modality should resolve
+        # to "string" and Stage 2b must pass.
+        samples = {"docs": pd.DataFrame({
+            "id": [1, 2, 3], "text": ["x", "y", "z"], "score": [0.0, 0.0, 0.0],
+            "blurb": [None, "a caption", "another caption"],
+        })}
+        schemas = {"docs": ["id", "text", "score", "blurb"]}
+        errs = PlanValidator(cat).validate(plan, schemas, data_samples=samples)
+        assert not any(e.error_code == "MODALITY_MISMATCH" for e in errs)
+
+    def test_derived_column_absent_from_samples_silently_skipped(self):
+        import pandas as pd
+        # MAP introduces an `excerpt` column not present in data_samples.
+        # Downstream CATALOG that binds that column should not explode
+        # just because Stage 2b can't see it.
+        cat = _catalog_with_logical("OpTxt", {"input": "string"})
+        plan = _plan(
+            ScanNode(id="s", table="docs"),
+            MapNode(id="m", input="s",
+                    adds={"excerpt": ExprCall(fn="lower", args=["text"])}),
+            CatalogNode(id="c", name="OpTxt", input="m",
+                        params={"input": {"col": "excerpt"}},
+                        output_prefix="op_"),
+            output="c",
+        )
+        samples = {"docs": pd.DataFrame({"id": [1], "text": ["x"], "score": [0.0]})}
+        errs = PlanValidator(cat).validate(plan, _SCHEMAS, data_samples=samples)
+        # No MODALITY_MISMATCH — derived column is invisible to this stage.
+        assert not any(e.error_code == "MODALITY_MISMATCH" for e in errs)
+
+    def test_audio_op_on_text_column_rejected(self):
+        import pandas as pd
+        cat = _catalog_with_logical("OpAud", {"input": "audio"})
+        plan = _plan(
+            ScanNode(id="s", table="docs"),
+            CatalogNode(id="c", name="OpAud", input="s",
+                        params={"input": {"col": "text"}},
+                        output_prefix="op_"),
+            output="c",
+        )
+        samples = {"docs": pd.DataFrame({
+            "id": [1], "text": ["hello world"], "score": [0.0],
+        })}
+        errs = PlanValidator(cat).validate(plan, _SCHEMAS, data_samples=samples)
+        assert any(e.error_code == "MODALITY_MISMATCH" for e in errs)
+
+
 # ── Stage 3: Catalog validation ───────────────────────────────────────────────
 
 class TestStage3Catalog:

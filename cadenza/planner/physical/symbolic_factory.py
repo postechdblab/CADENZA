@@ -89,6 +89,31 @@ def symbolic_fn(df):
 """
 
 
+def _drop_media_columns(df: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
+    """Return a copy of ``df`` with image/audio-typed columns removed.
+
+    Uses the same dtype-name heuristic as ``plan_validator`` so that
+    ImageArray/AudioArray columns (and any extension dtype whose name
+    contains "image"/"audio") are dropped. Without this filter, the
+    symbolic-stage LLM sees ``ImageArray`` columns in the sample and
+    emits ``df[col].str.contains(...)`` — pandas rejects that with
+    "Can only use .str accessor with string values!", bombing every
+    synthesis attempt.
+    """
+    if df is None or len(df) == 0:
+        return df
+    keep = []
+    for col in df.columns:
+        try:
+            dtype_name = str(df[col].dtype).lower()
+        except Exception:
+            dtype_name = ""
+        if "image" in dtype_name or "audio" in dtype_name:
+            continue
+        keep.append(col)
+    return df[keep] if keep else df.iloc[:, :0]
+
+
 class SymbolicStageFactory:
     """Synthesizes symbolic stage functions via LLM code generation."""
 
@@ -107,14 +132,31 @@ class SymbolicStageFactory:
 
         Returns a callable (df → df with _symbolic_score column),
         or None if synthesis fails.
+
+        When the sample data is dominated by media (image/audio) columns we
+        short-circuit synthesis. Text heuristics like word-overlap or
+        keyword match are meaningless on ImageArray/AudioArray content,
+        and the LLM tended to emit code like
+        ``df["Image"].str.contains("elephant")`` that crashes at runtime
+        with "Can only use .str accessor with string values!". Returning
+        None here lets the caller skip the symbolic stage entirely — the
+        cascade falls through to Stage 1 (specialized ML) + Stage 2 (LLM).
         """
+        non_media_df = _drop_media_columns(sample_df)
+        if sample_df is not None and not sample_df.empty and (non_media_df is None or non_media_df.empty or non_media_df.shape[1] == 0):
+            logger.info(
+                "[SymbolicFactory] Skipped synthesis: sample has only "
+                "image/audio columns (no text heuristic possible)."
+            )
+            return None
+
         user_prompt = (
             f"Operator context:\n{data_contract}\n\n"
             f"User instruction: \"{instruction}\"\n\n"
         )
-        if sample_df is not None and not sample_df.empty:
-            sample_str = sample_df.head(3).to_string(index=False)
-            user_prompt += f"Sample data (first 3 rows):\n{sample_str}\n\n"
+        if non_media_df is not None and not non_media_df.empty:
+            sample_str = non_media_df.head(3).to_string(index=False)
+            user_prompt += f"Sample data (first 3 rows, text columns only):\n{sample_str}\n\n"
 
         user_prompt += (
             "Write a symbolic function that handles easy/deterministic cases "

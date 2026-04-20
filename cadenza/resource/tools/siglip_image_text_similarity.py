@@ -80,21 +80,34 @@ class SigLIPImageTextSimilarityResource(
         processor = self._model["processor"]
         device = f"cuda:{self.device}" if self.device >= 0 else "cpu"
 
-        outputs: List[ImageTextSimOutput] = []
-        for inp in inputs:
-            image = self._load_image(inp.image)
-            processed = processor(
-                text=[inp.query],
-                images=image,
-                return_tensors="pt",
-                padding=True,
-            ).to(device)
+        if not inputs:
+            return []
 
-            with torch.no_grad():
-                result = model(**processed)
+        # Group inputs by query so rows sharing the same text (the usual
+        # oracle-ranking case — one instruction, many images) go into a
+        # single forward pass. Within each query group we sub-batch images
+        # to bound GPU memory for very large scorings.
+        by_query: dict = {}
+        for idx, inp in enumerate(inputs):
+            by_query.setdefault(inp.query, []).append(idx)
 
-            # SigLIP: sigmoid gives independent probability
-            score = torch.sigmoid(result.logits_per_image[0, 0]).item()
-            outputs.append(ImageTextSimOutput(score=float(score)))
+        outputs: List[ImageTextSimOutput] = [None] * len(inputs)  # type: ignore[list-item]
+        sub_batch = 64  # ~220KB per 384-px image × 64 = ~14MB, well under GPU budget
+        for query, idxs in by_query.items():
+            for start in range(0, len(idxs), sub_batch):
+                chunk_idxs = idxs[start : start + sub_batch]
+                images = [self._load_image(inputs[i].image) for i in chunk_idxs]
+                processed = processor(
+                    text=[query],
+                    images=images,
+                    return_tensors="pt",
+                    padding="max_length",
+                ).to(device)
+                with torch.no_grad():
+                    result = model(**processed)
+                # logits_per_image: [N, 1] when single text; sigmoid → independent P.
+                probs = torch.sigmoid(result.logits_per_image[:, 0]).cpu().tolist()
+                for pos, j in enumerate(chunk_idxs):
+                    outputs[j] = ImageTextSimOutput(score=float(probs[pos]))
 
         return outputs

@@ -60,3 +60,43 @@ When tuning cadenza's operators, prompts, or pipeline logic:
 - **Test generality**: if a change mentions a specific dataset or query, it's probably overfitting. The right fix should be expressible as a general rule or transformation.
 - **Example (bad)**: "Add 'primary product being sold' to oracle prompt" — e-commerce specific.
 - **Example (good)**: "Strip `{col_name}` placeholders from oracle instruction since data is provided via multimodal message" — applies to any column-reference-based instruction.
+
+## Codex Critique Loop (Mandatory for non-trivial changes)
+After finishing any non-trivial piece of work — a code change, a planner-rule
+tweak, an oracle-sampling heuristic, a new operator, a benchmark result, a
+design decision — **get Codex's critique before declaring it done**. Codex
+runs in the tmux session `codex`; use the `/codex` skill to talk to it.
+
+What to ask Codex (in one message, tailored to the change):
+
+1. **Overfitting check.** "Does this fix rely on the specific query/dataset
+   I tested on (Q10/ecomm/...)? Would it generalize to medical images,
+   audio, or text-only queries? Point out anything that smells
+   domain-specific."
+2. **Better-idea check.** "Is there a cleaner or more principled approach I
+   missed? Is this the right layer to fix it at (operator vs planner vs
+   execution vs config)?"
+3. **Risk check.** "What edge cases could break? What happens at scale, on
+   empty inputs, on unusual dtypes, with adversarial labels?"
+4. **Redundancy check.** "Does cadenza already have a utility that does
+   this? Am I duplicating code?"
+
+**How to apply Codex's reply**:
+- Treat Codex's feedback as a **peer review**, not as orders. Integrate the
+  points you agree with, push back (or ignore) on ones you don't — and note
+  why.
+- If Codex flags overfitting, try to restate the fix as a general rule
+  (per the anti-overfitting section above). If you can't, revert.
+- If Codex proposes a better idea that would take substantial extra work,
+  surface it to the user rather than silently expanding scope.
+
+**When to skip**: trivial mechanical edits (rename, comment, obvious typo
+fix), restoring accidentally-deleted code, or when explicitly told to move
+fast. Never skip for:
+- changes to the planner prompt or operator catalog (high blast radius),
+- changes to oracle/BO/sample-exec logic,
+- new public orchestrator API,
+- benchmark-result claims.
+
+Keep the Codex conversation in the shared `codex` tmux pane so the user can
+audit the review trail.

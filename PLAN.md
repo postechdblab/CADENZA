@@ -1,8 +1,8 @@
 # PLAN
 
-## Current Status: Ecomm 경쟁 시스템 완료, Cadenza image pipeline 디버그 중
+## Current Status: Ecomm Q10 sf=500 F1=0.727 달성 (cadenza > palimpzest)
 
-**한 줄 요약**: Ecomm 경쟁 시스템 (LOTUS 14/14, PZ 13/13, DocETL 4/4, ThalamusDB 5/5) final 완료. Cadenza ecomm Q10-Q14 dialect 구현 완료. **Cadenza image modality 에서 5개 infra 버그 발견 → fix**: (1) modality detection, (2) oracle image loading, (3) LotusLMAdapter multimodal serialization, (4) LLM bridge image loading, (5) join column aliasing. 현재 sf=500 Q10 **filter quality 는 정상** (footwear 113→10 gold 정확 일치), **join quality 개선 중** (F1 0→0.158, R=0.75).
+**한 줄 요약**: Ecomm 경쟁 시스템 (LOTUS 14/14, PZ 13/13, DocETL 4/4, ThalamusDB 5/5) final 완료. Cadenza ecomm Q10-Q14 dialect 구현 완료. **Q10 sf=500 F1=0.727** (R=1.0, P=0.571, 14 predicted, 8/8 gold), PZ 0.444 대비 강함. 핵심 fix 두 가지: (1) `_direct_filter` multimodal inline substitution (각 이미지를 `{col}` 위치에 삽입하고 `[Image: col]` 라벨 부착), (2) 신규 `_direct_join` — cartesian 쌍을 LEFT/RIGHT 구조로 명시적으로 분리해서 LLM이 각 이미지를 올바른 side에 align 할 수 있도록 함. Threshold 2000 으로 cartesian 전체가 direct_exec 경로를 타도록.
 
 ### Ecomm Final Status (경쟁 시스템)
 
@@ -19,13 +19,16 @@
 ### Cadenza Image Pipeline 진행
 
 **해결된 것**:
-- Filter (direct exec, sf=500): footwear 113→10 (perfect), bottomwear 113→17, topwear 113→51
+- Filter (direct exec, sf=500): footwear 113→15 (gold=10), bottomwear 113→29 (gold=5), topwear 113→49 (gold=57)
 - Oracle: image 실제 전달 + robust chunked generation + column-ref strip
 - Image operators: CLIP rejection label "other item" + LLM NONE_OF_THE_ABOVE
+- **Q10 sf=500 F1=0.727** (P=0.571, R=1.0). Gold 8 triples 모두 발견, FP 6건 (filter precision 문제).
+- `_direct_filter`: inline image substitution — `{col}` 위치에 `[Image: col]` 라벨 + ImageContent 삽입.
+- `_direct_join` (신규): cartesian 쌍을 LEFT RECORD / RIGHT RECORD 블록으로 명시적으로 분리. 이미지 base64 cache per call.
 
-**진행 중**:
-- Join 2 에서 FP 과다 (408→68, gold 6). LLM 직접 호출은 정확 (reject) 인데 cadenza direct_exec 경유 시 over-permissive → **메시지 구성 차이** 조사 필요
-- sf=5000 에서는 filter 가 pipeline (threshold 300 < 1080 rows) 으로 가는데, pipeline image operator quality 가 direct exec 대비 낮음 → 개선 또는 threshold 조정 필요
+**남은 개선 포인트**:
+- Filter 1 precision: 15/113 중 5개가 shoe 아님 (7935 Puma Short, 44560 등). Filter instruction 이 broad → LLM 혼란.
+- sf=5000: cartesian > 2000 일 때 pipeline 경로 탐. Pipeline image operator quality 가 direct 대비 낮음 → threshold 상향 또는 operator 개선 필요.
 
 ### 환경
 

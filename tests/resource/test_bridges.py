@@ -39,6 +39,28 @@ class SimpleLLMAdapter:
         return GenerateResult(outputs=outputs, usage=usage, model=self.model)
 
 
+class RecordingLLMAdapter:
+    """Adapter that records the exact message structure it receives.
+
+    Used to verify multimodal prompt assembly without hitting a real LLM.
+    """
+
+    model = "recording-llm"
+    max_batch_size = 8
+
+    def __init__(self):
+        self.captured: list = []
+
+    def generate(self, batch, **kwargs):
+        self.captured = list(batch)  # save messages for inspection
+        outputs = ["recorded"] * len(batch)
+        usage = Usage(
+            prompt_tokens=0, completion_tokens=0, total_tokens=0,
+            cost=0.0, requests=len(batch),
+        )
+        return GenerateResult(outputs=outputs, usage=usage, model=self.model)
+
+
 class SimpleEmbAdapter:
     """Deterministic 1-dimensional embedding adapter."""
 
@@ -106,6 +128,83 @@ class TestLLMAdapterResource:
 
     def test_description_contains_model_name(self):
         assert "simple-llm" in self.resource.description
+
+    def test_pairwise_images_emit_left_right_scaffold(self):
+        """When image + image_right are both set, the bridge must build a
+        single multimodal message that labels them LEFT / RIGHT in that order.
+        This is what OpImagePairMatch relies on for pairwise LLM judgments."""
+        from PIL import Image
+        from cadenza.adapters.content_types import ImageContent, TextContent
+
+        recorder = RecordingLLMAdapter()
+        resource = LLMAdapterResource(recorder)
+        left = Image.new("RGB", (4, 4), (255, 0, 0))
+        right = Image.new("RGB", (4, 4), (0, 0, 255))
+        df = pd.DataFrame({
+            "prompt": ["CONDITION: same color. Answer True or False."],
+            "image": [left],
+            "image_right": [right],
+        })
+        resource.predict_batch(df)
+        assert len(recorder.captured) == 1
+        user_msg = recorder.captured[0][-1]
+        parts = user_msg.content
+        assert isinstance(parts, list)
+        # Expected sequence: LEFT label, LEFT image, RIGHT label, RIGHT image, prompt text.
+        labels = [p.text for p in parts if isinstance(p, TextContent)]
+        assert any("LEFT" in t for t in labels)
+        assert any("RIGHT" in t for t in labels)
+        images = [p for p in parts if isinstance(p, ImageContent)]
+        assert len(images) == 2
+        # First image is LEFT, second is RIGHT (order matters for alignment).
+        label_positions = [i for i, p in enumerate(parts)
+                           if isinstance(p, TextContent) and ("LEFT image" in p.text or "RIGHT image" in p.text)]
+        assert len(label_positions) == 2
+        assert "LEFT" in parts[label_positions[0]].text
+        assert "RIGHT" in parts[label_positions[1]].text
+        # Prompt text should follow the images so the model sees everything first.
+        assert any("Answer True or False" in t for t in labels)
+
+    def test_pairwise_fails_closed_when_one_image_missing(self):
+        """When image_right is set but cannot marshal, we must NOT spend
+        LLM cost on a single-image prompt — pairwise intent is explicit
+        and a half-broken pair would produce arbitrary answers."""
+        from PIL import Image
+
+        recorder = RecordingLLMAdapter()
+        resource = LLMAdapterResource(recorder)
+        good = Image.new("RGB", (4, 4), (0, 200, 0))
+        df = pd.DataFrame({
+            "prompt": ["CONDITION: same color. Answer True or False.", "p2"],
+            "image": [good, good],
+            "image_right": [good, "not/a/real/file.jpg"],  # 2nd row marshals to None
+        })
+        out = resource.predict_batch(df)
+        # Only one row (the fully valid pair) reached the adapter.
+        assert len(recorder.captured) == 1
+        # The skipped row returns an empty response, not a hallucinated one.
+        responses = out["response"].tolist()
+        assert responses[0] == "recorded"
+        assert responses[1] == ""
+
+    def test_single_image_keeps_old_layout(self):
+        """Backward-compat: when only image is set, layout is [image, text]."""
+        from PIL import Image
+        from cadenza.adapters.content_types import ImageContent, TextContent
+
+        recorder = RecordingLLMAdapter()
+        resource = LLMAdapterResource(recorder)
+        df = pd.DataFrame({
+            "prompt": ["describe"],
+            "image": [Image.new("RGB", (4, 4), (100, 100, 100))],
+        })
+        resource.predict_batch(df)
+        parts = recorder.captured[0][-1].content
+        assert isinstance(parts, list)
+        # No LEFT/RIGHT scaffolding for the single-image path.
+        labels = [p.text for p in parts if isinstance(p, TextContent)]
+        assert not any("LEFT" in t or "RIGHT" in t for t in labels)
+        assert sum(isinstance(p, ImageContent) for p in parts) == 1
 
     def test_index_alignment(self):
         df = pd.DataFrame({"text": ["a", "b"]}, index=[5, 10])

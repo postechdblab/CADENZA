@@ -19,6 +19,7 @@ Design
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import time
 from dataclasses import dataclass
@@ -31,6 +32,142 @@ from cadenza.common.config import CadenzaConfig
 from cadenza.connectors.base import AbstractConnector
 
 logger = logging.getLogger(__name__)
+
+
+@contextlib.contextmanager
+def _direct_exec_scope(config: Any, force: Optional[bool], df_size: int):
+    """Temporarily push ``direct_exec_threshold`` so direct-exec fires.
+
+    When ``force=True``, bumps the threshold above ``df_size`` for the
+    duration of the call (so orchestrator's ``_should_use_direct_exec``
+    returns True regardless of the user's default threshold). Lets
+    query .py files opt individual sem_* calls into the direct-exec
+    path — useful on small inputs where the BO/oracle overhead
+    dominates and a brute-force LLM pass is cheaper.
+
+    ``force=False`` pushes threshold to 0 so even small inputs go
+    through the BO path. ``force=None`` is a no-op.
+    """
+    if force is None:
+        yield
+        return
+    common = getattr(config, "common", None)
+    if common is None:
+        yield
+        return
+    saved = getattr(common, "direct_exec_threshold", 0)
+    common.direct_exec_threshold = (df_size + 1) if force else 0
+    try:
+        yield
+    finally:
+        common.direct_exec_threshold = saved
+
+
+@contextlib.contextmanager
+def _oracle_skip_scope(config: Any, override: Optional[bool]):
+    """Temporarily override ``config.common.oracle_skip_enabled`` for one call.
+
+    None → no override (config default applies). True/False → force the value
+    for the duration of the scope and restore on exit. Lets per-op query code
+    (e.g. a single sem_filter inside a multi-op .py file) opt out of the
+    oracle-skip merge where NL↔gold divergence would inject FPs, while
+    leaving other ops in the same query unaffected.
+    """
+    if override is None:
+        yield
+        return
+    common = getattr(config, "common", None)
+    if common is None:
+        yield
+        return
+    prev = getattr(common, "oracle_skip_enabled", True)
+    common.oracle_skip_enabled = bool(override)
+    try:
+        yield
+    finally:
+        common.oracle_skip_enabled = prev
+
+
+# Map of query-level ``oracle=...`` kwarg → registered LM resource name.
+# Each entry swaps all three LLM rungs (planner / cascade default /
+# oracle_model) to the named resource for the duration of one sem_* call.
+# Add new rows here as new modality-specialised LMs get registered.
+_ORACLE_ALIAS_TO_RESOURCE: Dict[str, str] = {
+    "audio": "audio-lm",
+}
+
+
+@contextlib.contextmanager
+def _oracle_override_scope(rm: Any, config: Any, alias: Optional[str]):
+    """Temporarily rebind planner/cascade/oracle LMs to a named resource.
+
+    ``alias`` is a user-supplied tag (e.g. ``"audio"``) that maps to a
+    resource registered in ``rm`` (``audio-lm``). When the alias maps
+    to nothing or the resource is missing, this is a no-op — the caller
+    falls back to the config defaults.
+
+    Passing ``alias=None`` (the default in all sem_* callers) disables
+    the swap entirely, preserving existing behaviour for non-audio
+    workloads.
+    """
+    if alias is None:
+        yield
+        return
+    resource_name = _ORACLE_ALIAS_TO_RESOURCE.get(alias)
+    if resource_name is None:
+        yield
+        return
+    if rm is None:
+        yield
+        return
+    try:
+        from cadenza.resource.tasks import TextGeneration
+    except Exception:
+        yield
+        return
+    registry = getattr(rm, "_registry", None)
+    if not registry or resource_name not in registry:
+        yield
+        return
+
+    # Intentionally do NOT swap ``TextGeneration.strong`` (planner) —
+    # planner prompts are pure text "design this plan" reasoning with
+    # no audio/image content, and audio-only models like
+    # ``gpt-4o-mini-audio-preview`` reject text-only calls with 400
+    # "This model requires audio content". The planner stays on the
+    # default Azure gpt-4.1 strong model. Only the cascade LLM
+    # (``default``) and oracle sampling see audio content.
+    specs = [TextGeneration.default, TextGeneration.fast]
+    roles = getattr(rm, "_roles", None)
+    if roles is None:
+        yield
+        return
+
+    resource_obj = registry.get(resource_name)
+    raw_adapter = getattr(resource_obj, "_adapter", resource_obj)
+
+    saved_roles = {str(spec): roles.get(str(spec)) for spec in specs}
+    saved_oracle = None
+    did_swap_oracle = False
+    common = getattr(config, "common", None) if config is not None else None
+    if common is not None and hasattr(common, "oracle_model"):
+        saved_oracle = common.oracle_model
+        did_swap_oracle = True
+
+    try:
+        for spec in specs:
+            rm.assign(spec, resource_name)
+        if did_swap_oracle:
+            common.oracle_model = raw_adapter
+        yield
+    finally:
+        for spec_key, prev_name in saved_roles.items():
+            if prev_name is None:
+                roles.pop(spec_key, None)
+            else:
+                roles[spec_key] = prev_name
+        if did_swap_oracle:
+            common.oracle_model = saved_oracle
 
 
 def _baseline_mode(config: Any) -> bool:
@@ -223,6 +360,12 @@ class LotusConnector(AbstractConnector):
             orch = connector._get_orchestrator()
             config = connector._resolve_config()
             cols = _parse_lotus_cols(user_instruction)
+            # Per-call override for oracle-skip merge. None → use config default.
+            # LOTUS fallback doesn't understand these kwargs, so pop early.
+            oracle_skip_override = kwargs.pop("oracle_skip", None)
+            oracle_alias = kwargs.pop("oracle", None)
+            direct_exec_override = kwargs.pop("direct_exec", None)
+            seed_examples = kwargs.pop("seed_examples", None)
 
             logger.info("[LotusConnector] sem_filter called: rows=%d, cols=%s, instruction='%s'",
                         len(df), cols, _truncate(user_instruction))
@@ -231,26 +374,28 @@ class LotusConnector(AbstractConnector):
                 logger.info("[LotusConnector] sem_filter -> Cadenza (rows=%d > threshold=%d)",
                             len(df), config.common.direct_exec_threshold)
                 t0 = time.perf_counter()
-                try:
-                    result_df, stats = orch.sem_filter(
-                        instruction=user_instruction,
-                        df=df,
-                        cols=cols,
-                        cadenza_config=config,
-                    )
-                    elapsed = time.perf_counter() - t0
-                    logger.info("[LotusConnector] sem_filter done: %d -> %d rows, %.3fs",
-                                len(df), len(result_df), elapsed)
-                    if stats:
-                        logger.debug("[LotusConnector] sem_filter stats: %s", stats)
-                    if kwargs.get("return_stats", False):
-                        return result_df, stats
-                    return result_df
-                except Exception:
-                    logger.exception("[LotusConnector] sem_filter failed in Cadenza")
-                    if _baseline_mode(config):
-                        raise
-                    logger.warning("[LotusConnector] falling back to LOTUS")
+                with _oracle_skip_scope(config, oracle_skip_override), _oracle_override_scope(connector._rm, config, oracle_alias), _direct_exec_scope(config, direct_exec_override, len(df)):
+                    try:
+                        result_df, stats = orch.sem_filter(
+                            instruction=user_instruction,
+                            df=df,
+                            cols=cols,
+                            cadenza_config=config,
+                            seed_examples=seed_examples,
+                        )
+                        elapsed = time.perf_counter() - t0
+                        logger.info("[LotusConnector] sem_filter done: %d -> %d rows, %.3fs",
+                                    len(df), len(result_df), elapsed)
+                        if stats:
+                            logger.debug("[LotusConnector] sem_filter stats: %s", stats)
+                        if kwargs.get("return_stats", False):
+                            return result_df, stats
+                        return result_df
+                    except Exception:
+                        logger.exception("[LotusConnector] sem_filter failed in Cadenza")
+                        if _baseline_mode(config):
+                            raise
+                        logger.warning("[LotusConnector] falling back to LOTUS")
 
             logger.info("[LotusConnector] sem_filter -> LOTUS (original path)")
             return connector._originals["filter"](self_accessor, user_instruction, **kwargs)
@@ -263,6 +408,9 @@ class LotusConnector(AbstractConnector):
             config = connector._resolve_config()
             cols = _parse_lotus_cols(user_instruction)
             suffix = kwargs.get("suffix", "_map")
+            oracle_skip_override = kwargs.pop("oracle_skip", None)
+            oracle_alias = kwargs.pop("oracle", None)
+            direct_exec_override = kwargs.pop("direct_exec", None)
 
             logger.info("[LotusConnector] sem_map called: rows=%d, cols=%s, suffix='%s', "
                         "instruction='%s'",
@@ -272,25 +420,26 @@ class LotusConnector(AbstractConnector):
                 logger.info("[LotusConnector] sem_map -> Cadenza (rows=%d > threshold=%d)",
                             len(df), config.common.direct_exec_threshold)
                 t0 = time.perf_counter()
-                try:
-                    result_df, stats = orch.sem_map(
-                        instruction=user_instruction,
-                        df=df,
-                        suffix=suffix,
-                        cols=cols,
-                        cadenza_config=config,
-                    )
-                    elapsed = time.perf_counter() - t0
-                    logger.info("[LotusConnector] sem_map done: %d rows, suffix='%s', %.3fs",
-                                len(result_df), suffix, elapsed)
-                    if stats:
-                        logger.debug("[LotusConnector] sem_map stats: %s", stats)
-                    return result_df
-                except Exception:
-                    logger.exception("[LotusConnector] sem_map failed in Cadenza")
-                    if _baseline_mode(config):
-                        raise
-                    logger.warning("[LotusConnector] falling back to LOTUS")
+                with _oracle_skip_scope(config, oracle_skip_override), _oracle_override_scope(connector._rm, config, oracle_alias), _direct_exec_scope(config, direct_exec_override, len(df)):
+                    try:
+                        result_df, stats = orch.sem_map(
+                            instruction=user_instruction,
+                            df=df,
+                            suffix=suffix,
+                            cols=cols,
+                            cadenza_config=config,
+                        )
+                        elapsed = time.perf_counter() - t0
+                        logger.info("[LotusConnector] sem_map done: %d rows, suffix='%s', %.3fs",
+                                    len(result_df), suffix, elapsed)
+                        if stats:
+                            logger.debug("[LotusConnector] sem_map stats: %s", stats)
+                        return result_df
+                    except Exception:
+                        logger.exception("[LotusConnector] sem_map failed in Cadenza")
+                        if _baseline_mode(config):
+                            raise
+                        logger.warning("[LotusConnector] falling back to LOTUS")
 
             logger.info("[LotusConnector] sem_map -> LOTUS (original path)")
             return connector._originals["map"](self_accessor, user_instruction, **kwargs)
@@ -301,6 +450,9 @@ class LotusConnector(AbstractConnector):
             df = self_accessor._obj
             orch = connector._get_orchestrator()
             config = connector._resolve_config()
+            oracle_skip_override = kwargs.pop("oracle_skip", None)
+            oracle_alias = kwargs.pop("oracle", None)
+            direct_exec_override = kwargs.pop("direct_exec", None)
 
             if isinstance(other, pd.Series):
                 if other.name is None:
@@ -326,28 +478,29 @@ class LotusConnector(AbstractConnector):
                 logger.info("[LotusConnector] sem_join -> Cadenza (cartesian=%d > threshold=%d)",
                             cartesian_size, config.common.direct_exec_threshold)
                 t0 = time.perf_counter()
-                try:
-                    result_df, stats = orch.sem_join(
-                        l1=df,
-                        l2=other,
-                        instruction=join_instruction,
-                        left_on_map=left_on_map,
-                        right_on_map=right_on_map,
-                        cadenza_config=config,
-                    )
-                    elapsed = time.perf_counter() - t0
-                    logger.info("[LotusConnector] sem_join done: %d matched pairs, %.3fs",
-                                len(result_df), elapsed)
-                    if stats:
-                        logger.debug("[LotusConnector] sem_join stats: %s", stats)
-                    if kwargs.get("return_stats", False):
-                        return result_df, stats
-                    return result_df
-                except Exception:
-                    logger.exception("[LotusConnector] sem_join failed in Cadenza")
-                    if _baseline_mode(config):
-                        raise
-                    logger.warning("[LotusConnector] falling back to LOTUS")
+                with _oracle_skip_scope(config, oracle_skip_override), _oracle_override_scope(connector._rm, config, oracle_alias), _direct_exec_scope(config, direct_exec_override, cartesian_size):
+                    try:
+                        result_df, stats = orch.sem_join(
+                            l1=df,
+                            l2=other,
+                            instruction=join_instruction,
+                            left_on_map=left_on_map,
+                            right_on_map=right_on_map,
+                            cadenza_config=config,
+                        )
+                        elapsed = time.perf_counter() - t0
+                        logger.info("[LotusConnector] sem_join done: %d matched pairs, %.3fs",
+                                    len(result_df), elapsed)
+                        if stats:
+                            logger.debug("[LotusConnector] sem_join stats: %s", stats)
+                        if kwargs.get("return_stats", False):
+                            return result_df, stats
+                        return result_df
+                    except Exception:
+                        logger.exception("[LotusConnector] sem_join failed in Cadenza")
+                        if _baseline_mode(config):
+                            raise
+                        logger.warning("[LotusConnector] falling back to LOTUS")
 
             logger.info("[LotusConnector] sem_join -> LOTUS (original path)")
             return connector._originals["join"](
@@ -360,6 +513,9 @@ class LotusConnector(AbstractConnector):
             df = self_accessor._obj
             orch = connector._get_orchestrator()
             config = connector._resolve_config()
+            oracle_skip_override = kwargs.pop("oracle_skip", None)
+            oracle_alias = kwargs.pop("oracle", None)
+            direct_exec_override = kwargs.pop("direct_exec", None)
 
             logger.info("[LotusConnector] sem_extract called: rows=%d, input_cols=%s, "
                         "output_cols=%s",
@@ -368,25 +524,26 @@ class LotusConnector(AbstractConnector):
             if orch is not None and _should_use_cadenza(df, config):
                 logger.info("[LotusConnector] sem_extract -> Cadenza (rows=%d)", len(df))
                 t0 = time.perf_counter()
-                try:
-                    result_df, stats = orch.sem_extract(
-                        df=df,
-                        input_cols=input_cols,
-                        output_cols=output_cols,
-                        cadenza_config=config,
-                    )
-                    elapsed = time.perf_counter() - t0
-                    logger.info("[LotusConnector] sem_extract done: %d rows, "
-                                "%d new cols, %.3fs",
-                                len(result_df), len(output_cols), elapsed)
-                    if stats:
-                        logger.debug("[LotusConnector] sem_extract stats: %s", stats)
-                    return result_df
-                except Exception:
-                    logger.exception("[LotusConnector] sem_extract failed in Cadenza")
-                    if _baseline_mode(config):
-                        raise
-                    logger.warning("[LotusConnector] falling back to LOTUS")
+                with _oracle_skip_scope(config, oracle_skip_override), _oracle_override_scope(connector._rm, config, oracle_alias), _direct_exec_scope(config, direct_exec_override, len(df)):
+                    try:
+                        result_df, stats = orch.sem_extract(
+                            df=df,
+                            input_cols=input_cols,
+                            output_cols=output_cols,
+                            cadenza_config=config,
+                        )
+                        elapsed = time.perf_counter() - t0
+                        logger.info("[LotusConnector] sem_extract done: %d rows, "
+                                    "%d new cols, %.3fs",
+                                    len(result_df), len(output_cols), elapsed)
+                        if stats:
+                            logger.debug("[LotusConnector] sem_extract stats: %s", stats)
+                        return result_df
+                    except Exception:
+                        logger.exception("[LotusConnector] sem_extract failed in Cadenza")
+                        if _baseline_mode(config):
+                            raise
+                        logger.warning("[LotusConnector] falling back to LOTUS")
 
             logger.info("[LotusConnector] sem_extract -> LOTUS (original path)")
             return connector._originals["extract"](

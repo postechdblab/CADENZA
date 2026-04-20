@@ -273,3 +273,80 @@ def test_modality_filter_empty_samples_shows_all(multimodal_builder):
     assert "OpTextCls" in system
     assert "OpImageCls" in system
     assert "OpAudioCls" in system
+
+
+def test_image_modality_rules_injected_when_image_detected(multimodal_builder):
+    """When images are in data_samples, the system prompt MUST include the
+    image-modality guardrail rules so the planner does not feed an image
+    column into a text operator."""
+    import pandas as pd
+    samples = {"imgs": pd.DataFrame({"id": [1], "photo": [b"\x89PNG\x00"]})}
+    system = multimodal_builder.system_prompt(data_samples=samples)
+    # The INVALID-text-on-image guardrail wording.
+    assert "image-typed" in system
+    assert "INVALID" in system
+    # The multi-image predicate guidance (for joins / pair-wise).
+    assert "two image columns" in system or "pairwise image operator" in system
+
+
+def test_pair_condition_decomposition_guidance_present(multimodal_builder):
+    """For 'same X and same Y' pair predicates the planner must see the
+    attribute-decomposition recipe — not only 'use OpImagePairMatch'. Without
+    this guidance the LLM reliably picks the holistic pair judge and then
+    strict-rejects valid gold pairs (Q10 regression)."""
+    import pandas as pd
+    samples = {"imgs": pd.DataFrame({"id": [1], "photo": [b"\x89PNG\x00"]})}
+    system = multimodal_builder.system_prompt(data_samples=samples)
+    # The recipe references OpImageVQA for per-image extraction + FILTER eq.
+    assert "OpImageVQA" in system
+    assert "eq(left_" in system or "eq(right_" in system or "eq on each pair" in system
+    # The last-resort framing on OpImagePairMatch is in the operator's own
+    # description, which feeds the same prompt via _operator_reference.
+    assert "decompose" in system.lower() or "DECOMPOSE" in system
+
+
+def test_image_modality_rules_absent_when_no_images(multimodal_builder):
+    """Text-only data must not emit the image-specific rules."""
+    import pandas as pd
+    samples = {"docs": pd.DataFrame({"id": [1], "text": ["hello world"]})}
+    system = multimodal_builder.system_prompt(data_samples=samples)
+    assert "image-typed" not in system
+    assert "[IMAGE ...]" not in system
+
+
+def test_cls_label_guidance_present(multimodal_builder):
+    """The classification-operator guidance (enumerable labels, NER/keyphrase
+    for open-vocab) must be in the static prompt regardless of modality."""
+    system = multimodal_builder.system_prompt(data_samples=None)
+    assert "Classification operators" in system
+    assert "open-vocabulary" in system
+    # Must not contradict the actual catalog's max_items values.
+    assert "<=20 labels" not in system
+    assert "≤20 labels" not in system
+
+
+def test_audio_modality_rule_injected_when_audio_detected(multimodal_builder):
+    """Audio sample (pandas ``audio`` dtype hint) triggers the audio rule."""
+    import pandas as pd
+    # Simulate an audio column via pandas dtype name inference.
+    class _AudioSeries:
+        def __init__(self):
+            self._values = ["fake.wav"]
+        def __len__(self):
+            return 1
+    df = pd.DataFrame({"clip": ["x"], "meta": ["y"]})
+    # Monkeypatch a fake audio dtype by wrapping — easier to just use pandas
+    # ExtensionDtype name matching via a custom Series wouldn't round-trip,
+    # so we lean on value-level inference by pointing the column at an
+    # actual existing audio file in the test env.
+    import tempfile
+    import os
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+        tf.write(b"RIFF\x00\x00\x00\x00WAVE")
+        path = tf.name
+    try:
+        df = pd.DataFrame({"clip": [path]})
+        system = multimodal_builder.system_prompt(data_samples={"t": df})
+        assert "audio-typed" in system
+    finally:
+        os.unlink(path)

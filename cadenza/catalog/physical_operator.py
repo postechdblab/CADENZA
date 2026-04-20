@@ -531,9 +531,12 @@ class PhysicalOperator:
                     for col in normed.columns:
                         result[col] = normed[col].values
                 else:
-                    # No rows produced — signal "no results" by returning None
-                    result = result.drop(columns=[self.explode_col])
-                    return None, None
+                    # No rows produced. Return an empty DataFrame (not None) so
+                    # downstream engine code can still access .columns. We keep
+                    # the original input schema and drop the explode_col;
+                    # output-specific columns will simply be absent, matching
+                    # "zero emissions" semantics for a FLAT_MAP operator.
+                    result = result.drop(columns=[self.explode_col]).reset_index(drop=True)
 
             return result, None
 

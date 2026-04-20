@@ -61,6 +61,22 @@ def test_dump_without_optional_fields():
         assert len(bundle["plan"].nodes) == 3
 
 
+def test_dump_handles_non_ascii_instruction():
+    # Planners sometimes emit curly quotes, arrows, ellipses — ensure_ascii=False
+    # only works if the file is opened with utf-8 encoding.
+    plan = _make_plan()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = Path(tmpdir) / "unicode.json"
+        dump_plan(
+            path, plan,
+            instruction="match “curly-quoted” brand — same color → True …",
+            table_schemas={"input": ["text"]},
+        )
+        bundle = load_plan(path)
+        assert "curly-quoted" in bundle["instruction"]
+        assert "→" in bundle["instruction"]
+
+
 def test_dump_valid_json():
     plan = _make_plan()
     with tempfile.TemporaryDirectory() as tmpdir:

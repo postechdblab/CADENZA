@@ -123,6 +123,24 @@ class ImageTextSimilarity:
     default = TaskSpec("image-text-similarity", "general", "default")
 
 
+class ImageBoolPredicate:
+    """Zero-shot visual Yes/No predicate via SigLIP pos/neg template softmax.
+
+    Complementary to ImageTextSimilarity: that one returns generic
+    (image, query) relevance via sigmoid; this one returns calibrated
+    P(predicate holds | image) via softmax over a POS vs NEG template
+    pair, which is what you actually want for conjunctive boolean
+    visual filters (e.g. "is a sports shoe AND has yellow").
+    """
+    default = TaskSpec("image-bool-predicate", "general", "default")
+
+
+class ImageConjunctivePredicates:
+    """SigLIP pos/neg softmax over a LIST of predicates, returning the
+    conjunction confidence (min of individual P(pred_i holds | image))."""
+    default = TaskSpec("image-conjunctive-predicates", "general", "default")
+
+
 class VisionLanguage:
     """Vision-language LLMs (image + text → text). variant = quality tier."""
     default = TaskSpec("vision-language", "general", "default")

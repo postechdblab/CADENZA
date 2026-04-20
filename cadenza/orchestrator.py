@@ -17,7 +17,7 @@ import json
 import logging
 import time
 from contextlib import contextmanager
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 import pandas as pd
 
@@ -193,6 +193,175 @@ class CadenzaOrchestrator:
         input_size = len(df) * len(df_2) if df_2 is not None else len(df)
         return input_size > threshold
 
+    def _rank_rows_by_instruction_similarity(
+        self,
+        df: pd.DataFrame,
+        instruction: str,
+        cols: List[str],
+    ) -> Optional[List[Any]]:
+        """Order rows by similarity between the filter instruction and each row.
+
+        Dispatches on modality:
+          * Image column detected in ``cols`` → SigLIP image-text similarity
+            (image pixels are the signal, not the filename). This is the
+            right ranker for visual predicates like "sports shoes that are
+            yellow and silver".
+          * Otherwise → text embedding cosine on the row serialised with
+            :func:`_format_row_text`.
+
+        Returns a list of dataframe index labels, best-match first, or
+        ``None`` when no suitable ranker resource is available. Plan-
+        independent: the ranking uses only the original instruction +
+        row modality, so BO plan comparisons stay fair.
+        """
+        if self.rm is None:
+            logger.info("[scorer] skipped: no resource manager on orchestrator")
+            return None
+
+        import numpy as np
+
+        # Detect image columns via dtype + sample values. Same heuristic as
+        # _detect_modalities in the planner prompt — a column carries the
+        # image modality when the pandas dtype advertises 'image' (e.g.
+        # LOTUS ImageArray) OR every non-null sample resolves to an
+        # existing file path, PIL.Image instance, or data URL.
+        image_cols: List[str] = []
+        for c in cols:
+            if c not in df.columns:
+                continue
+            dtype_name = str(df[c].dtype).lower()
+            if "image" in dtype_name:
+                image_cols.append(c)
+                continue
+            sample = df[c].dropna()
+            if sample.empty:
+                continue
+            n_check = min(len(sample), 5)
+            hits = 0
+            for v in sample.head(n_check):
+                if hasattr(v, "save") and hasattr(v, "size"):  # PIL.Image
+                    hits += 1
+                elif isinstance(v, str) and (
+                    v.startswith(("http://", "https://", "data:image"))
+                    or (len(v) < 4096 and _is_image_path(v))
+                ):
+                    hits += 1
+            if hits == n_check:
+                image_cols.append(c)
+
+        if image_cols:
+            primary = image_cols[0]
+            try:
+                from cadenza.resource.tasks import ImageTextSimilarity
+                try:
+                    resource = self.rm.get(ImageTextSimilarity.default)
+                except Exception as e:
+                    logger.info(
+                        "[scorer] image-text rank skipped: rm.get(ImageTextSimilarity) failed (%s)",
+                        e,
+                    )
+                    return None
+                inputs = [
+                    {"image": img, "query": instruction}
+                    for img in df[primary].tolist()
+                ]
+                outputs = resource.predict_batch(inputs)
+                if len(outputs) != len(inputs):
+                    logger.info(
+                        "[scorer] image-text rank skipped: got %d outputs for %d inputs",
+                        len(outputs), len(inputs),
+                    )
+                    return None
+                scores = np.asarray(outputs["score"].tolist(), dtype=float)
+                order = np.argsort(-scores)
+                idx_labels = list(df.index)
+                logger.info(
+                    "[scorer] image-text rank: using column %r with SigLIP "
+                    "(n=%d rows)", primary, len(scores),
+                )
+                return [idx_labels[i] for i in order]
+            except Exception as e:
+                import traceback
+                logger.info(
+                    "[scorer] image-text rank raised %s: %s\n%s",
+                    type(e).__name__, e, traceback.format_exc(),
+                )
+                # Fall through to text-embedding path — might still give a
+                # weak signal via filenames / captions in other columns.
+
+        # Text embedding fallback (and default for non-image workloads).
+        try:
+            from cadenza.resource.bridges import EmbeddingAdapterResource
+            from cadenza.resource.tasks import TextEmbedding
+        except ImportError as e:
+            logger.info("[scorer] skipped: embedding imports failed (%s)", e)
+            return None
+        try:
+            resource = self.rm.get(TextEmbedding.default)
+        except Exception as e:
+            logger.info(
+                "[scorer] skipped: rm.get(TextEmbedding.default) failed (%s)", e,
+            )
+            return None
+        if not isinstance(resource, EmbeddingAdapterResource):
+            logger.info(
+                "[scorer] skipped: TextEmbedding resource is %s, not EmbeddingAdapterResource",
+                type(resource).__name__,
+            )
+            return None
+
+        try:
+            row_texts: List[str] = []
+            text_cols = [c for c in cols if c not in image_cols]
+            if not text_cols:
+                # Only image columns and image-text rank failed above.
+                logger.info(
+                    "[scorer] skipped: only image columns in cols and image-text rank unavailable"
+                )
+                return None
+            for _, row in df[text_cols].iterrows():
+                doc = row.to_dict()
+                row_texts.append(_format_row_text(doc)[:1000])
+            if not row_texts:
+                logger.info("[scorer] skipped: no row texts to embed")
+                return None
+
+            inputs = [{"text": str(t)} for t in [instruction] + row_texts]
+            outputs = resource.predict_batch(inputs)
+            if len(outputs) != len(inputs):
+                logger.info(
+                    "[scorer] skipped: embedding batch returned %d outputs for %d inputs",
+                    len(outputs), len(inputs),
+                )
+                return None
+            emb_series = outputs["embedding"]
+            instr_vec = np.asarray(emb_series.iloc[0], dtype=float)
+            row_vecs = np.asarray(list(emb_series.iloc[1:]), dtype=float)
+            if instr_vec.size == 0 or row_vecs.size == 0:
+                logger.info(
+                    "[scorer] skipped: empty embedding vectors (instr=%d, rows=%d)",
+                    instr_vec.size, row_vecs.size,
+                )
+                return None
+            denom = (
+                np.linalg.norm(row_vecs, axis=1) * np.linalg.norm(instr_vec) + 1e-12
+            )
+            sims = row_vecs @ instr_vec / denom
+            order = np.argsort(-sims)
+            idx_labels = list(df.index)
+            logger.info(
+                "[scorer] text embedding rank: using cols %s (n=%d rows)",
+                text_cols, len(sims),
+            )
+            return [idx_labels[i] for i in order]
+        except Exception as e:
+            import traceback
+            logger.info(
+                "[scorer] skipped: embedding batch raised %s: %s\n%s",
+                type(e).__name__, e, traceback.format_exc(),
+            )
+            return None
+
     def _should_use_direct_exec(
         self,
         df: pd.DataFrame,
@@ -203,6 +372,14 @@ class CadenzaOrchestrator:
         Baseline backends (aflow / dyflow / coarse) must always run through
         their own dispatch — direct exec would silently route the call to
         cadenza's default LLM filter and the baseline would never execute.
+
+        Audio-bearing DataFrames are only direct-exec safe when the active
+        ``TextGeneration.default`` resource is an audio-capable LLM — the
+        direct-exec path calls that model directly with the audio content.
+        Callers signal this at the sem_*() callsite via ``oracle="audio"``
+        (see ``_oracle_override_scope``), which temporarily swaps the
+        default binding to ``audio-lm``. We check the current binding
+        rather than hard-blocking audio to keep per-call control intact.
         """
         backend = getattr(config.common, "pipeline_backend", "cadenza")
         if backend in ("aflow", "dyflow", "coarse"):
@@ -210,9 +387,32 @@ class CadenzaOrchestrator:
         threshold = config.common.direct_exec_threshold
         if threshold <= 0:
             return False
-        if self._get_default_lm() is None:
+        default_lm = self._get_default_lm()
+        if default_lm is None:
             return False
+        if self._df_has_audio_column(df):
+            # Allow direct-exec only if the default LM advertises audio
+            # support. Azure gpt-4.1 rejects input_audio (400), so we
+            # continue to gate it out. When ``oracle="audio"`` is active
+            # the default is swapped to ``audio-lm`` and this passes.
+            model_id = str(getattr(default_lm, "model", "")).lower()
+            audio_capable = "audio" in model_id
+            if not audio_capable:
+                return False
         return len(df) <= threshold
+
+    @staticmethod
+    def _df_has_audio_column(df: pd.DataFrame) -> bool:
+        """Return True if any column's pandas dtype names audio.
+
+        Matches the same heuristic used by ``plan_validator`` so operator
+        routing and direct-exec gating stay in sync.
+        """
+        for col in getattr(df, "columns", []):
+            dtype_name = str(df[col].dtype).lower()
+            if "audio" in dtype_name:
+                return True
+        return False
 
     def _save_report(
         self,
@@ -243,9 +443,11 @@ class CadenzaOrchestrator:
         """Run filter directly via LLM — no planning or optimization.
 
         Substitutes ``{col}`` placeholders in the instruction with row values
-        (LOTUS-style) before sending to the model. Uses a direct binary
-        classifier framing instead of the Context/Claim wrap, which empirically
-        improves recall of borderline-positive rows on small batches.
+        (LOTUS-style) before sending to the model. For image columns, the
+        placeholder is replaced inline with the actual image content so the
+        LLM sees each image exactly where the instruction references it,
+        with a per-image ``[Image: col]`` label so multi-image prompts (e.g.
+        join cartesians) can align each image to its textual reference.
         """
         docs = _df_to_docs(df, cols)
         sys_instruction = (
@@ -254,52 +456,13 @@ class CadenzaOrchestrator:
         )
         prompts = []
         for doc in docs:
-            substituted = instruction
-            any_substituted = False
-            for col in cols:
-                placeholder = "{" + col + "}"
-                if placeholder in substituted:
-                    substituted = substituted.replace(placeholder, str(doc.get(col, "")))
-                    any_substituted = True
-            # Trim trailing punctuation/whitespace so row text isn't followed
-            # by an orphan period from the instruction template.
-            substituted = substituted.rstrip(". \n\t")
-            if any_substituted:
-                user_content = substituted
-            else:
-                user_content = (
-                    f"Context:\n{_format_row_text(doc)}\n\n"
-                    f"Claim: {substituted}"
-                )
-
-            # Check if any column values are image paths — if so, build
-            # multimodal message instead of plain text. This mirrors
-            # _build_oracle_content's image handling.
-            image_parts = []
-            for col in cols:
-                val = doc.get(col, "")
-                if _is_image_path(val):
-                    img = _load_image_from_path(val)
-                    if img is not None:
-                        from cadenza.adapters.content_types import ImageContent, TextContent
-                        image_parts.append(ImageContent(
-                            url=_pil_to_base64_url(img), detail="low",
-                        ))
-                        # Remove the file path from the text (already sent as image)
-                        user_content = user_content.replace(str(val), "[see attached image]")
-
-            if image_parts:
-                from cadenza.adapters.content_types import TextContent
-                parts = list(image_parts) + [TextContent(text=user_content)]
-                prompts.append([
-                    Message(role="system", content=sys_instruction),
-                    Message(role="user", content=parts),
-                ])
-            else:
-                prompts.append([
-                    Message(role="system", content=sys_instruction),
-                    Message(role="user", content=user_content),
-                ])
+            content = _build_direct_content(
+                instruction, doc, cols, framing="claim"
+            )
+            prompts.append([
+                Message(role="system", content=sys_instruction),
+                Message(role="user", content=content),
+            ])
         result = model.generate(prompts)
         keep = [_parse_filter_answer(r) for r in result.outputs]
         return df[keep].copy()
@@ -323,24 +486,12 @@ class CadenzaOrchestrator:
         )
         prompts = []
         for doc in docs:
-            substituted = instruction
-            any_substituted = False
-            for col in cols:
-                placeholder = "{" + col + "}"
-                if placeholder in substituted:
-                    substituted = substituted.replace(placeholder, str(doc.get(col, "")))
-                    any_substituted = True
-            substituted = substituted.rstrip(". \n\t")
-            if any_substituted:
-                user_content = substituted
-            else:
-                user_content = (
-                    f"Context:\n{_format_row_text(doc)}\n\n"
-                    f"Instruction: {substituted}"
-                )
+            content = _build_direct_content(
+                instruction, doc, cols, framing="instruction"
+            )
             prompts.append([
                 Message(role="system", content=sys_instruction),
-                Message(role="user", content=user_content),
+                Message(role="user", content=content),
             ])
         result = model.generate(prompts)
         out = df.copy()
@@ -353,8 +504,17 @@ class CadenzaOrchestrator:
         df: pd.DataFrame,
         cols: Optional[List[str]] = None,
         cadenza_config: Optional[CadenzaConfig] = None,
+        seed_examples: Optional[List[Dict[str, Any]]] = None,
     ) -> Tuple[pd.DataFrame, dict]:
         """Semantically filter rows of df that satisfy instruction.
+
+        Args:
+            seed_examples: Optional list of dicts that each identify a row
+                in ``df`` via plain scalar columns (e.g. IDs or paths).
+                Matched rows are guaranteed to appear in the oracle
+                validation sample; the oracle still assigns the label.
+                Primary use: sparse-positive workloads where random
+                sampling rarely hits positives and BO loses F1 signal.
 
         Returns:
             (filtered_df, stats_dict)
@@ -369,6 +529,14 @@ class CadenzaOrchestrator:
 
         # Direct execution path: bypass optimization for small inputs
         if self._should_use_direct_exec(df, config):
+            if seed_examples:
+                logger.warning(
+                    "[Orchestrator] sem_filter received %d seed_examples "
+                    "but is taking the direct_exec path — seeds are only "
+                    "consumed by the oracle/BO pipeline and will be "
+                    "ignored here.",
+                    len(seed_examples),
+                )
             direct_model = self._get_default_lm()
             t0 = time.perf_counter()
             filtered = self._direct_filter(instruction, df_tracked, processing_cols, direct_model)
@@ -395,6 +563,7 @@ class CadenzaOrchestrator:
             instruction=instruction,
             cols=processing_cols,
             config=config,
+            seed_examples=seed_examples,
         )
         oracle_latency = time.perf_counter() - t_oracle
 
@@ -578,6 +747,26 @@ class CadenzaOrchestrator:
             if target_col:
                 if TRACK_ID_COL in result_df.columns:
                     map_result = result_df[[TRACK_ID_COL, target_col]].rename(columns={target_col: suffix})
+                    # Oracle-known rows: the plan skipped them, so plug in
+                    # the oracle's answer from ``_INTERNAL_MAP_COL`` under
+                    # the same ``suffix`` column so the caller sees a
+                    # complete map output. Oracle rows are authoritative
+                    # so they override any accidental plan output for the
+                    # same TRACK_ID (drop_duplicates prefers the first =
+                    # oracle).
+                    if (
+                        ground_truth_data is not None
+                        and not ground_truth_data.empty
+                        and TRACK_ID_COL in ground_truth_data.columns
+                        and _INTERNAL_MAP_COL in ground_truth_data.columns
+                    ):
+                        oracle_map = (
+                            ground_truth_data[[TRACK_ID_COL, _INTERNAL_MAP_COL]]
+                            .rename(columns={_INTERNAL_MAP_COL: suffix})
+                        )
+                        map_result = pd.concat(
+                            [oracle_map, map_result], ignore_index=True,
+                        ).drop_duplicates(subset=TRACK_ID_COL, keep="first")
                     if TRACK_ID_COL not in final_df.columns:
                         final_df[TRACK_ID_COL] = final_df.index.tolist()
                     final_df = final_df.merge(map_result, on=TRACK_ID_COL, how="left")
@@ -631,8 +820,21 @@ class CadenzaOrchestrator:
 
         # Rename with explicit left_/right_ prefix to avoid pandas _x/_y suffix
         # which confuses the LLM planner into thinking there are two tables.
-        l1_rename = {orig: f"left_{proj}" for orig, proj in left_on_map.items()}
-        l2_rename = {orig: f"right_{proj}" for orig, proj in right_on_map.items()}
+        # Strip any ``:left`` / ``:right`` marker that flowed in from the
+        # instruction template — the ``left_`` / ``right_`` prefix on the
+        # cartesian column already disambiguates the side, and the marker just
+        # clutters column names like ``left_productDisplayName:left`` which
+        # derails the planner's column-ref reasoning. The FINAL sem_join output
+        # still gets its ``:left`` / ``:right`` contract via ``_apply_suffixes``
+        # below, so public callers see no difference.
+        def _clean(proj: str) -> str:
+            for marker in (":left", ":right"):
+                if proj.endswith(marker):
+                    return proj[: -len(marker)]
+            return proj
+
+        l1_rename = {orig: f"left_{_clean(proj)}" for orig, proj in left_on_map.items()}
+        l2_rename = {orig: f"right_{_clean(proj)}" for orig, proj in right_on_map.items()}
         l1_proj = l1_full[real_left_cols + ["_left_id"]].rename(columns=l1_rename)
         l2_proj = l2_full[real_right_cols + ["_right_id"]].rename(columns=l2_rename)
 
@@ -655,26 +857,66 @@ class CadenzaOrchestrator:
         # text → rejects everything.
         rewritten = instruction
         for orig_col, proj_col in left_on_map.items():
+            clean = _clean(proj_col)
+            # Handle both bare ``{orig_col}`` (instruction did not mark the
+            # side) and explicitly marked ``{orig_col:left}`` forms.
             rewritten = rewritten.replace(
-                "{" + orig_col + "}", "{left_" + proj_col + "}"
+                "{" + proj_col + "}", "{left_" + clean + "}"
+            )
+            rewritten = rewritten.replace(
+                "{" + orig_col + "}", "{left_" + clean + "}"
             )
         for orig_col, proj_col in right_on_map.items():
+            clean = _clean(proj_col)
             rewritten = rewritten.replace(
-                "{" + orig_col + "}", "{right_" + proj_col + "}"
+                "{" + proj_col + "}", "{right_" + clean + "}"
+            )
+            rewritten = rewritten.replace(
+                "{" + orig_col + "}", "{right_" + clean + "}"
             )
 
         col_desc = " and ".join(semantic_cols)
-        filter_instruction = (
-            f"Each row contains a pair ({col_desc}). "
-            f"Keep only rows where: {rewritten}"
-        )
 
-        filtered_result_df, stats = self.sem_filter(
-            instruction=filter_instruction,
-            df=cartesian_semantic,
-            cols=semantic_cols,
-            cadenza_config=config,
-        )
+        # Fast path: small enough for direct_exec → build a structured
+        # LEFT / RIGHT multimodal message that cleanly separates the two
+        # records. This is much more accurate than splicing values into a
+        # single blob, especially for multi-image pairs where the LLM needs
+        # to align each image with the correct side of the join.
+        if self._should_use_direct_exec(cartesian_semantic, config):
+            direct_model = self._get_default_lm()
+            t0 = time.perf_counter()
+            filtered_result_df = self._direct_join(
+                cartesian=cartesian_semantic,
+                instruction=instruction,
+                left_cols=list(l1_rename.values()),
+                right_cols=list(l2_rename.values()),
+                model=direct_model,
+            )
+            latency = time.perf_counter() - t0
+            report = PipelineReport("sem_join", instruction, cartesian_df)
+            report.record_summary(SummaryRecord(
+                total_latency_sec=latency, latency_breakdown={"execution": latency},
+                output_rows=len(filtered_result_df), input_rows=len(cartesian_df),
+            ))
+            run_dir = self._save_report(report, "join", config)
+            # Populate "summary" so the post-merge overwrite below sees the
+            # actual direct-exec latency instead of defaulting to zero.
+            stats = {
+                "direct_exec": True, "report": report, "run_dir": run_dir,
+                "summary": {"total_latency_sec": latency},
+                "execution": {"latency_sec": latency},
+            }
+        else:
+            filter_instruction = (
+                f"Each row contains a pair ({col_desc}). "
+                f"Keep only rows where: {rewritten}"
+            )
+            filtered_result_df, stats = self.sem_filter(
+                instruction=filter_instruction,
+                df=cartesian_semantic,
+                cols=semantic_cols,
+                cadenza_config=config,
+            )
 
         # Update report to reflect sem_join context
         report = stats.get("report")
@@ -715,6 +957,99 @@ class CadenzaOrchestrator:
             ), silent=True)
 
         return final_df, stats
+
+    def _direct_join(
+        self,
+        cartesian: pd.DataFrame,
+        instruction: str,
+        left_cols: List[str],
+        right_cols: List[str],
+        model: Any,
+    ) -> pd.DataFrame:
+        """Run a join directly via LLM — no planning or optimization.
+
+        Sends each cartesian pair as a clearly structured LEFT / RIGHT
+        message, interleaving text fields and image content on each side,
+        then asks the model whether the pair satisfies the user's join
+        condition. The LEFT/RIGHT scaffold is deliberately explicit so the
+        model does not have to infer which image belongs to which record —
+        the failure mode we observed on Q10 where two labelled images in a
+        single blob were sometimes matched to the wrong text.
+        """
+        from cadenza.adapters.content_types import AudioContent, ImageContent, TextContent
+
+        import re
+        cleaned_instruction = re.sub(r"\{[^}]+\}", "", instruction).strip()
+        cleaned_instruction = re.sub(r"\s{2,}", " ", cleaned_instruction)
+
+        sys_instruction = (
+            "You evaluate join conditions on pairs of records. You will be "
+            "shown two data records (LEFT and RIGHT), each with text fields "
+            "and possibly images or audio, followed by a join condition. "
+            "Decide whether the condition holds for the LEFT–RIGHT pair. "
+            "Answer with exactly one word: True or False."
+        )
+
+        # Cache ContentPart objects per media value so the same image/audio
+        # file is encoded once even though it shows up on O(N×M) cartesian
+        # pairs. `id(val)` keys the cache for non-hashable values (PIL
+        # Image, bytes); plain paths and URLs key on their string.
+        media_cache: Dict[Any, Any] = {}
+
+        def _media_part(val: Any) -> Optional[Any]:
+            key = val if isinstance(val, (str, int, float)) else id(val)
+            if key in media_cache:
+                return media_cache[key]
+            part = _value_to_content_part(val)
+            if part is not None:
+                media_cache[key] = part
+            return part
+
+        def _build_side(label: str, cols: List[str], row: Any) -> List:
+            parts: List = [TextContent(text=f"{label} RECORD:")]
+            media_entries: List[Tuple[str, Any]] = []
+            text_entries: List[Tuple[str, str]] = []
+            for col in cols:
+                val = row.get(col) if hasattr(row, "get") else row[col]
+                display = col
+                if display.startswith("left_"):
+                    display = display[len("left_"):]
+                elif display.startswith("right_"):
+                    display = display[len("right_"):]
+                part = _media_part(val)
+                if part is not None:
+                    media_entries.append((display, part))
+                else:
+                    text_entries.append((display, str(val)))
+            if text_entries:
+                body = ", ".join(f"{k}: {v}" for k, v in text_entries)
+                parts.append(TextContent(text=body))
+            for display, part in media_entries:
+                kind = "audio" if isinstance(part, AudioContent) else "image"
+                parts.append(TextContent(text=f"{label} {kind} ({display}):"))
+                parts.append(part)
+            return parts
+
+        prompts = []
+        for _, row in cartesian.iterrows():
+            content: List = []
+            content.extend(_build_side("LEFT", left_cols, row))
+            content.extend(_build_side("RIGHT", right_cols, row))
+            content.append(TextContent(
+                text=(
+                    f"JOIN CONDITION: {cleaned_instruction}\n"
+                    "Does the LEFT record join with the RIGHT record under "
+                    "this condition? Answer True or False."
+                )
+            ))
+            prompts.append([
+                Message(role="system", content=sys_instruction),
+                Message(role="user", content=content),
+            ])
+
+        result = model.generate(prompts)
+        keep = [_parse_filter_answer(r) for r in result.outputs]
+        return cartesian[keep].copy()
 
     # ── sem_extract ────────────────────────────────────────────────────────
 
@@ -1426,15 +1761,113 @@ class CadenzaOrchestrator:
             self._record_compilation(report, planner)
             self._record_optimization(report, physical_plan, config, phys_latency, planner)
 
-        # 4. Execution
+        # 4. Execution (with oracle-skip merge).
+        #
+        # Rows we already asked the oracle about have authoritative labels —
+        # re-running them through the plan is wasted cost AND strictly
+        # worse quality (plan can only match oracle at best). So for EVERY
+        # operation type (filter / join / map / extract) we exclude labeled
+        # rows from the plan's input buffer.
+        #
+        # Merging oracle answers into the final output, though, is op-
+        # specific:
+        #   * FILTER/JOIN: union the plan's surviving rows with the oracle-
+        #     positive rows by TRACK_ID — done here, inline.
+        #   * MAP/EXTRACT: the output column name is determined by the
+        #     caller (``suffix`` / ``output_cols``) and the caller already
+        #     has merge logic. We leave the plan output short by
+        #     ``len(oracle_labeled_ids)`` rows and rely on the caller to
+        #     fill those rows from ``ground_truth_data``.
         t0 = time.perf_counter()
+        oracle_labeled_ids: Set[Any] = set()
+        oracle_positive_ids: Set[Any] = set()
+        op_lower = (operation_type or "").lower()
+        filter_like = op_lower in {"filter", "join"}
+        skip_supported = bool(op_lower) and (
+            filter_like or op_lower == "map" or op_lower.startswith("extract")
+        )
+        # Opt-in only: oracle-skip is a proxy-trusting optimisation that
+        # hurts F1 when oracle semantics diverge from benchmark gold
+        # (e.g. ecomm Q2). Keep off by default; enable per-query via
+        # ``config.common.oracle_skip_enabled`` where alignment is known.
+        skip_enabled = bool(
+            getattr(config.common, "oracle_skip_enabled", False)
+        )
+        if (
+            skip_enabled
+            and skip_supported
+            and validation_data is not None
+            and TRACK_ID_COL in validation_data.columns
+        ):
+            oracle_labeled_ids = set(
+                validation_data[TRACK_ID_COL].tolist()
+            )
+            if (
+                filter_like
+                and ground_truth_data is not None
+                and TRACK_ID_COL in ground_truth_data.columns
+            ):
+                oracle_positive_ids = set(
+                    ground_truth_data[TRACK_ID_COL].tolist()
+                )
+
         try:
-            tables = self._build_tables(physical_plan, df)
+            if oracle_labeled_ids and TRACK_ID_COL in df.columns:
+                df_for_pipeline = df[~df[TRACK_ID_COL].isin(oracle_labeled_ids)].copy()
+                logger.info(
+                    "[Oracle-skip] Skipping %d oracle-labelled row(s) from "
+                    "plan execution; merging %d oracle-positive(s) into "
+                    "output afterwards.",
+                    len(oracle_labeled_ids), len(oracle_positive_ids),
+                )
+            else:
+                df_for_pipeline = df
+            tables = self._build_tables(physical_plan, df_for_pipeline)
             exec_result = self.execution_engine.execute(
                 physical_plan.plan,
                 tables,
                 router_fns=physical_plan.router_fns,
             )
+
+            # Merge oracle-positive rows back into the plan output (filter /
+            # join operations only). Oracle's label is authoritative, so
+            # any oracle-true row must appear in the final result regardless
+            # of plan decisions. Deduplicate by TRACK_ID in case the plan
+            # already emitted a row we're about to add.
+            if (
+                filter_like
+                and oracle_positive_ids
+                and exec_result.output is not None
+                and TRACK_ID_COL in getattr(exec_result.output, "columns", [])
+                and TRACK_ID_COL in df.columns
+            ):
+                oracle_rows = df[df[TRACK_ID_COL].isin(oracle_positive_ids)]
+                # Keep only columns that exist in the plan output to avoid
+                # width mismatches.
+                common_cols = [c for c in exec_result.output.columns if c in oracle_rows.columns]
+                if common_cols:
+                    oracle_rows_to_add = oracle_rows[common_cols]
+                    existing_ids = set(exec_result.output[TRACK_ID_COL].tolist())
+                    oracle_rows_to_add = oracle_rows_to_add[
+                        ~oracle_rows_to_add[TRACK_ID_COL].isin(existing_ids)
+                    ]
+                    if not oracle_rows_to_add.empty:
+                        # Empty-plan-output case: pandas concat with an
+                        # empty ExtensionArray-backed column (LOTUS
+                        # ImageArray) raises "cannot do a non-empty take
+                        # from an empty axes". Replace instead of concat.
+                        if len(exec_result.output) == 0:
+                            exec_result.output = oracle_rows_to_add.copy()
+                        else:
+                            exec_result.output = pd.concat(
+                                [exec_result.output, oracle_rows_to_add],
+                                ignore_index=False,
+                            )
+                        logger.info(
+                            "[Oracle-skip] Merged %d oracle-positive row(s) "
+                            "into plan output.", len(oracle_rows_to_add),
+                        )
+
             exec_latency = round(time.perf_counter() - t0, 4)
             stats["execution"] = {"latency_sec": exec_latency}
 
@@ -1590,12 +2023,63 @@ class CadenzaOrchestrator:
 
     # ── Oracle validation synthesis ───────────────────────────────────────────
 
+    @staticmethod
+    def _resolve_seed_indices(
+        df: pd.DataFrame,
+        seed_examples: Optional[List[Dict[str, Any]]],
+    ) -> List[Any]:
+        """Resolve user-supplied seed dicts to row indices in ``df``.
+
+        Each seed is a dict of {col: value} pairs. All pairs must match a
+        row (AND semantics). Matching uses plain equality — ExtensionArray
+        columns (e.g. ImageArray) should not be used as match keys; use
+        ID / path columns instead.
+        """
+        if not seed_examples:
+            return []
+        resolved: List[Any] = []
+        for i, seed in enumerate(seed_examples):
+            if not isinstance(seed, dict):
+                raise TypeError(
+                    f"seed_examples[{i}] must be a dict, got "
+                    f"{type(seed).__name__}"
+                )
+            if not seed:
+                raise ValueError(f"seed_examples[{i}] is empty")
+            mask = pd.Series(True, index=df.index)
+            for k, v in seed.items():
+                if k not in df.columns:
+                    raise ValueError(
+                        f"seed_examples[{i}]: column '{k}' not in df"
+                    )
+                try:
+                    mask &= (df[k] == v)
+                except Exception as e:
+                    raise ValueError(
+                        f"seed_examples[{i}]: equality on column '{k}' "
+                        f"failed (use plain scalar columns like IDs / "
+                        f"paths, not ExtensionArray columns): {e}"
+                    ) from e
+            hits = df.index[mask].tolist()
+            if not hits:
+                raise ValueError(
+                    f"seed_examples[{i}]: no row matched {seed}"
+                )
+            if len(hits) > 1:
+                raise ValueError(
+                    f"seed_examples[{i}]: {len(hits)} rows matched "
+                    f"{seed} — add more keys so one row matches uniquely"
+                )
+            resolved.append(hits[0])
+        return resolved
+
     def _synthesize_filter_validation_data(
         self,
         df: pd.DataFrame,
         instruction: str,
         cols: List[str],
         config: CadenzaConfig,
+        seed_examples: Optional[List[Dict[str, Any]]] = None,
     ) -> Tuple[Optional[pd.DataFrame], Optional[pd.DataFrame]]:
         # Coarse baseline never reads validation/ground_truth data, so calling
         # the oracle here is pure cost waste (and pollutes the metric with
@@ -1639,9 +2123,87 @@ class CadenzaOrchestrator:
         # Draw replacements from the remaining pool until we reach n successes.
         all_indices = list(df.index)
         rng = __import__("random").Random(42)
+
+        # DEBUG HOOK (not for production): force-include rows with these
+        # product ids as oracle positives, bypassing the oracle LLM call.
+        # Used to isolate "is BO-signal the bottleneck?" from "is oracle
+        # positive-discovery the bottleneck?". Env var format:
+        #   ORACLE_FORCE_POSITIVE_IDS=3312,3462,10037,10102,41825
+        import os as _os
+        _force_ids_raw = _os.environ.get("ORACLE_FORCE_POSITIVE_IDS", "").strip()
+        forced_positive_indices: list = []
+        if _force_ids_raw and "id" in df.columns:
+            try:
+                forced_ids = {int(x) for x in _force_ids_raw.split(",") if x.strip()}
+                forced_rows = df[df["id"].astype(int).isin(forced_ids)]
+                forced_positive_indices = list(forced_rows.index)
+                logger.info(
+                    "[Oracle] DEBUG: forcing %d rows as positive (ids=%s)",
+                    len(forced_positive_indices), sorted(forced_ids),
+                )
+            except Exception as e:
+                logger.warning("[Oracle] DEBUG force-positive parse failed: %s", e)
+                forced_positive_indices = []
+
+        # Oracle sampling strategy (lazy / chunk-scored):
+        #   1. Initial sample is UNIFORM RANDOM — zero embedding cost,
+        #      representative of workload distribution. For dense-positive
+        #      workloads (base rate ≳ 5%) this already hits the
+        #      target_positives threshold in the adaptive loop below
+        #      without any SigLIP / embedding work.
+        #   2. If after labeling the random sample we still need more
+        #      positives, only THEN we pay embedding cost, and only on a
+        #      SUBSET (one chunk at a time) of the remaining pool, not the
+        #      full workload. This is the key cost control: rare-positive
+        #      workloads still get a scorer-ranked boost, but dense ones
+        #      never trigger it and embedding cost is bounded by the
+        #      expansion budget, not workload size.
         sample_indices = rng.sample(all_indices, n)
+        logger.info("[Oracle] Initial sample: uniform random (n=%d).", n)
+        # DEBUG: union forced positive indices into the sample, trimming
+        # random ones to keep total size = n.
+        if forced_positive_indices:
+            missing = [i for i in forced_positive_indices if i not in set(sample_indices)]
+            if missing:
+                trim = min(len(missing), max(0, n - len(missing)))
+                sample_indices = missing + sample_indices[: max(0, n - len(missing))]
+                sample_indices = sample_indices[:n]
+                logger.info(
+                    "[Oracle] DEBUG: injected %d forced-positive rows into sample.",
+                    len(missing),
+                )
+
+        # Inject user-supplied seed examples into the sample. Seeds are
+        # resolved against df via dict-key equality on plain scalar
+        # columns (IDs, paths). Oracle still labels them — seeds only
+        # guarantee presence in the validation sample, not the label.
+        seed_resolved_indices = self._resolve_seed_indices(df, seed_examples)
+        if seed_resolved_indices:
+            # Reject seed lists that would crowd out every random pick —
+            # the sample needs negatives from the workload distribution
+            # so BO can distinguish cascade regimes.
+            if len(seed_resolved_indices) > n:
+                raise ValueError(
+                    f"seed_examples has {len(seed_resolved_indices)} "
+                    f"rows but sample_size={n} — reduce seeds or raise "
+                    f"common.sample_size so random picks still fit"
+                )
+            missing = [i for i in seed_resolved_indices if i not in set(sample_indices)]
+            if missing:
+                sample_indices = missing + sample_indices[: max(0, n - len(missing))]
+                sample_indices = sample_indices[:n]
+                logger.info(
+                    "[Oracle] Injected %d user-supplied seed row(s) into sample.",
+                    len(missing),
+                )
+
         used_indices = set(sample_indices)
         remaining_pool = [i for i in all_indices if i not in used_indices]
+        # Expansion pool starts in unbiased random order; the adaptive
+        # loop below will score chunks (not the whole pool) with SigLIP
+        # only if the initial random sample hit fewer positives than the
+        # target. This avoids paying O(N) embedding cost on workloads
+        # where random sampling already suffices.
         rng.shuffle(remaining_pool)
 
         sample_df = df.loc[sample_indices].copy()
@@ -1674,6 +2236,150 @@ class CadenzaOrchestrator:
                 logger.info("[Oracle] Replaced %d failed samples with fresh ones", replaced)
 
             answers = [bool(a) for a in raw_answers]
+
+            # DEBUG: override oracle answers for rows in forced_positive_indices.
+            if forced_positive_indices:
+                forced_set = set(forced_positive_indices)
+                # sample_df index aligns positionally with answers.
+                forced_overridden = 0
+                for pos, idx in enumerate(sample_df.index):
+                    if idx in forced_set and not answers[pos]:
+                        answers[pos] = True
+                        forced_overridden += 1
+                if forced_overridden:
+                    logger.info(
+                        "[Oracle] DEBUG: overrode %d oracle answers to True (forced positives).",
+                        forced_overridden,
+                    )
+
+            # Adaptive expansion: iteratively label scorer-ranked rows
+            # until the sample holds at least ``target_positives`` positives
+            # OR the total oracle-labelled row count hits ``max_samples``.
+            # Rare-positive workloads (e.g. sf=5000 Q2 ~0.1% base rate)
+            # otherwise give BO only 0–1 positives in a 50-sample, which
+            # collapses F1 resolution to {0, 0.5, 1.0} and BO cannot
+            # discriminate threshold regions. The cap guards against
+            # workloads where positives are genuinely scarce or non-
+            # existent — we cannot conjure positives that don't exist,
+            # so spending an unbounded budget is wasted cost.
+            target_positives = max(
+                1, int(getattr(config.common, "oracle_target_positives", 5))
+            )
+            max_samples = max(
+                n, int(getattr(config.common, "oracle_max_samples", 150))
+            )
+            early_stop_positives = max(
+                1, int(getattr(config.common, "oracle_early_stop_positives", 3))
+            )
+            retry_max = max(
+                0, int(getattr(config.common, "oracle_retry_max_attempts", 2))
+            )
+            retry_pool_size = max(
+                1, int(getattr(config.common, "oracle_retry_pool_size", 500))
+            )
+            retry_label_budget = max(
+                1, int(getattr(config.common, "oracle_retry_label_budget", 50))
+            )
+            current_positives = sum(answers)
+            use_scorer = getattr(config.common, "scorer_guided_oracle", True)
+            # Fixed-retry expansion: up to ``retry_max`` big-shot rounds.
+            # Each round:
+            #   1. Take ``retry_pool_size`` random rows from the still-
+            #      unlabeled pool.
+            #   2. SigLIP-rank them.
+            #   3. Send the top ``retry_label_budget`` to the oracle.
+            # Already-labeled rows are never re-scored or re-labelled.
+            # Stops early when ``target_positives`` or ``max_samples`` is
+            # reached.
+            if current_positives >= early_stop_positives:
+                logger.info(
+                    "[Oracle] Early-stop: initial random sample has %d "
+                    "positive(s) >= threshold %d — skipping expansion.",
+                    current_positives, early_stop_positives,
+                )
+            elif (
+                current_positives < target_positives
+                and len(sample_df) < max_samples
+                and remaining_pool
+            ):
+                logger.info(
+                    "[Oracle] Fixed-retry expansion: %d positive(s) in "
+                    "initial sample of %d, target=%d, retries≤%d, "
+                    "pool=%d, labels/retry=%d, budget cap=%d.",
+                    current_positives, len(sample_df), target_positives,
+                    retry_max, retry_pool_size, retry_label_budget,
+                    max_samples,
+                )
+                pool_cursor = 0
+                total_drawn = 0
+                for attempt in range(retry_max):
+                    if (
+                        current_positives >= target_positives
+                        or len(sample_df) >= max_samples
+                        or pool_cursor >= len(remaining_pool)
+                    ):
+                        break
+                    room = max_samples - len(sample_df)
+                    # Candidate pool for scoring (random slice; pool is
+                    # already shuffled so this is an unbiased subsample).
+                    pool_take = min(
+                        retry_pool_size, len(remaining_pool) - pool_cursor,
+                    )
+                    candidates = remaining_pool[pool_cursor : pool_cursor + pool_take]
+                    pool_cursor += len(candidates)
+                    if not candidates:
+                        break
+
+                    # Rank candidates with SigLIP (if available); else keep
+                    # them in random order.
+                    scored_order = candidates
+                    if use_scorer:
+                        cand_df = df.loc[candidates]
+                        ranking = self._rank_rows_by_instruction_similarity(
+                            cand_df, clean_instruction, cols,
+                        )
+                        if ranking is not None and len(ranking) == len(candidates):
+                            scored_order = list(ranking)
+
+                    # Take top-K for oracle labelling. Budget-cap aware.
+                    k = min(retry_label_budget, room)
+                    if k <= 0:
+                        break
+                    labels_idxs = scored_order[:k]
+                    total_drawn += len(labels_idxs)
+
+                    batch_df = df.loc[labels_idxs].copy()
+                    batch_docs = _df_to_docs(batch_df, cols)
+                    batch_prompts = [_make_prompt(d) for d in batch_docs]
+                    try:
+                        batch_ans = _robust_oracle_generate(oracle, batch_prompts)
+                    except Exception:
+                        batch_ans = [None] * len(batch_prompts)
+                    batch_bool = [bool(a) if a is not None else False for a in batch_ans]
+                    sample_df = pd.concat([sample_df, batch_df], ignore_index=False)
+                    answers.extend(batch_bool)
+                    current_positives = sum(answers)
+                    logger.info(
+                        "[Oracle] Retry %d/%d: +%d labels (total=%d), "
+                        "positives=%d/%d.",
+                        attempt + 1, retry_max, len(labels_idxs),
+                        len(sample_df), current_positives, target_positives,
+                    )
+
+                if current_positives >= target_positives:
+                    logger.info(
+                        "[Oracle] Fixed-retry expansion: target met "
+                        "(positives=%d) after %d extra rows (total=%d).",
+                        current_positives, total_drawn, len(sample_df),
+                    )
+                else:
+                    logger.info(
+                        "[Oracle] Fixed-retry expansion: exhausted retries — "
+                        "positives=%d/%d after %d extra rows (total=%d).",
+                        current_positives, target_positives,
+                        total_drawn, len(sample_df),
+                    )
+
             filtered_df = sample_df[[TRACK_ID_COL] + cols][answers].copy()
             return sample_df[[TRACK_ID_COL] + cols], filtered_df
         except Exception as e:
@@ -2018,6 +2724,33 @@ def _format_row_text(doc: Dict) -> str:
     return "\n".join(f"{k}: {v}" for k, v in doc.items())
 
 
+def _is_permanent_oracle_error(e: Exception) -> bool:
+    """Heuristic for errors that won't succeed on retry.
+
+    Azure's vision endpoint rejects some camera-trap / NSFW-similar
+    images with ``"The model was unable to complete inference due to
+    an internal error."`` — this is a **content-filter surrogate**,
+    not a transient outage, so the same image will be rejected on
+    every retry. Also covers explicit content-filter and invalid-image
+    codes. Treating these as permanent lets the caller skip the
+    ``max_retries`` loop and drop straight into per-row fallback or
+    sample replacement, saving ~12s of wasted waits per bad chunk.
+    """
+    s = (str(e) or "").lower()
+    permanent_markers = (
+        "unable to complete inference",
+        "content_filter",
+        "content policy",
+        "contentpolicyviolation",
+        "responsibleai",
+        "responsible ai",
+        "invalid_image",
+        "invalid image",
+        "image_parse_error",
+    )
+    return any(m in s for m in permanent_markers)
+
+
 def _robust_oracle_generate(
     oracle, prompts: list, *, chunk_size: int = 10, max_retries: int = 2,
 ) -> list[bool]:
@@ -2027,6 +2760,11 @@ def _robust_oracle_generate(
     triggers Azure content filter) doesn't kill the entire oracle call.
     Failed chunks are retried, then individual rows are retried. Rows that
     still fail are marked None (handled by caller).
+
+    Permanent errors (content filter, invalid image) skip the retry loop
+    — retrying the same image against the same model is pure wall-clock
+    waste, so we go straight to per-row fallback where only the bad
+    item(s) are identified (good rows in the chunk still succeed).
     """
     answers: list[bool | None] = [None] * len(prompts)
 
@@ -2040,10 +2778,14 @@ def _robust_oracle_generate(
                 chunk_answers = [_parse_filter_answer(r) for r in result.outputs]
                 break
             except Exception as e:
+                permanent = _is_permanent_oracle_error(e)
                 logger.warning(
-                    "[Oracle] Chunk %d-%d failed (attempt %d/%d): %s",
-                    start, start + len(chunk), attempt + 1, max_retries + 1, e,
+                    "[Oracle] Chunk %d-%d failed (attempt %d/%d)%s: %s",
+                    start, start + len(chunk), attempt + 1, max_retries + 1,
+                    " (permanent)" if permanent else "", e,
                 )
+                if permanent:
+                    break  # no point retrying a content-filter / bad-image reject
                 if attempt < max_retries:
                     import time as _time
                     _time.sleep(2 ** attempt)
@@ -2058,7 +2800,9 @@ def _robust_oracle_generate(
                         result = oracle.generate([p])
                         row_ans = _parse_filter_answer(result.outputs[0])
                         break
-                    except Exception:
+                    except Exception as e:
+                        if _is_permanent_oracle_error(e):
+                            break  # this specific row is permanently bad
                         if attempt < max_retries:
                             import time as _time
                             _time.sleep(1)
@@ -2068,6 +2812,58 @@ def _robust_oracle_generate(
             answers[start + i] = ans
 
     return answers
+
+
+def _stratified_from_ranking(
+    ranking: List[Any], n: int, rng: Any,
+) -> List[Any]:
+    """Pick ``n`` items from a similarity-ranked list in three strata.
+
+    ``ranking`` is ordered best-first. We draw roughly n/2 from the top
+    third (high similarity → likely positives), n/4 from the middle
+    third (borderline), and n/4 from the bottom third (clear
+    negatives). This keeps the oracle sample informative in both
+    directions while still biasing toward rows worth checking. Within
+    each stratum we draw uniformly at random via ``rng`` so two
+    different BO rounds using the same scorer + seed get the same
+    sample (determinism).
+    """
+    if n <= 0 or not ranking:
+        return []
+    if n >= len(ranking):
+        return list(ranking)
+    total = len(ranking)
+    split1 = total // 3
+    split2 = 2 * total // 3
+    top = ranking[:max(split1, 1)]
+    mid = ranking[split1:max(split2, split1 + 1)] or top
+    bot = ranking[split2:] or mid
+
+    n_top = n // 2
+    n_mid = n // 4
+    n_bot = n - n_top - n_mid  # remaining — at least floor(n/4)
+
+    def _pick(pool: List[Any], k: int) -> List[Any]:
+        if k <= 0 or not pool:
+            return []
+        return rng.sample(pool, min(k, len(pool)))
+
+    picked = _pick(top, n_top) + _pick(mid, n_mid) + _pick(bot, n_bot)
+    # Deduplicate while preserving order (strata can overlap when a
+    # total-size < 3·stratum ratio falls through the or-fallbacks).
+    seen: set = set()
+    uniq: List[Any] = []
+    for x in picked:
+        if x in seen:
+            continue
+        seen.add(x)
+        uniq.append(x)
+    # Top up if dedup shrank us below n.
+    if len(uniq) < n:
+        leftover = [x for x in ranking if x not in seen]
+        rng.shuffle(leftover)
+        uniq.extend(leftover[: n - len(uniq)])
+    return uniq[:n]
 
 
 def _parse_filter_answer(output: str) -> bool:
@@ -2093,10 +2889,22 @@ def _is_pil_image(value: object) -> bool:
 
 
 def _is_image_path(value: object) -> bool:
-    """Check if a value is a file path to an image."""
+    """Check if a value is a file path that actually points to an image.
+
+    Extension alone is not enough — a bare string like ``"6310.jpg"`` may well
+    be an opaque product id that happens to carry an image suffix. We also
+    require that the path resolves to an existing regular file so downstream
+    code that treats this as an image can actually open it.
+    """
     if not isinstance(value, str):
         return False
-    return value.lower().endswith((".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tiff", ".webp"))
+    if not value.lower().endswith((".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tiff", ".webp")):
+        return False
+    try:
+        import os
+        return os.path.isfile(value)
+    except (OSError, ValueError):
+        return False
 
 
 def _load_image_from_path(path: str, max_size: int = 512) -> object:
@@ -2119,63 +2927,315 @@ def _load_image_from_path(path: str, max_size: int = 512) -> object:
     return None
 
 
-def _pil_to_base64_url(img: object) -> str:
-    """Convert a PIL Image to a base64 data URI."""
+def _pil_to_base64_url(img: object, max_size: int = 512) -> str:
+    """Convert a PIL Image to a base64 data URI.
+
+    The image is thumbnailed to ``max_size`` (same cap as
+    :func:`_load_image_from_path`) before encoding so in-memory PIL rows and
+    file-path rows produce base64 payloads of the same order of magnitude —
+    otherwise a caller handing us a 2400x1600 PIL can blow up prompt token
+    counts by 10-50x compared with a path-backed row that was already
+    resized on load.
+    """
     import base64
     import io
+    # thumbnail() is in-place; work on a copy so we don't mutate the caller's
+    # Image instance (some callers hold on to original resolution elsewhere).
+    try:
+        safe_img = img.copy()  # type: ignore[union-attr]
+        safe_img.thumbnail((max_size, max_size))  # type: ignore[union-attr]
+    except Exception:
+        safe_img = img
     buf = io.BytesIO()
-    img.save(buf, format="PNG")  # type: ignore[union-attr]
+    safe_img.save(buf, format="PNG")  # type: ignore[union-attr]
     b64 = base64.b64encode(buf.getvalue()).decode()
     return f"data:image/png;base64,{b64}"
+
+
+_AUDIO_PATH_EXTS = (".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".opus")
+
+
+def _is_audio_path(value: object) -> bool:
+    """File-exists + extension check, analogous to :func:`_is_image_path`."""
+    if not isinstance(value, str):
+        return False
+    if not value.lower().endswith(_AUDIO_PATH_EXTS):
+        return False
+    try:
+        import os
+        return os.path.isfile(value)
+    except (OSError, ValueError):
+        return False
+
+
+def _audio_path_to_data(path: str) -> Optional[tuple]:
+    """Read an audio file from disk and return (base64_data, format).
+
+    Returns ``None`` on any I/O or decoding error. The caller is responsible
+    for turning the tuple into an ``AudioContent`` block.
+    """
+    try:
+        import base64
+        import os
+        with open(path, "rb") as f:
+            raw = f.read()
+        fmt = os.path.splitext(path)[1].lstrip(".").lower() or "wav"
+        return base64.b64encode(raw).decode(), fmt
+    except Exception:
+        return None
+
+
+_IMAGE_PATH_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tiff", ".webp")
+
+
+def _looks_like_media_path(value: object) -> Optional[str]:
+    """Return "image" / "audio" if ``value`` carries a media file extension.
+
+    Unlike :func:`_is_image_path` / :func:`_is_audio_path`, this does NOT
+    require the file to exist — it is the "declared intent" check used to
+    guard against leaking a media path as plain text when the payload
+    cannot be loaded (see :func:`_value_to_content_part`). Leaking the
+    path would turn a failed audio/image load into a filename-based text
+    classifier (e.g. ``/path/.../Elephant_25.wav`` → model reads "Elephant"
+    directly). We'd rather scrub and report the failure loudly.
+    """
+    if not isinstance(value, str):
+        return None
+    lower = value.lower()
+    if lower.endswith(_IMAGE_PATH_EXTS):
+        return "image"
+    if lower.endswith(_AUDIO_PATH_EXTS):
+        return "audio"
+    return None
+
+
+def _value_to_content_part(value: object) -> Optional[Any]:
+    """Convert a row-cell value into a multimodal ContentPart, or None.
+
+    Shared across direct-exec, oracle synthesis, and the cross-modal helpers
+    so every code path agrees on which representations count as which
+    modality. Accepts:
+      - PIL Image → ImageContent (base64 PNG, thumbnailed to 512 px)
+      - bytes / bytearray → ImageContent (PNG data URI — caller should
+        only pass image bytes; audio bytes without a format hint are
+        ambiguous and not handled here)
+      - http(s) / data URI string → ImageContent (passed through verbatim)
+      - local image path → ImageContent (loaded, thumbnailed, JPEG)
+      - local audio path → AudioContent (base64 raw bytes + format)
+      - anything else → None (caller treats as plain text)
+
+    If the value *looks* like a media path (extension match) but we fail
+    to load it — e.g. the file is missing — we still return None, but
+    caller should use :func:`_looks_like_media_path` to distinguish this
+    case from a genuine non-media value and scrub the text substitution
+    to avoid filename-based data leaks.
+    """
+    from cadenza.adapters.content_types import AudioContent, ImageContent
+    if value is None:
+        return None
+    if _is_pil_image(value):
+        return ImageContent(url=_pil_to_base64_url(value), detail="low")
+    if isinstance(value, (bytes, bytearray)):
+        import base64
+        b64 = base64.b64encode(bytes(value)).decode()
+        return ImageContent(url=f"data:image/png;base64,{b64}", detail="low")
+    if isinstance(value, str):
+        if value.startswith("http://") or value.startswith("https://") or value.startswith("data:"):
+            return ImageContent(url=value, detail="low")
+        if _is_image_path(value):
+            img = _load_image_from_path(value)
+            if img is not None:
+                return ImageContent(url=_pil_to_base64_url(img), detail="low")
+        if _is_audio_path(value):
+            payload = _audio_path_to_data(value)
+            if payload is not None:
+                b64, fmt = payload
+                return AudioContent(data=b64, format=fmt)
+    return None
+
+
+def _build_direct_content(
+    instruction: str,
+    doc: Dict,
+    cols: List[str],
+    framing: str = "claim",
+) -> Union[str, List]:
+    """Build a direct-exec user message by substituting ``{col}`` placeholders.
+
+    For text columns, placeholders are replaced with row values. For image
+    columns, placeholders are replaced with the actual image content inline
+    — i.e. the text is split at the placeholder position and the image is
+    inserted there, preceded by a ``[Image: col]`` label so the model can
+    align it with the reference in the instruction.
+
+    Image columns that are NOT referenced by a placeholder are appended at
+    the end of the message, each with its own label.
+
+    Args:
+        instruction: The instruction template (may contain ``{col}`` refs).
+        doc: Row data as a dict.
+        cols: Ordered list of column names to consider for substitution.
+        framing: When no placeholders are present, wrap the row and
+            instruction in either ``"Claim: ..."`` (filter) or
+            ``"Instruction: ..."`` (map) phrasing.
+
+    Returns:
+        Either a plain string (when no images are involved) or a list of
+        ``TextContent`` / ``ImageContent`` parts for a multimodal message.
+    """
+    from cadenza.adapters.content_types import AudioContent, ImageContent, TextContent
+
+    media_cols: List[str] = []           # columns bound to a ContentPart
+    media_parts: Dict[str, Any] = {}     # col -> ContentPart
+    media_kinds: Dict[str, str] = {}     # col -> "image" | "audio"
+    text_substitutions: Dict[str, str] = {}
+
+    for col in cols:
+        val = doc.get(col, "")
+        part = _value_to_content_part(val)
+        if part is None:
+            # Anti-leak guard: if the value *looks* like a media path
+            # (.wav/.jpg/...) but we couldn't load it, don't substitute
+            # the raw path into the prompt — the filename often carries
+            # the label we're trying to predict (e.g. ``.../Elephant_25.wav``
+            # turns this into a filename-based text classifier). Replace
+            # with an explicit unavailable marker.
+            declared = _looks_like_media_path(val)
+            if declared is not None:
+                text_substitutions[col] = f"[{declared} unavailable]"
+            else:
+                text_substitutions[col] = str(val)
+        else:
+            media_cols.append(col)
+            media_parts[col] = part
+            media_kinds[col] = "audio" if isinstance(part, AudioContent) else "image"
+
+    # Substitute non-media columns.
+    substituted = instruction
+    any_substituted = False
+    for col, val in text_substitutions.items():
+        placeholder = "{" + col + "}"
+        if placeholder in substituted:
+            substituted = substituted.replace(placeholder, val)
+            any_substituted = True
+
+    # Locate EVERY occurrence of each media placeholder so that prompts with
+    # repeated references ("{img}... {img}...") splice content at each spot
+    # rather than dropping all-but-the-first occurrence as literal text.
+    referenced_cols: List[Tuple[int, str]] = []
+    for col in media_cols:
+        placeholder = "{" + col + "}"
+        start = 0
+        while True:
+            idx = substituted.find(placeholder, start)
+            if idx < 0:
+                break
+            referenced_cols.append((idx, col))
+            start = idx + len(placeholder)
+    referenced_cols.sort(key=lambda x: x[0])
+
+    if not media_cols:
+        # Plain-text path.
+        body = substituted.rstrip(". \n\t")
+        if any_substituted:
+            return body
+        if framing == "instruction":
+            return f"Context:\n{_format_row_text(doc)}\n\nInstruction: {body}"
+        return f"Context:\n{_format_row_text(doc)}\n\nClaim: {body}"
+
+    # Multimodal path: walk the text, splicing media at their placeholders.
+    parts: List = []
+    cursor = 0
+    used_cols: set = set()
+    for idx, col in referenced_cols:
+        if idx < cursor:
+            continue
+        pre = substituted[cursor:idx]
+        if pre.strip():
+            parts.append(TextContent(text=pre))
+        kind = media_kinds[col]
+        parts.append(TextContent(text=f"[{kind.capitalize()}: {col}]"))
+        parts.append(media_parts[col])
+        used_cols.add(col)
+        cursor = idx + len("{" + col + "}")
+
+    tail = substituted[cursor:]
+    if tail.strip():
+        parts.append(TextContent(text=tail))
+
+    # Append any media columns that were not referenced in the instruction.
+    unreferenced = [c for c in media_cols if c not in used_cols]
+    if unreferenced:
+        parts.append(TextContent(text="Additional media for this row:"))
+        for col in unreferenced:
+            kind = media_kinds[col]
+            parts.append(TextContent(text=f"[{kind.capitalize()}: {col}]"))
+            parts.append(media_parts[col])
+
+    # Prepend non-media field context when the instruction has no text refs
+    # (pure media-based filter: {images} only). Mirrors the oracle path.
+    if not any_substituted:
+        non_media_text = {
+            k: v for k, v in text_substitutions.items()
+            if "{" + k + "}" not in instruction
+        }
+        if non_media_text:
+            parts.insert(0, TextContent(
+                text=f"Row text fields: {json.dumps(non_media_text, ensure_ascii=False)}"
+            ))
+
+    return parts
 
 
 def _build_oracle_content(
     prompt_text: str, doc: Dict,
 ) -> Union[str, List]:
-    """Build oracle prompt content, using multimodal message if images are present.
+    """Build oracle prompt content, using multimodal message if media present.
+
+    Shares the modality-to-ContentPart mapping with
+    :func:`_value_to_content_part` so oracle synthesis and direct-exec stay
+    on the same inference / encoding rules.
 
     Args:
         prompt_text: The full prompt text (instruction + task-specific question).
-        doc: Row data as a dict. Image values (PIL/bytes) become ImageContent.
+        doc: Row data as a dict. Image / audio values become the appropriate
+            ``ImageContent`` / ``AudioContent`` block; everything else is
+            serialised into the text context.
     """
-    from cadenza.adapters.content_types import ImageContent, TextContent
+    from cadenza.adapters.content_types import AudioContent, ImageContent, TextContent
 
     text_parts: Dict[str, Any] = {}
-    image_parts: List = []
+    media_parts: List[Tuple[str, Any]] = []  # (column_name, ContentPart)
 
     for key, value in doc.items():
-        if _is_pil_image(value):
-            image_parts.append((key, value))
-        elif isinstance(value, (bytes, bytearray)):
-            import base64
-            b64 = base64.b64encode(value).decode()
-            image_parts.append((key, f"data:image/png;base64,{b64}"))
-        elif _is_image_path(value):
-            img = _load_image_from_path(value)
-            if img is not None:
-                image_parts.append((key, img))
+        part = _value_to_content_part(value)
+        if part is not None:
+            media_parts.append((key, part))
+        else:
+            # Anti-leak guard: if a string value looks like a media path
+            # but failed to load, don't feed the raw path (often
+            # label-bearing, e.g. ``.../Elephant_25.wav``) into the
+            # oracle prompt context.
+            declared = _looks_like_media_path(value)
+            if declared is not None:
+                text_parts[key] = f"[{declared} unavailable]"
             else:
                 text_parts[key] = value
-        else:
-            text_parts[key] = value
 
-    if not image_parts:
+    if not media_parts:
         # Pure text — return as string (backward compatible)
         if text_parts:
             return f"Row: {json.dumps(text_parts, ensure_ascii=False)}\n\n{prompt_text}"
         return prompt_text
 
-    # Multimodal: text context + images
+    # Multimodal: text context + media
     parts: List = []
     if text_parts:
         parts.append(TextContent(text=f"Row text fields: {json.dumps(text_parts, ensure_ascii=False)}"))
-    for key, img in image_parts:
-        if _is_pil_image(img):
-            url = _pil_to_base64_url(img)
-        else:
-            url = img  # already a data URI
-        parts.append(TextContent(text=f"[Image column: {key}]"))
-        parts.append(ImageContent(url=url, detail="low"))
+    for key, part in media_parts:
+        kind = "Audio" if isinstance(part, AudioContent) else "Image"
+        parts.append(TextContent(text=f"[{kind} column: {key}]"))
+        parts.append(part)
     parts.append(TextContent(text=prompt_text))
     return parts
 

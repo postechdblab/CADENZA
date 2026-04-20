@@ -1079,6 +1079,50 @@ def build_default_catalog() -> CadenzaCatalog:
     ))
 
     cat.register_logical(LogicalOpSpec(
+        name="OpImagePairMatch",
+        op_type="MAP",
+        modality="image",
+        category="ASSOCIATIVE",
+        description=(
+            "Pairwise image match under a natural-language condition — a "
+            "LAST-RESORT fallback when the predicate cannot be decomposed "
+            "into per-image attributes. Given two images (left, right) and a "
+            "condition, returns a bool match + confidence score for the pair. "
+            "Internally: cheap CLIP image-image similarity as Stage 0, "
+            "multimodal-LLM pair judge as Stage 1 fallback. "
+            "PREFER decomposition instead: for conditions like 'same X' or "
+            "'same X and same Y', run OpImageVQA per side to extract X/Y, "
+            "then FILTER on equality — this gives every attribute its own "
+            "BO cascade and avoids a strict LLM pair judge rejecting valid "
+            "matches. Only fall back to this operator when the condition "
+            "genuinely requires holistic pair reasoning that has no atomic "
+            "decomposition (e.g. 'these two scenes tell the same story')."
+        ),
+        bindings={"left": "image", "right": "image"},
+        const_params={
+            "condition": StringParamSpec(
+                description=(
+                    "Natural-language predicate that MUST hold for the pair "
+                    "to be considered a match (e.g. 'both products are the "
+                    "same primary color and from the same brand'). Written "
+                    "by the planner from the join instruction."
+                )
+            ),
+        },
+        outputs=[
+            ColumnSpec(
+                "match", "bool",
+                description="True iff the pair satisfies the condition.",
+            ),
+            ColumnSpec(
+                "score", "float",
+                description="Confidence in the match decision, [0, 1].",
+                range=(0.0, 1.0),
+            ),
+        ],
+    ))
+
+    cat.register_logical(LogicalOpSpec(
         name="OpImageTextSim",
         op_type="MAP",
         modality="image",
@@ -1094,6 +1138,97 @@ def build_default_catalog() -> CadenzaCatalog:
             ColumnSpec(
                 "score", "float",
                 description="Image-text relevance score in [0, 1].",
+                range=(0.0, 1.0),
+            ),
+        ],
+    ))
+
+    cat.register_logical(LogicalOpSpec(
+        name="OpImageConjunctiveFilter",
+        op_type="MAP",
+        modality="image",
+        category="ATTRIBUTIVE",
+        description=(
+            "Compound conjunction of visual boolean predicates. Given an "
+            "image and a LIST of natural-language visual predicates, "
+            "returns a single continuous score ∈ [0, 1] representing "
+            "P(ALL predicates hold | image). Stage 0 runs SigLIP pos/neg "
+            "softmax per predicate and takes the minimum across them "
+            "(conjunction = weakest link). Stage 1 cascades ambiguous "
+            "rows to ONE multimodal LLM call that rates the joint "
+            "conjunction — a critical efficiency win over N separate "
+            "OpImageBoolPredicate nodes, each with its own cascade (which "
+            "can blow LLM cost up ~N× when fallback dominates). "
+            "Prefer this over OpImageBoolPredicate × N whenever the "
+            "intent is a SINGLE-image filter with 2 or more independent "
+            "visual conjuncts (e.g. 'sports shoe AND yellow AND silver', "
+            "'red car AND 4 wheels visible'). FILTER downstream is a "
+            "single gt(score, {tune: t}) — one BO-tunable threshold for "
+            "the whole conjunction. "
+            "Scope: visually grounded conjuncts (object, color, material, "
+            "visible feature, simple action). For abstract or non-visible "
+            "claims in the conjunction, fall back to OpImageVQA."
+        ),
+        bindings={"image": "image"},
+        const_params={
+            "predicates": StringListParamSpec(
+                description=(
+                    "List of natural-language visual predicates to jointly "
+                    "evaluate (e.g. ['a pair of sports shoes', 'an item "
+                    "with prominent yellow color', 'an item with prominent "
+                    "silver color']). Each should describe ONE visible "
+                    "attribute."
+                ),
+            ),
+        },
+        outputs=[
+            ColumnSpec(
+                "score", "float",
+                description=(
+                    "Conjunction confidence in [0, 1] — min of per-"
+                    "predicate SigLIP P(holds), or a single LLM rating "
+                    "of the joint conjunction when cascaded."
+                ),
+                range=(0.0, 1.0),
+            ),
+        ],
+    ))
+
+    cat.register_logical(LogicalOpSpec(
+        name="OpImageBoolPredicate",
+        op_type="MAP",
+        modality="image",
+        category="ATTRIBUTIVE",
+        description=(
+            "Zero-shot visual boolean predicate via SigLIP pos/neg softmax. "
+            "Given an image and a natural-language predicate describing a "
+            "VISIBLE attribute, returns P(predicate holds | image) ∈ [0,1]. "
+            "Internally compares 'a photo of {predicate}' against 'a photo "
+            "that does NOT satisfy {predicate}' and takes the softmax P(pos). "
+            "Use as the per-conjunct primitive for conjunctive single-image "
+            "filters: intent 'X AND Y AND Z' → emit one OpImageBoolPredicate "
+            "per conjunct, then a FILTER with "
+            "and(gt(<k>_score, tune_threshold_k), ...). Each threshold is "
+            "BO-tunable — BO will learn different cutoffs per attribute. "
+            "Scope: visually grounded predicates (object category, color, "
+            "material, visible feature, simple action). Do NOT use for "
+            "abstract or non-visible claims (e.g. 'expensive item', 'rare "
+            "breed', 'formal outfit') — route those through OpImageVQA."
+        ),
+        bindings={"image": "image", "predicate": "string"},
+        const_params={
+            "predicate": StringParamSpec(
+                description=(
+                    "Natural-language description of a single VISIBLE "
+                    "attribute to check (e.g., 'a pair of sports shoes', "
+                    "'an item with prominent yellow color')."
+                ),
+            ),
+        },
+        outputs=[
+            ColumnSpec(
+                "score", "float",
+                description="P(predicate holds | image) in [0, 1].",
                 range=(0.0, 1.0),
             ),
         ],
@@ -1226,8 +1361,8 @@ def build_default_catalog() -> CadenzaCatalog:
         ],
     ))
 
-    if len(cat.logical_ops) != 41:
-        raise ValueError(f"Expected 41 logical ops, got {len(cat.logical_ops)}: {sorted(cat.logical_ops.keys())}")
+    if len(cat.logical_ops) != 44:
+        raise ValueError(f"Expected 44 logical ops, got {len(cat.logical_ops)}: {sorted(cat.logical_ops.keys())}")
 
     return cat
 

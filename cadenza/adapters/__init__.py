@@ -24,6 +24,7 @@ from cadenza.adapters.azure import (
     _format_message,
     _format_part,
 )
+from cadenza.adapters.openai import OpenAIChatAdapter, openai_common_config
 
 __all__ = [
     # content types
@@ -56,4 +57,7 @@ __all__ = [
     # azure adapters
     "AzureOpenAIChatAdapter",
     "AzureOpenAIEmbeddingAdapter",
+    # openai (public) adapters
+    "OpenAIChatAdapter",
+    "openai_common_config",
 ]

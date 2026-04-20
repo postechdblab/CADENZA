@@ -101,9 +101,108 @@ class PromptBuilder:
         if self._example_library:
             parts += ["## Example plans", self._example_reference(), ""]
 
+        modality_rules: List[str] = []
+        if allowed_modalities and "image" in allowed_modalities:
+            modality_rules += [
+                "- Columns rendered as [IMAGE ...] in the sample rows are image-typed. "
+                "If the intent asks about visual content (what an image depicts, color "
+                "of a pictured item, object in the photo, matching images across rows, "
+                "etc.), you MUST operate on the image column via an operator whose "
+                "declared input modality is image. Feeding that column (or its "
+                "filename / path / id) into a text-modality operator is INVALID — the "
+                "actual pixel content lives in the image column and text operators "
+                "cannot inspect it. Pick the image operator whose description best "
+                "matches the intent (classification, captioning, VQA, image-text "
+                "similarity, image-image similarity, etc.) from the list above.",
+                "- For predicates that span two image columns in the same row "
+                "('same color in both images', 'same brand across the pair', "
+                "'both products are X and Y'), DECOMPOSE into atomic attributes "
+                "and compare them. This is almost always better than asking a "
+                "single pair-level operator to judge the whole predicate — it "
+                "gives every attribute its own BO cascade (cheap specialized "
+                "model first, LLM only as fallback), and it avoids a strict "
+                "LLM pair judge dropping valid matches.",
+                "- Recommended decomposition recipe: for each atomic attribute "
+                "A (e.g. 'primary color', 'brand', 'material'), add TWO "
+                "OpImageVQA nodes — one on the left image column with "
+                "question='What is the {A}?' (use output_prefix 'left_{A}_'), "
+                "one on the right image column with the same question (prefix "
+                "'right_{A}_'). Then a single FILTER combines them with "
+                "eq on each pair of extracted answers: "
+                "FILTER where = and(eq(left_{A}_answer, right_{A}_answer), "
+                "eq(left_{B}_answer, right_{B}_answer), ...). OpImageVQA has "
+                "a BLIP-2 specialized stage so most rows resolve without any "
+                "remote LLM call.",
+                "- OpImagePairMatch exists as a pairwise-judge fallback but "
+                "should be avoided when the predicate decomposes cleanly into "
+                "per-image attribute agreements (which it does for 'same X' "
+                "or 'same X and same Y' style conditions).",
+                "- For a SINGLE-image filter whose predicate is a "
+                "conjunction of INDEPENDENT visual attributes (each "
+                "conjunct is its own visual property — object type, "
+                "color presence, count, visible text, pose, etc.), use "
+                "OpImageConjunctiveFilter with the `predicates` param "
+                "set to the ORDERED list of natural-language conjuncts. "
+                "Example: intent 'a pair of sports shoes that is yellow "
+                "AND silver' → predicates=['a pair of sports shoes', "
+                "'an item with prominent yellow color', 'an item with "
+                "prominent silver color']. Follow with a single FILTER "
+                "that references the operator's single `score` output: "
+                "`gt(<prefix>_score, {\"tune\": \"t\"})` — BO learns ONE "
+                "tunable threshold for the whole conjunction. "
+                "Do NOT emit N separate OpImageBoolPredicate nodes for "
+                "an N-conjunct single-image filter: each of those nodes "
+                "has its own LLM fallback cascade, so if the specialized "
+                "stage is unreliable the LLM cost multiplies N× per row "
+                "(compared to a single compound LLM call that "
+                "OpImageConjunctiveFilter makes for uncertain rows). "
+                "Use standalone OpImageBoolPredicate ONLY when the "
+                "intent is a SINGLE visual boolean check (N=1) and "
+                "you only need a single P(holds) score. "
+                "OpImageConjunctiveFilter is preferred over OpImageVQA "
+                "for conjunctive visual filters: it returns a calibrated "
+                "continuous confidence (SigLIP pos/neg softmax min) that "
+                "BO's cascade threshold can actually tune, instead of "
+                "free-form text that substring-matching handles "
+                "unreliably. Reserve OpImageVQA for open-ended per-row "
+                "extraction, not for yes/no visual checks. "
+                "ANTI-PATTERN: do NOT try to recover several distinct "
+                "visual attributes by asking one open-ended VQA question "
+                "and substring-matching the free-form answer (e.g. one "
+                "VQA asking 'What colors?' followed by multiple "
+                "`contains(answer, color_literal)` checks in FILTER). The "
+                "VQA model frequently omits some attributes in free-form "
+                "answers, and the substring match then drops valid rows "
+                "— recall collapses. "
+                "(Substring matching on explicit text-presence tasks — "
+                "OCR results, caption keyword checks, brand mentions in "
+                "product descriptions — stays appropriate; the anti-"
+                "pattern is only 'free-form VQA answer + substring "
+                "matching to recover multiple independent visual "
+                "attributes'.) "
+                "OpImageConjunctiveFilter and OpImageBoolPredicate are "
+                "ONLY for visually grounded predicates (object, color, "
+                "material, visible feature, simple action). For abstract "
+                "or non-visible claims (e.g. 'expensive item', 'rare "
+                "breed', 'formal outfit'), fall back to OpImageVQA. "
+                "Never reference a column unless a CATALOG node with "
+                "that exact prefixed output name exists.",
+            ]
+        if allowed_modalities and "audio" in allowed_modalities:
+            modality_rules.append(
+                "- Columns rendered as [AUDIO ...] in the sample rows are audio-typed. "
+                "If the intent asks about audio content, use an audio-modality operator "
+                "on the audio column — text operators cannot inspect the waveform."
+            )
+
         parts += [
             "## Rules",
             "- Every plan must start with at least one SCAN node.",
+            "- SCAN.table must match a table name listed under '## Tables' "
+            "VERBATIM. Never use a column name as the table name — for "
+            "example, if '## Tables' shows `input` with columns "
+            "`[images, title]`, the SCAN must be {\"op\": \"SCAN\", \"table\": \"input\"}, "
+            "NOT {\"op\": \"SCAN\", \"table\": \"images\"}.",
             "- Only reference columns that exist in the upstream schema at that point.",
             "- Every CATALOG node 'name' must match an operator listed above.",
             "- CATALOG uses 'params' (not 'bind'/'op_params'). "
@@ -120,6 +219,20 @@ class PromptBuilder:
             "to find the one whose purpose best matches the intent. "
             "Prefer an operator that solves the task in one step over one that requires "
             "inventing intermediate categories or labels.",
+            "- Classification operators (any *Cls) require a FIXED, ENUMERABLE label "
+            "set, with a small maximum size declared on the operator itself (see its "
+            "`labels` param — often 8, sometimes up to 20). Only use a *Cls operator "
+            "when the universe of possible answers is closed and short enough to fit, "
+            "AND you can list the actual values that appear in the sample rows — do "
+            "NOT invent labels. For open-vocabulary attributes (brand, author, title, "
+            "organization, person, location, exact text match, any identifier drawn "
+            "from a large or unknown set), use an extraction operator that yields a "
+            "free-form string (NER, keyphrase, captioning, VQA, or similar), then "
+            "compare the extracted strings with FILTER eq.",
+            "- Operators have a declared input modality (text / image / audio). Match the "
+            "operator's expected modality to the actual column dtype — never feed an "
+            "image/audio column into a text operator or vice versa.",
+            *modality_rules,
             "- When the intent describes a CRITERION for filtering or matching rows, "
             "you MUST choose an operator that has a 'query' parameter so the criterion "
             "can be passed to it. Operators WITHOUT a 'query' parameter (e.g. similarity/"
@@ -180,9 +293,24 @@ class PromptBuilder:
 
         if prior_errors:
             parts += ["", "## Errors in your previous plan — fix these:"]
+            has_missing_column = False
             for e in prior_errors:
                 parts.append(f"  - node \"{e.node_id}\" ({e.error_code}): {e.detail}")
+                if e.error_code == "MISSING_COLUMN":
+                    has_missing_column = True
             parts.append("")
+            if has_missing_column:
+                parts += [
+                    "When a MISSING_COLUMN error lists `Available: [...]`, pick "
+                    "the column you actually want FROM that exact list — do not "
+                    "invent a semantic name (e.g. 'item_type', 'primary_color'). "
+                    "If the column you need is not in the list, add or rename a "
+                    "CATALOG node upstream so its `output_prefix + output_name` "
+                    "produces the name you reference. Example: to check the "
+                    "result of OpImageVQA with output_prefix='type_', reference "
+                    "'type_answer' (not 'type' or 'item_type').",
+                    "",
+                ]
             parts.append("Output a corrected plan.")
 
         return "\n".join(parts)
@@ -235,13 +363,22 @@ class PromptBuilder:
                 if "audio" in dtype_name:
                     modalities.add("audio")
                     continue
-                # Fall back to value-level inference
-                val = df[col].iloc[0]
-                dtype = self._infer_dtype(val)
-                if dtype == "image":
-                    modalities.add("image")
-                elif dtype == "audio":
-                    modalities.add("audio")
+                # Fall back to value-level inference. Scan every available row
+                # (not just iloc[0]) so mixed / sparse columns where the first
+                # cell is None or a filename-id don't cause the real modality
+                # to be missed.
+                col_series = df[col]
+                for pos in range(len(col_series)):
+                    val = col_series.iloc[pos]
+                    if val is None:
+                        continue
+                    dtype = self._infer_dtype(val)
+                    if dtype == "image":
+                        modalities.add("image")
+                        break
+                    if dtype == "audio":
+                        modalities.add("audio")
+                        break
         return modalities
 
     def _operator_reference(
@@ -293,7 +430,7 @@ class PromptBuilder:
         registry = SamplePolicyRegistry.default()
         lines: List[str] = []
         for table, cols in table_schemas.items():
-            lines.append(f"  {table}: [{', '.join(cols)}]")
+            lines.append(f"  Table name: {table!r} | Columns: [{', '.join(cols)}]")
             if data_samples and table in data_samples:
                 sample_df = data_samples[table]
                 if not sample_df.empty:
@@ -327,9 +464,23 @@ class PromptBuilder:
         if hasattr(value, "size") and hasattr(value, "mode"):
             return "image"
         if isinstance(value, str):
-            # Detect image file paths (e.g. LOTUS ImageArray stores paths as strings)
+            # Detect image file paths. Extension alone is ambiguous (a bare id
+            # like "6310.jpg" may not point to a real file), so we verify the
+            # path actually resolves before classifying as image.
             lower = value.lower()
             if lower.endswith((".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tiff", ".webp")):
-                return "image"
+                try:
+                    import os
+                    if os.path.isfile(value):
+                        return "image"
+                except (OSError, ValueError):
+                    pass
+            if lower.endswith((".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".opus")):
+                try:
+                    import os
+                    if os.path.isfile(value):
+                        return "audio"
+                except (OSError, ValueError):
+                    pass
             return "string"
         return "any"

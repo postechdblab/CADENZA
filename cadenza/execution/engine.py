@@ -458,6 +458,13 @@ class CadenzaEngine:
                 node_id=node.id,
             )
 
+        # Defensive: treat a None result as an empty frame with the working
+        # schema. Some FLAT_MAP / cascade corner cases historically returned
+        # None to signal "zero emissions" which used to crash downstream
+        # `.columns` accessors.
+        if out_df is None:
+            out_df = working_df.iloc[0:0].copy()
+
         # Capture cascade stats from the (possibly copied) operator
         if hasattr(op, "last_cascade_stats") and op.last_cascade_stats:
             self._cascade_stats[node.id] = op.last_cascade_stats

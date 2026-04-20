@@ -435,6 +435,284 @@ def test_orch_15_direct_map_not_triggered_above_threshold():
     model.generate.assert_not_called()
 
 
+# ── T-ORCH-15a: _stratified_from_ranking ────────────────────────────────────
+
+def test_stratified_from_ranking_draws_from_three_strata():
+    from cadenza.orchestrator import _stratified_from_ranking
+    import random
+    ranking = list(range(30))  # 0..29, best first
+    picked = _stratified_from_ranking(ranking, n=8, rng=random.Random(0))
+    assert len(picked) == 8
+    assert len(set(picked)) == 8  # no duplicates
+    # At least one pick from the top third (0..9) and one from bottom (20..29).
+    assert any(x < 10 for x in picked), "expected at least one top-stratum pick"
+    assert any(x >= 20 for x in picked), "expected at least one bottom-stratum pick"
+
+
+def test_stratified_from_ranking_returns_all_when_n_exceeds_len():
+    from cadenza.orchestrator import _stratified_from_ranking
+    import random
+    picked = _stratified_from_ranking([1, 2, 3], n=10, rng=random.Random(0))
+    assert sorted(picked) == [1, 2, 3]
+
+
+def test_stratified_from_ranking_empty_inputs():
+    from cadenza.orchestrator import _stratified_from_ranking
+    import random
+    assert _stratified_from_ranking([], n=5, rng=random.Random(0)) == []
+    assert _stratified_from_ranking([1, 2, 3], n=0, rng=random.Random(0)) == []
+
+
+# ── T-ORCH-15c: _rank_rows_by_instruction_similarity ─────────────────────────
+
+def test_rank_rows_returns_none_when_no_rm():
+    orch = _make_orchestrator(pd.DataFrame())
+    orch.rm = None
+    df = pd.DataFrame({"text": ["a", "b", "c"]})
+    assert orch._rank_rows_by_instruction_similarity(df, "hi", ["text"]) is None
+
+
+def test_rank_rows_returns_none_on_wrong_resource_type():
+    orch = _make_orchestrator(pd.DataFrame())
+    rm = MagicMock()
+    rm.get = MagicMock(return_value=MagicMock())  # not an EmbeddingAdapterResource
+    orch.rm = rm
+    df = pd.DataFrame({"text": ["a", "b"]})
+    assert orch._rank_rows_by_instruction_similarity(df, "hi", ["text"]) is None
+
+
+def test_rank_rows_orders_by_cosine_similarity():
+    # Rows 0 and 2 look like 'a fluffy cat'; row 1 like 'jet engine'.
+    df = pd.DataFrame({"text": [
+        "a small cat with fur",
+        "turbine jet engine combustion",
+        "cat purring softly",
+    ]})
+    instruction = "cat"
+
+    def _fake_predict(inputs):
+        # Real resource returns a DataFrame with an ``embedding`` column.
+        vecs = [[1, 0], [1, 0.1], [0, 1], [0.9, 0.1]]
+        return pd.DataFrame({"embedding": vecs})
+
+    from cadenza.resource.bridges import EmbeddingAdapterResource
+    real = EmbeddingAdapterResource.__new__(EmbeddingAdapterResource)
+    real.predict_batch = _fake_predict
+
+    rm = MagicMock()
+    rm.get = MagicMock(return_value=real)
+    orch = _make_orchestrator(pd.DataFrame())
+    orch.rm = rm
+
+    ranking = orch._rank_rows_by_instruction_similarity(df, instruction, ["text"])
+    assert ranking is not None
+    # Jet-engine row should rank last (lowest similarity to 'cat').
+    assert ranking[-1] == 1
+
+
+def test_rank_rows_returns_none_on_embed_exception():
+    from cadenza.resource.bridges import EmbeddingAdapterResource
+    real = EmbeddingAdapterResource.__new__(EmbeddingAdapterResource)
+
+    def _raise(inputs):
+        raise RuntimeError("embed exploded")
+    real.predict_batch = _raise
+    rm = MagicMock()
+    rm.get = MagicMock(return_value=real)
+    orch = _make_orchestrator(pd.DataFrame())
+    orch.rm = rm
+    df = pd.DataFrame({"text": ["a", "b", "c"]})
+    assert orch._rank_rows_by_instruction_similarity(df, "q", ["text"]) is None
+
+
+def test_rank_rows_returns_none_on_length_mismatch():
+    from cadenza.resource.bridges import EmbeddingAdapterResource
+    real = EmbeddingAdapterResource.__new__(EmbeddingAdapterResource)
+    real.predict_batch = lambda inputs: pd.DataFrame(
+        {"embedding": [[1.0]] * (len(inputs) - 1)}
+    )
+    rm = MagicMock()
+    rm.get = MagicMock(return_value=real)
+    orch = _make_orchestrator(pd.DataFrame())
+    orch.rm = rm
+    df = pd.DataFrame({"text": ["a", "b"]})
+    assert orch._rank_rows_by_instruction_similarity(df, "q", ["text"]) is None
+
+
+# ── T-ORCH-15b: _build_direct_content inline image placement ─────────────────
+
+def _make_pil(color: str = "red"):
+    from PIL import Image
+    return Image.new("RGB", (4, 4), color=color)
+
+
+def test_build_direct_content_pure_text_no_placeholders():
+    from cadenza.orchestrator import _build_direct_content
+    content = _build_direct_content(
+        "Is this good?", {"text": "hello"}, ["text"], framing="claim"
+    )
+    assert isinstance(content, str)
+    assert "Claim: Is this good?" in content
+    assert "text: hello" in content
+
+
+def test_build_direct_content_text_placeholders_substituted():
+    from cadenza.orchestrator import _build_direct_content
+    content = _build_direct_content(
+        "Does '{text}' mention pets?",
+        {"text": "I have a dog"},
+        ["text"],
+        framing="claim",
+    )
+    assert isinstance(content, str)
+    assert "Does 'I have a dog' mention pets?" in content
+
+
+def test_build_direct_content_inline_single_image_placeholder():
+    from cadenza.orchestrator import _build_direct_content
+    from cadenza.adapters.content_types import ImageContent, TextContent
+
+    doc = {"images": _make_pil("blue")}
+    parts = _build_direct_content(
+        "The image depicts shoes. {images}",
+        doc, ["images"], framing="claim",
+    )
+    assert isinstance(parts, list)
+    # Expected: [Text("The image depicts shoes."), Text("[Image: images]"), ImageContent]
+    texts = [p.text for p in parts if isinstance(p, TextContent)]
+    assert any("The image depicts shoes" in t for t in texts)
+    assert any("[Image: images]" in t for t in texts)
+    assert any(isinstance(p, ImageContent) for p in parts)
+
+
+def test_build_direct_content_inline_two_image_placeholders_order():
+    from cadenza.orchestrator import _build_direct_content
+    from cadenza.adapters.content_types import ImageContent, TextContent
+
+    doc = {
+        "left_images": _make_pil("red"),
+        "right_images": _make_pil("green"),
+        "left_name": "sneakers",
+        "right_name": "shirt",
+    }
+    instruction = (
+        "Same color? "
+        "first product is {left_name}, image: {left_images}. "
+        "second product is {right_name}, image: {right_images}"
+    )
+    parts = _build_direct_content(
+        instruction, doc,
+        ["left_name", "left_images", "right_name", "right_images"],
+        framing="claim",
+    )
+    assert isinstance(parts, list)
+    # Expect interleaved structure: text(first product is sneakers, image:),
+    # [Image: left_images], image, text(second product is shirt, image:),
+    # [Image: right_images], image.
+    labels = [p.text for p in parts if isinstance(p, TextContent)]
+    images = [p for p in parts if isinstance(p, ImageContent)]
+    assert len(images) == 2
+    # Label order: left_images appears before right_images
+    label_positions = [i for i, p in enumerate(parts)
+                       if isinstance(p, TextContent) and "[Image:" in p.text]
+    assert len(label_positions) == 2
+    # Image immediately follows its label
+    for pos in label_positions:
+        assert isinstance(parts[pos + 1], ImageContent)
+    # first label is left_images, second is right_images
+    assert "[Image: left_images]" == parts[label_positions[0]].text
+    assert "[Image: right_images]" == parts[label_positions[1]].text
+    # Substituted text fields preserved
+    assert any("sneakers" in t for t in labels)
+    assert any("shirt" in t for t in labels)
+
+
+def test_direct_join_uses_structured_left_right_message():
+    l1 = pd.DataFrame({"val": ["puma-shoe"], "images": ["/tmp/does/not/exist.jpg"]})
+    l2 = pd.DataFrame({"val": ["puma-shirt"], "images": ["/tmp/nope.jpg"]})
+    model = _mock_direct_model(["True"])
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=100))
+
+    orch = _make_orchestrator(pd.DataFrame(), default_lm=model)
+    joined, stats = orch.sem_join(
+        l1, l2, "same brand",
+        left_on_map={"val": "val", "images": "images"},
+        right_on_map={"val": "val", "images": "images"},
+        cadenza_config=cfg,
+    )
+
+    assert stats.get("direct_exec") is True
+    # One True response → one matched pair in the cartesian of 1×1
+    assert len(joined) == 1
+    # Sanity: system prompt mentions LEFT/RIGHT framing
+    call_args = model.generate.call_args[0][0]
+    assert len(call_args) == 1  # one prompt for 1 cartesian pair
+    sys_msg = call_args[0][0]
+    assert "LEFT" in sys_msg.content and "RIGHT" in sys_msg.content
+    user_parts = call_args[0][1].content
+    # The user message body should be a list (structured multimodal parts)
+    assert isinstance(user_parts, list)
+    texts = [p.text for p in user_parts if hasattr(p, "text")]
+    assert any("LEFT RECORD" in t for t in texts)
+    assert any("RIGHT RECORD" in t for t in texts)
+    assert any("JOIN CONDITION" in t for t in texts)
+
+
+def test_direct_join_skipped_when_threshold_low():
+    l1 = pd.DataFrame({"val": ["a", "b"]})
+    l2 = pd.DataFrame({"val": ["c", "d"]})
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=0))
+
+    # sem_filter is the fallback; mock it to return empty so we can detect the route.
+    matched = pd.DataFrame({"left_val": [], "right_val": [], TRACK_ID_COL: []})
+    orch = _make_orchestrator(pd.DataFrame(), default_lm=None)
+    with patch.object(orch, "sem_filter", return_value=(matched, {})) as mock_f, \
+         patch.object(orch, "_direct_join") as mock_dj:
+        orch.sem_join(
+            l1, l2, "match",
+            left_on_map={"val": "val"}, right_on_map={"val": "val"},
+            cadenza_config=cfg,
+        )
+        mock_f.assert_called_once()
+        mock_dj.assert_not_called()
+
+
+def test_build_direct_content_repeated_image_placeholder_each_spliced():
+    from cadenza.orchestrator import _build_direct_content
+    from cadenza.adapters.content_types import ImageContent, TextContent
+
+    doc = {"img": _make_pil("red"), "name": "widget"}
+    instruction = "Look at {img}. Now look at {img} again."
+    parts = _build_direct_content(
+        instruction, doc, ["img", "name"], framing="claim",
+    )
+    assert isinstance(parts, list)
+    # Two ImageContent parts — one per {img} occurrence.
+    assert sum(isinstance(p, ImageContent) for p in parts) == 2
+    # Each image preceded by its [Image: img] label.
+    label_positions = [i for i, p in enumerate(parts)
+                       if isinstance(p, TextContent) and p.text == "[Image: img]"]
+    assert len(label_positions) == 2
+    for pos in label_positions:
+        assert isinstance(parts[pos + 1], ImageContent)
+
+
+def test_build_direct_content_unreferenced_image_appended():
+    from cadenza.orchestrator import _build_direct_content
+    from cadenza.adapters.content_types import ImageContent, TextContent
+
+    doc = {"img": _make_pil("red"), "name": "widget"}
+    # Instruction references only name, not img.
+    parts = _build_direct_content(
+        "Describe {name}", doc, ["name", "img"], framing="claim",
+    )
+    assert isinstance(parts, list)
+    labels = [p.text for p in parts if isinstance(p, TextContent)]
+    assert any("[Image: img]" in t for t in labels)
+    assert sum(isinstance(p, ImageContent) for p in parts) == 1
+    assert any("widget" in t for t in labels)
+
+
 # ── T-ORCH-16: sem_extract ────────────────────────────────────────────────
 
 
@@ -696,3 +974,165 @@ def test_orch_18_topk_no_model_raises():
     orch = _make_orchestrator(pd.DataFrame())
     with pytest.raises(ValueError, match="sem_topk requires"):
         orch.sem_topk("best", df, k=1, cadenza_config=cfg)
+
+
+# ── T-ORCH-19: _resolve_seed_indices ──────────────────────────────────────────
+
+def test_resolve_seed_indices_single_key_match():
+    df = pd.DataFrame({"id": [10, 20, 30], "city": ["A", "B", "C"]})
+    resolved = CadenzaOrchestrator._resolve_seed_indices(
+        df, [{"id": 20}, {"id": 30}]
+    )
+    assert resolved == [1, 2]
+
+
+def test_resolve_seed_indices_multi_key_and_semantics():
+    df = pd.DataFrame({
+        "city": ["A", "A", "B"],
+        "cat": ["x", "y", "x"],
+    })
+    resolved = CadenzaOrchestrator._resolve_seed_indices(
+        df, [{"city": "A", "cat": "y"}]
+    )
+    assert resolved == [1]
+
+
+def test_resolve_seed_indices_no_match_raises():
+    df = pd.DataFrame({"id": [1, 2]})
+    with pytest.raises(ValueError, match="no row matched"):
+        CadenzaOrchestrator._resolve_seed_indices(df, [{"id": 99}])
+
+
+def test_resolve_seed_indices_missing_column_raises():
+    df = pd.DataFrame({"id": [1, 2]})
+    with pytest.raises(ValueError, match="column 'missing' not in df"):
+        CadenzaOrchestrator._resolve_seed_indices(df, [{"missing": 1}])
+
+
+def test_resolve_seed_indices_empty_dict_raises():
+    df = pd.DataFrame({"id": [1, 2]})
+    with pytest.raises(ValueError, match="is empty"):
+        CadenzaOrchestrator._resolve_seed_indices(df, [{}])
+
+
+def test_resolve_seed_indices_non_dict_raises():
+    df = pd.DataFrame({"id": [1, 2]})
+    with pytest.raises(TypeError, match="must be a dict"):
+        CadenzaOrchestrator._resolve_seed_indices(df, [42])  # type: ignore[list-item]
+
+
+def test_resolve_seed_indices_none_and_empty_return_empty():
+    df = pd.DataFrame({"id": [1]})
+    assert CadenzaOrchestrator._resolve_seed_indices(df, None) == []
+    assert CadenzaOrchestrator._resolve_seed_indices(df, []) == []
+
+
+def test_resolve_seed_indices_multi_match_raises():
+    df = pd.DataFrame({"city": ["A", "A", "B"]})
+    with pytest.raises(ValueError, match="2 rows matched"):
+        CadenzaOrchestrator._resolve_seed_indices(df, [{"city": "A"}])
+
+
+# ── T-ORCH-20: seed injection reaches oracle ─────────────────────────────────
+
+def test_seed_examples_injected_into_oracle_sample():
+    """End-to-end: seed rows must appear in the oracle prompt batch.
+
+    Builds a 20-row df, asks for sample_size=5, injects 2 seed rows. A
+    uniform random sample of 5-from-20 hits a given pair with
+    prob ~3.4%; the seeds exist so we don't rely on that luck.
+    """
+    df = pd.DataFrame({
+        "id": list(range(20)),
+        "text": [f"row_{i}" for i in range(20)],
+    })
+    seeds = [{"id": 17}, {"id": 3}]
+
+    # Mock oracle returns "true" for every prompt so that current_positives
+    # trips early_stop_positives and adaptive expansion is skipped.
+    oracle = MagicMock()
+
+    def _fake_generate(prompts):
+        return GenerateResult(
+            outputs=["true"] * len(prompts),
+            usage=Usage(),
+            model="mock-oracle",
+        )
+    oracle.generate.side_effect = _fake_generate
+    oracle.model = "mock-oracle"
+
+    cfg = CadenzaConfig(
+        common=CommonConfig(
+            direct_exec_threshold=0,
+            sample_size=5,
+            oracle_model=oracle,
+            scorer_guided_oracle=False,
+        ),
+    )
+
+    orch = _make_orchestrator(
+        pd.DataFrame({TRACK_ID_COL: [], "id": [], "text": []}),
+    )
+    df_tracked = df.copy()
+    df_tracked[TRACK_ID_COL] = df_tracked.index.tolist()
+    val, gt = orch._synthesize_filter_validation_data(
+        df=df_tracked,
+        instruction="dummy",
+        cols=["id", "text"],
+        config=cfg,
+        seed_examples=seeds,
+    )
+
+    assert val is not None
+    sampled_ids = set(val["id"].tolist())
+    assert 17 in sampled_ids, f"seed id 17 missing from sample: {sampled_ids}"
+    assert 3 in sampled_ids, f"seed id 3 missing from sample: {sampled_ids}"
+    # Sample size is capped at n=5 (seeds displace random picks, not enlarge).
+    assert len(val) == 5
+
+
+def test_seed_examples_oversize_rejected():
+    """More seeds than sample_size → ValueError (no silent truncation)."""
+    df = pd.DataFrame({"id": list(range(10)), "text": ["x"] * 10})
+    seeds = [{"id": i} for i in range(6)]  # 6 seeds vs sample_size=5
+
+    oracle = MagicMock()
+    oracle.generate.return_value = GenerateResult(
+        outputs=["true"], usage=Usage(), model="m",
+    )
+    oracle.model = "m"
+
+    cfg = CadenzaConfig(common=CommonConfig(
+        direct_exec_threshold=0, sample_size=5, oracle_model=oracle,
+        scorer_guided_oracle=False,
+    ))
+    orch = _make_orchestrator(pd.DataFrame({TRACK_ID_COL: [], "id": [], "text": []}))
+    df_tracked = df.copy()
+    df_tracked[TRACK_ID_COL] = df_tracked.index.tolist()
+
+    with pytest.raises(ValueError, match="sample_size=5"):
+        orch._synthesize_filter_validation_data(
+            df=df_tracked, instruction="x", cols=["id"],
+            config=cfg, seed_examples=seeds,
+        )
+
+
+def test_seed_examples_direct_exec_warns(caplog):
+    """direct_exec bypasses BO → seeds ignored → warning emitted."""
+    df = pd.DataFrame({"id": [1, 2, 3], "text": ["a", "b", "c"]})
+    # Pipeline engine result doesn't matter — direct_exec doesn't call it.
+    model = _mock_direct_model(["true", "false", "true"])
+
+    cfg = CadenzaConfig(common=CommonConfig(direct_exec_threshold=1000))
+    orch = _make_orchestrator(pd.DataFrame(), default_lm=model)
+
+    import logging as _logging
+    with caplog.at_level(_logging.WARNING, logger="cadenza.orchestrator"):
+        orch.sem_filter(
+            "keep rows", df, cadenza_config=cfg,
+            seed_examples=[{"id": 1}],
+        )
+    assert any(
+        "direct_exec" in r.getMessage() and "ignored" in r.getMessage()
+        for r in caplog.records
+    ), f"no direct_exec seed warning in logs: {[r.getMessage() for r in caplog.records]}"

@@ -82,6 +82,7 @@ def schema_after(
 
     if op == "JOIN":
         # input_schema is the merged left+right schema computed by build_lineage
+        # (already accounts for engine's pandas merge suffix behavior).
         return list(input_schema)
 
     if op == "REDUCE":
@@ -137,9 +138,43 @@ def build_lineage(
             left_schema = lineage.get(node.left, [])
             right_schema = lineage.get(node.right, [])
             if op == "JOIN":
-                # Merged schema: left columns + non-overlapping right columns
+                # Mirror the engine's pandas merge behavior (engine.py JOIN):
+                # join keys with identical names on both sides collapse to a
+                # single output column; any other name that exists on both
+                # sides gets the configured suffixes (default "_x"/"_y").
+                suffixes = getattr(node, "suffixes", None) or {}
+                if isinstance(suffixes, dict):
+                    left_sfx = suffixes.get("left", "_x")
+                    right_sfx = suffixes.get("right", "_y")
+                else:  # pragma: no cover — defensive
+                    left_sfx, right_sfx = "_x", "_y"
+
+                left_keys = {c.left for c in getattr(node, "on", [])}
+                right_keys = {c.right for c in getattr(node, "on", [])}
+                # Keys collapse when left_on[i] has the same name as right_on[i]
+                collapsed_keys = {
+                    c.left for c in getattr(node, "on", []) if c.left == c.right
+                }
+
                 left_set = set(left_schema)
-                input_schema = left_schema + [c for c in right_schema if c not in left_set]
+                right_set = set(right_schema)
+                overlap = left_set & right_set
+
+                merged: List[str] = []
+                for c in left_schema:
+                    if c in overlap and c not in collapsed_keys:
+                        merged.append(f"{c}{left_sfx}")
+                    else:
+                        merged.append(c)
+                for c in right_schema:
+                    if c in collapsed_keys:
+                        # already represented by left side
+                        continue
+                    if c in overlap:
+                        merged.append(f"{c}{right_sfx}")
+                    else:
+                        merged.append(c)
+                input_schema = merged
             else:
                 # SEMI/ANTI: only left columns flow in
                 input_schema = list(left_schema)
