@@ -187,14 +187,35 @@ class PhysicalPlanCompiler:
             f"Modality: {spec.modality}",
             f"Type: {spec.op_type}",
             f"Description: {spec.description}",
-            "Params (slot → dtype):",
         ]
+
+        # Explicit df column allowlist (bindings only). Without this the
+        # LLM often treats literal param names (e.g. `predicates`,
+        # `question`) as df columns and generates df["predicates"] →
+        # KeyError on verify. Keep this section BEFORE the literal-params
+        # list so the model reads "columns" first.
+        binding_slots = list((spec.bindings or {}).keys())
+        if binding_slots:
+            cols_list = ", ".join(f'"{s}"' for s in binding_slots)
+            lines.append(f"df columns (the ONLY names valid inside df[...]): [{cols_list}]")
+        else:
+            lines.append("df columns: [] (no row-level inputs — operator is purely literal)")
+
+        lines.append("Row-level inputs (bindings) — always safe to read from df:")
         for slot, dtype in (spec.bindings or {}).items():
-            lines.append(f"  {slot}: {dtype} (column ref)")
-        for pname in (spec.const_params or {}):
-            lines.append(f"  {pname}: (literal)")
-        if len(spec.bindings or {}) >= 2:
-            slots = ", ".join(spec.bindings.keys())
+            lines.append(f"  df[{slot!r}] : {dtype}")
+
+        const_names = list((spec.const_params or {}).keys())
+        if const_names:
+            lines.append(
+                "Literal (const) params — scalar config values, NEVER columns. "
+                "DO NOT write df[...] with any of these names:"
+            )
+            for pname in const_names:
+                lines.append(f"  {pname}  (literal — not in df)")
+
+        if len(binding_slots) >= 2:
+            slots = ", ".join(binding_slots)
             lines.append(
                 f"Input type: PAIR — features should capture the RELATIONSHIP "
                 f"between {slots} (e.g. lexical overlap, length ratio, containment, "

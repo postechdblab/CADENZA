@@ -114,6 +114,17 @@ Schema & dtype safety (MUST)
 * Infer which columns you read from via:
   (a) operator data contract and (b) strategy code usage.
 
+Column allowlist (HARD RULE — do not violate)
+* The operator's data contract lists the EXACT set of df columns under
+  "df columns (the ONLY names valid inside df[...])". NEVER access any
+  other column name from `df`.
+* Items listed as "Literal (const) params" are scalar config values, NOT
+  dataframe columns. Writing `df["predicates"]` / `df["question"]` /
+  `df["K"]` etc. when the name is literal is a KeyError at runtime.
+* If you need to reference a literal-param concept as a feature, either
+  ignore it (router signals are row-level proxies, not literal inputs)
+  or derive it from the actual row-level columns (bindings) instead.
+
 ABSOLUTE RULE (Pandas .str)
 - NEVER write: is_str & col.str.startswith(...)
   `.str` accessor is evaluated before masking and can crash on mixed/non-string dtypes.

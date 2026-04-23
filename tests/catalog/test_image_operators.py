@@ -158,6 +158,13 @@ class TestImageEmbedUnit:
 
 class TestImageClsUnit:
     def test_spec_prepare_injects_candidate_labels(self):
+        """_spec_prepare must append a rejection class to positive labels.
+
+        Zero-shot CLIP uses softmax over candidates — without a
+        rejection/negative class, every image is forced into one of
+        the planner's positive labels. The impl auto-derives
+        "other item" unless the planner supplies ``rejection_label``.
+        """
         from cadenza.catalog.operators.image.op_image_cls import _spec_prepare
         img = _make_pil()
         df = pd.DataFrame({"image": [img]})
@@ -165,7 +172,18 @@ class TestImageClsUnit:
 
         out = _spec_prepare(df)
         assert "candidate_labels" in out.columns
-        assert out["candidate_labels"].iloc[0] == ["cat", "dog"]
+        # Positives preserved in order, rejection class appended last.
+        assert out["candidate_labels"].iloc[0] == ["cat", "dog", "other item"]
+
+    def test_spec_prepare_honours_explicit_rejection_label(self):
+        from cadenza.catalog.operators.image.op_image_cls import _spec_prepare
+        img = _make_pil()
+        df = pd.DataFrame({"image": [img]})
+        df["labels"] = [["shirt", "pants"]] * len(df)
+        df["rejection_label"] = ["other clothing"] * len(df)
+
+        out = _spec_prepare(df)
+        assert out["candidate_labels"].iloc[0] == ["shirt", "pants", "other clothing"]
 
     def test_spec_post_extracts_top_label(self):
         from cadenza.catalog.operators.image.op_image_cls import _spec_post

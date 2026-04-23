@@ -42,6 +42,15 @@ class GlinerNerOutput(DictCompatibleModel):
     )
 
 
+# ``from __future__ import annotations`` defers evaluation of List[...]
+# annotations, so Pydantic v2 treats them as forward refs and refuses
+# to validate until ``model_rebuild()`` is called. Calling it at import
+# time fixes the "is not fully defined" error that otherwise shows up
+# the first time a caller does ``GlinerNerInput(**r)``.
+GlinerNerInput.model_rebuild()
+GlinerNerOutput.model_rebuild()
+
+
 class GlinerNerResource(BaseResource[GlinerNerInput, GlinerNerOutput]):
     task_spec = TokenClassification.NER.gliner
 

@@ -97,11 +97,20 @@ class SigLIPImageTextSimilarityResource(
             for start in range(0, len(idxs), sub_batch):
                 chunk_idxs = idxs[start : start + sub_batch]
                 images = [self._load_image(inputs[i].image) for i in chunk_idxs]
+                # SigLIP's text encoder has a hard 64-token context.
+                # Raw LLM-generated callers (e.g. AFlow workflows) do not
+                # truncate long descriptions before passing them in, which
+                # blows up inside the tokenizer with
+                # ``ValueError: Sequence length must be less than
+                # max_position_embeddings``. Truncate at the processor so
+                # the tool stays robust regardless of caller.
                 processed = processor(
                     text=[query],
                     images=images,
                     return_tensors="pt",
                     padding="max_length",
+                    truncation=True,
+                    max_length=64,
                 ).to(device)
                 with torch.no_grad():
                     result = model(**processed)

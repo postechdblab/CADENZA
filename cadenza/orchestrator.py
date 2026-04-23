@@ -193,175 +193,6 @@ class CadenzaOrchestrator:
         input_size = len(df) * len(df_2) if df_2 is not None else len(df)
         return input_size > threshold
 
-    def _rank_rows_by_instruction_similarity(
-        self,
-        df: pd.DataFrame,
-        instruction: str,
-        cols: List[str],
-    ) -> Optional[List[Any]]:
-        """Order rows by similarity between the filter instruction and each row.
-
-        Dispatches on modality:
-          * Image column detected in ``cols`` → SigLIP image-text similarity
-            (image pixels are the signal, not the filename). This is the
-            right ranker for visual predicates like "sports shoes that are
-            yellow and silver".
-          * Otherwise → text embedding cosine on the row serialised with
-            :func:`_format_row_text`.
-
-        Returns a list of dataframe index labels, best-match first, or
-        ``None`` when no suitable ranker resource is available. Plan-
-        independent: the ranking uses only the original instruction +
-        row modality, so BO plan comparisons stay fair.
-        """
-        if self.rm is None:
-            logger.info("[scorer] skipped: no resource manager on orchestrator")
-            return None
-
-        import numpy as np
-
-        # Detect image columns via dtype + sample values. Same heuristic as
-        # _detect_modalities in the planner prompt — a column carries the
-        # image modality when the pandas dtype advertises 'image' (e.g.
-        # LOTUS ImageArray) OR every non-null sample resolves to an
-        # existing file path, PIL.Image instance, or data URL.
-        image_cols: List[str] = []
-        for c in cols:
-            if c not in df.columns:
-                continue
-            dtype_name = str(df[c].dtype).lower()
-            if "image" in dtype_name:
-                image_cols.append(c)
-                continue
-            sample = df[c].dropna()
-            if sample.empty:
-                continue
-            n_check = min(len(sample), 5)
-            hits = 0
-            for v in sample.head(n_check):
-                if hasattr(v, "save") and hasattr(v, "size"):  # PIL.Image
-                    hits += 1
-                elif isinstance(v, str) and (
-                    v.startswith(("http://", "https://", "data:image"))
-                    or (len(v) < 4096 and _is_image_path(v))
-                ):
-                    hits += 1
-            if hits == n_check:
-                image_cols.append(c)
-
-        if image_cols:
-            primary = image_cols[0]
-            try:
-                from cadenza.resource.tasks import ImageTextSimilarity
-                try:
-                    resource = self.rm.get(ImageTextSimilarity.default)
-                except Exception as e:
-                    logger.info(
-                        "[scorer] image-text rank skipped: rm.get(ImageTextSimilarity) failed (%s)",
-                        e,
-                    )
-                    return None
-                inputs = [
-                    {"image": img, "query": instruction}
-                    for img in df[primary].tolist()
-                ]
-                outputs = resource.predict_batch(inputs)
-                if len(outputs) != len(inputs):
-                    logger.info(
-                        "[scorer] image-text rank skipped: got %d outputs for %d inputs",
-                        len(outputs), len(inputs),
-                    )
-                    return None
-                scores = np.asarray(outputs["score"].tolist(), dtype=float)
-                order = np.argsort(-scores)
-                idx_labels = list(df.index)
-                logger.info(
-                    "[scorer] image-text rank: using column %r with SigLIP "
-                    "(n=%d rows)", primary, len(scores),
-                )
-                return [idx_labels[i] for i in order]
-            except Exception as e:
-                import traceback
-                logger.info(
-                    "[scorer] image-text rank raised %s: %s\n%s",
-                    type(e).__name__, e, traceback.format_exc(),
-                )
-                # Fall through to text-embedding path — might still give a
-                # weak signal via filenames / captions in other columns.
-
-        # Text embedding fallback (and default for non-image workloads).
-        try:
-            from cadenza.resource.bridges import EmbeddingAdapterResource
-            from cadenza.resource.tasks import TextEmbedding
-        except ImportError as e:
-            logger.info("[scorer] skipped: embedding imports failed (%s)", e)
-            return None
-        try:
-            resource = self.rm.get(TextEmbedding.default)
-        except Exception as e:
-            logger.info(
-                "[scorer] skipped: rm.get(TextEmbedding.default) failed (%s)", e,
-            )
-            return None
-        if not isinstance(resource, EmbeddingAdapterResource):
-            logger.info(
-                "[scorer] skipped: TextEmbedding resource is %s, not EmbeddingAdapterResource",
-                type(resource).__name__,
-            )
-            return None
-
-        try:
-            row_texts: List[str] = []
-            text_cols = [c for c in cols if c not in image_cols]
-            if not text_cols:
-                # Only image columns and image-text rank failed above.
-                logger.info(
-                    "[scorer] skipped: only image columns in cols and image-text rank unavailable"
-                )
-                return None
-            for _, row in df[text_cols].iterrows():
-                doc = row.to_dict()
-                row_texts.append(_format_row_text(doc)[:1000])
-            if not row_texts:
-                logger.info("[scorer] skipped: no row texts to embed")
-                return None
-
-            inputs = [{"text": str(t)} for t in [instruction] + row_texts]
-            outputs = resource.predict_batch(inputs)
-            if len(outputs) != len(inputs):
-                logger.info(
-                    "[scorer] skipped: embedding batch returned %d outputs for %d inputs",
-                    len(outputs), len(inputs),
-                )
-                return None
-            emb_series = outputs["embedding"]
-            instr_vec = np.asarray(emb_series.iloc[0], dtype=float)
-            row_vecs = np.asarray(list(emb_series.iloc[1:]), dtype=float)
-            if instr_vec.size == 0 or row_vecs.size == 0:
-                logger.info(
-                    "[scorer] skipped: empty embedding vectors (instr=%d, rows=%d)",
-                    instr_vec.size, row_vecs.size,
-                )
-                return None
-            denom = (
-                np.linalg.norm(row_vecs, axis=1) * np.linalg.norm(instr_vec) + 1e-12
-            )
-            sims = row_vecs @ instr_vec / denom
-            order = np.argsort(-sims)
-            idx_labels = list(df.index)
-            logger.info(
-                "[scorer] text embedding rank: using cols %s (n=%d rows)",
-                text_cols, len(sims),
-            )
-            return [idx_labels[i] for i in order]
-        except Exception as e:
-            import traceback
-            logger.info(
-                "[scorer] skipped: embedding batch raised %s: %s\n%s",
-                type(e).__name__, e, traceback.format_exc(),
-            )
-            return None
-
     def _should_use_direct_exec(
         self,
         df: pd.DataFrame,
@@ -504,16 +335,17 @@ class CadenzaOrchestrator:
         df: pd.DataFrame,
         cols: Optional[List[str]] = None,
         cadenza_config: Optional[CadenzaConfig] = None,
-        seed_examples: Optional[List[Dict[str, Any]]] = None,
+        seed_examples: Optional[pd.DataFrame] = None,
     ) -> Tuple[pd.DataFrame, dict]:
         """Semantically filter rows of df that satisfy instruction.
 
         Args:
-            seed_examples: Optional list of dicts that each identify a row
-                in ``df`` via plain scalar columns (e.g. IDs or paths).
-                Matched rows are guaranteed to appear in the oracle
-                validation sample; the oracle still assigns the label.
-                Primary use: sparse-positive workloads where random
+            seed_examples: Optional DataFrame of rows that must be
+                included in the oracle validation sample. Rows are
+                identified by DataFrame index; ``seed_examples.index``
+                must be a subset of ``df.index``. Oracle still assigns
+                the label — seeds only guarantee *presence*, they do
+                not override the oracle's verdict. Use when random
                 sampling rarely hits positives and BO loses F1 signal.
 
         Returns:
@@ -529,7 +361,7 @@ class CadenzaOrchestrator:
 
         # Direct execution path: bypass optimization for small inputs
         if self._should_use_direct_exec(df, config):
-            if seed_examples:
+            if seed_examples is not None and len(seed_examples) > 0:
                 logger.warning(
                     "[Orchestrator] sem_filter received %d seed_examples "
                     "but is taking the direct_exec path — seeds are only "
@@ -799,8 +631,19 @@ class CadenzaOrchestrator:
         left_on_map: Dict[str, str],
         right_on_map: Dict[str, str],
         cadenza_config: Optional[CadenzaConfig] = None,
+        seed_examples: Optional[Tuple[pd.DataFrame, pd.DataFrame]] = None,
     ) -> Tuple[pd.DataFrame, dict]:
         """Semantically join l1 and l2 on rows where instruction holds.
+
+        Args:
+            seed_examples: Optional ``(left_seed_df, right_seed_df)``
+                row-aligned pair of DataFrames. ``left_seed_df.index[i]``
+                must be a value in ``l1.index`` (same for right/l2);
+                pair ``i`` consists of those two rows. Each pair is
+                injected into the inner sem_filter's oracle validation
+                sample over the cartesian of l1×l2. Oracle still
+                assigns the label. Use for sparse-positive joins where
+                random pair sampling rarely hits true matches.
 
         left_on_map  : {original_col: projected_col} for l1
         right_on_map : {original_col: projected_col} for l2
@@ -877,8 +720,14 @@ class CadenzaOrchestrator:
 
         col_desc = " and ".join(semantic_cols)
 
-        # Fast path: small enough for direct_exec → build a structured
-        # LEFT / RIGHT multimodal message that cleanly separates the two
+        # Resolve user-supplied join seeds into cartesian-row seeds.
+        # Each (left_seed_df, right_seed_df) pair gets mapped to the
+        # unique cartesian row with (_left_id == left.index[i] AND
+        # _right_id == right.index[i]).
+        inner_seed_examples = self._resolve_join_seed_pairs_df(
+            seed_examples, l1_full, l2_full, cartesian_df,
+        )
+
         # records. This is much more accurate than splicing values into a
         # single blob, especially for multi-image pairs where the LLM needs
         # to align each image with the correct side of the join.
@@ -915,6 +764,7 @@ class CadenzaOrchestrator:
                 instruction=filter_instruction,
                 df=cartesian_semantic,
                 cols=semantic_cols,
+                seed_examples=inner_seed_examples,
                 cadenza_config=config,
             )
 
@@ -1929,7 +1779,18 @@ class CadenzaOrchestrator:
         # _run_pipeline is called with df already projected to processing_cols
         # plus TRACK_ID_COL (system column).
         user_cols = list(table_schemas.get(_INPUT_TABLE, []))
-        if operation_type == "map":
+        # ``sem_extract`` is dispatched with ``operation_type='extract_<field>'``;
+        # it must be treated identically to ``map`` for baseline backends
+        # because both produce a new scalar column and hand it back to the
+        # orchestrator via ``_INTERNAL_MAP_COL``. Without this, AFlow
+        # projection at ``out[self.out_cols]`` silently drops the
+        # workflow-generated column, and downstream rename/merge sees all
+        # None in the aggregated ``final_df``.
+        is_generative = (
+            operation_type == "map"
+            or (operation_type or "").startswith("extract")
+        )
+        if is_generative:
             input_cols = user_cols
             output_cols = user_cols + [_INTERNAL_MAP_COL]
         else:
@@ -2023,55 +1884,72 @@ class CadenzaOrchestrator:
 
     # ── Oracle validation synthesis ───────────────────────────────────────────
 
-    @staticmethod
-    def _resolve_seed_indices(
-        df: pd.DataFrame,
-        seed_examples: Optional[List[Dict[str, Any]]],
-    ) -> List[Any]:
-        """Resolve user-supplied seed dicts to row indices in ``df``.
+    def _resolve_join_seed_pairs_df(
+        self,
+        seed_examples: Optional[Tuple[pd.DataFrame, pd.DataFrame]],
+        l1: pd.DataFrame,
+        l2: pd.DataFrame,
+        cartesian_df: pd.DataFrame,
+    ) -> Optional[pd.DataFrame]:
+        """Translate (left_seed_df, right_seed_df) → cartesian seed DataFrame.
 
-        Each seed is a dict of {col: value} pairs. All pairs must match a
-        row (AND semantics). Matching uses plain equality — ExtensionArray
-        columns (e.g. ImageArray) should not be used as match keys; use
-        ID / path columns instead.
+        ``seed_examples`` is a row-aligned pair of DataFrames whose
+        indices must live in ``l1.index`` / ``l2.index`` respectively.
+        For pair ``i`` we locate the unique cartesian row with
+        ``_left_id == left_seed.index[i]`` AND
+        ``_right_id == right_seed.index[i]`` and return those
+        cartesian rows as a DataFrame — consumable by
+        :meth:`sem_filter`'s ``seed_examples`` in the same shape as the
+        cartesian_df it operates on.
+
+        Returns ``None`` when no seeds are supplied so the downstream
+        sem_filter can skip seed plumbing in the common case.
         """
-        if not seed_examples:
-            return []
-        resolved: List[Any] = []
-        for i, seed in enumerate(seed_examples):
-            if not isinstance(seed, dict):
-                raise TypeError(
-                    f"seed_examples[{i}] must be a dict, got "
-                    f"{type(seed).__name__}"
-                )
-            if not seed:
-                raise ValueError(f"seed_examples[{i}] is empty")
-            mask = pd.Series(True, index=df.index)
-            for k, v in seed.items():
-                if k not in df.columns:
-                    raise ValueError(
-                        f"seed_examples[{i}]: column '{k}' not in df"
-                    )
-                try:
-                    mask &= (df[k] == v)
-                except Exception as e:
-                    raise ValueError(
-                        f"seed_examples[{i}]: equality on column '{k}' "
-                        f"failed (use plain scalar columns like IDs / "
-                        f"paths, not ExtensionArray columns): {e}"
-                    ) from e
-            hits = df.index[mask].tolist()
+        if seed_examples is None:
+            return None
+        if not isinstance(seed_examples, tuple) or len(seed_examples) != 2:
+            raise TypeError(
+                "sem_join seed_examples must be a (left_seed_df, "
+                "right_seed_df) tuple"
+            )
+        left_seed_df, right_seed_df = seed_examples
+        if len(left_seed_df) != len(right_seed_df):
+            raise ValueError(
+                f"sem_join seed_examples row mismatch: left has "
+                f"{len(left_seed_df)} rows, right has {len(right_seed_df)}"
+            )
+        if len(left_seed_df) == 0:
+            return None
+
+        missing_left = left_seed_df.index.difference(l1.index)
+        if len(missing_left) > 0:
+            raise ValueError(
+                f"left_seed_df contains {len(missing_left)} indices not "
+                f"in l1: {list(missing_left)[:5]}..."
+            )
+        missing_right = right_seed_df.index.difference(l2.index)
+        if len(missing_right) > 0:
+            raise ValueError(
+                f"right_seed_df contains {len(missing_right)} indices not "
+                f"in l2: {list(missing_right)[:5]}..."
+            )
+
+        cart_indices: List[Any] = []
+        for i, (li, ri) in enumerate(
+            zip(left_seed_df.index, right_seed_df.index)
+        ):
+            mask = (
+                (cartesian_df["_left_id"] == li)
+                & (cartesian_df["_right_id"] == ri)
+            )
+            hits = cartesian_df.index[mask].tolist()
             if not hits:
                 raise ValueError(
-                    f"seed_examples[{i}]: no row matched {seed}"
+                    f"sem_join seed pair [{i}]: no cartesian row for "
+                    f"(_left_id={li}, _right_id={ri})"
                 )
-            if len(hits) > 1:
-                raise ValueError(
-                    f"seed_examples[{i}]: {len(hits)} rows matched "
-                    f"{seed} — add more keys so one row matches uniquely"
-                )
-            resolved.append(hits[0])
-        return resolved
+            cart_indices.append(hits[0])
+        return cartesian_df.loc[cart_indices].copy()
 
     def _synthesize_filter_validation_data(
         self,
@@ -2079,7 +1957,7 @@ class CadenzaOrchestrator:
         instruction: str,
         cols: List[str],
         config: CadenzaConfig,
-        seed_examples: Optional[List[Dict[str, Any]]] = None,
+        seed_examples: Optional[pd.DataFrame] = None,
     ) -> Tuple[Optional[pd.DataFrame], Optional[pd.DataFrame]]:
         # Coarse baseline never reads validation/ground_truth data, so calling
         # the oracle here is pure cost waste (and pollutes the metric with
@@ -2145,19 +2023,9 @@ class CadenzaOrchestrator:
                 logger.warning("[Oracle] DEBUG force-positive parse failed: %s", e)
                 forced_positive_indices = []
 
-        # Oracle sampling strategy (lazy / chunk-scored):
-        #   1. Initial sample is UNIFORM RANDOM — zero embedding cost,
-        #      representative of workload distribution. For dense-positive
-        #      workloads (base rate ≳ 5%) this already hits the
-        #      target_positives threshold in the adaptive loop below
-        #      without any SigLIP / embedding work.
-        #   2. If after labeling the random sample we still need more
-        #      positives, only THEN we pay embedding cost, and only on a
-        #      SUBSET (one chunk at a time) of the remaining pool, not the
-        #      full workload. This is the key cost control: rare-positive
-        #      workloads still get a scorer-ranked boost, but dense ones
-        #      never trigger it and embedding cost is bounded by the
-        #      expansion budget, not workload size.
+        # Oracle sampling: single uniform-random draw of n rows. Caller-
+        # supplied ``seed_examples`` are injected below to guarantee
+        # presence of specific rows; oracle labels everything.
         sample_indices = rng.sample(all_indices, n)
         logger.info("[Oracle] Initial sample: uniform random (n=%d).", n)
         # DEBUG: union forced positive indices into the sample, trimming
@@ -2173,22 +2041,26 @@ class CadenzaOrchestrator:
                     len(missing),
                 )
 
-        # Inject user-supplied seed examples into the sample. Seeds are
-        # resolved against df via dict-key equality on plain scalar
-        # columns (IDs, paths). Oracle still labels them — seeds only
+        # Inject user-supplied seed examples: rows from ``seed_examples``
+        # (a DataFrame whose index must be a subset of ``df.index``) are
+        # prepended into ``sample_indices``, then random picks are trimmed
+        # to keep total size == n. Oracle still labels them — seeds only
         # guarantee presence in the validation sample, not the label.
-        seed_resolved_indices = self._resolve_seed_indices(df, seed_examples)
-        if seed_resolved_indices:
-            # Reject seed lists that would crowd out every random pick —
-            # the sample needs negatives from the workload distribution
-            # so BO can distinguish cascade regimes.
-            if len(seed_resolved_indices) > n:
+        if seed_examples is not None and len(seed_examples) > 0:
+            missing_from_df = seed_examples.index.difference(df.index)
+            if len(missing_from_df) > 0:
                 raise ValueError(
-                    f"seed_examples has {len(seed_resolved_indices)} "
-                    f"rows but sample_size={n} — reduce seeds or raise "
+                    f"seed_examples contains {len(missing_from_df)} "
+                    f"indices not present in df: {list(missing_from_df)[:5]}..."
+                )
+            seed_indices = list(seed_examples.index)
+            if len(seed_indices) > n:
+                raise ValueError(
+                    f"seed_examples has {len(seed_indices)} rows but "
+                    f"sample_size={n} — reduce seeds or raise "
                     f"common.sample_size so random picks still fit"
                 )
-            missing = [i for i in seed_resolved_indices if i not in set(sample_indices)]
+            missing = [i for i in seed_indices if i not in set(sample_indices)]
             if missing:
                 sample_indices = missing + sample_indices[: max(0, n - len(missing))]
                 sample_indices = sample_indices[:n]
@@ -2198,12 +2070,10 @@ class CadenzaOrchestrator:
                 )
 
         used_indices = set(sample_indices)
+        # Replacement pool for rows where the oracle returns None
+        # (e.g. safety refusal). Shuffled so replacements are uniform
+        # random from whatever hasn't been sampled yet.
         remaining_pool = [i for i in all_indices if i not in used_indices]
-        # Expansion pool starts in unbiased random order; the adaptive
-        # loop below will score chunks (not the whole pool) with SigLIP
-        # only if the initial random sample hit fewer positives than the
-        # target. This avoids paying O(N) embedding cost on workloads
-        # where random sampling already suffices.
         rng.shuffle(remaining_pool)
 
         sample_df = df.loc[sample_indices].copy()
@@ -2250,134 +2120,6 @@ class CadenzaOrchestrator:
                     logger.info(
                         "[Oracle] DEBUG: overrode %d oracle answers to True (forced positives).",
                         forced_overridden,
-                    )
-
-            # Adaptive expansion: iteratively label scorer-ranked rows
-            # until the sample holds at least ``target_positives`` positives
-            # OR the total oracle-labelled row count hits ``max_samples``.
-            # Rare-positive workloads (e.g. sf=5000 Q2 ~0.1% base rate)
-            # otherwise give BO only 0–1 positives in a 50-sample, which
-            # collapses F1 resolution to {0, 0.5, 1.0} and BO cannot
-            # discriminate threshold regions. The cap guards against
-            # workloads where positives are genuinely scarce or non-
-            # existent — we cannot conjure positives that don't exist,
-            # so spending an unbounded budget is wasted cost.
-            target_positives = max(
-                1, int(getattr(config.common, "oracle_target_positives", 5))
-            )
-            max_samples = max(
-                n, int(getattr(config.common, "oracle_max_samples", 150))
-            )
-            early_stop_positives = max(
-                1, int(getattr(config.common, "oracle_early_stop_positives", 3))
-            )
-            retry_max = max(
-                0, int(getattr(config.common, "oracle_retry_max_attempts", 2))
-            )
-            retry_pool_size = max(
-                1, int(getattr(config.common, "oracle_retry_pool_size", 500))
-            )
-            retry_label_budget = max(
-                1, int(getattr(config.common, "oracle_retry_label_budget", 50))
-            )
-            current_positives = sum(answers)
-            use_scorer = getattr(config.common, "scorer_guided_oracle", True)
-            # Fixed-retry expansion: up to ``retry_max`` big-shot rounds.
-            # Each round:
-            #   1. Take ``retry_pool_size`` random rows from the still-
-            #      unlabeled pool.
-            #   2. SigLIP-rank them.
-            #   3. Send the top ``retry_label_budget`` to the oracle.
-            # Already-labeled rows are never re-scored or re-labelled.
-            # Stops early when ``target_positives`` or ``max_samples`` is
-            # reached.
-            if current_positives >= early_stop_positives:
-                logger.info(
-                    "[Oracle] Early-stop: initial random sample has %d "
-                    "positive(s) >= threshold %d — skipping expansion.",
-                    current_positives, early_stop_positives,
-                )
-            elif (
-                current_positives < target_positives
-                and len(sample_df) < max_samples
-                and remaining_pool
-            ):
-                logger.info(
-                    "[Oracle] Fixed-retry expansion: %d positive(s) in "
-                    "initial sample of %d, target=%d, retries≤%d, "
-                    "pool=%d, labels/retry=%d, budget cap=%d.",
-                    current_positives, len(sample_df), target_positives,
-                    retry_max, retry_pool_size, retry_label_budget,
-                    max_samples,
-                )
-                pool_cursor = 0
-                total_drawn = 0
-                for attempt in range(retry_max):
-                    if (
-                        current_positives >= target_positives
-                        or len(sample_df) >= max_samples
-                        or pool_cursor >= len(remaining_pool)
-                    ):
-                        break
-                    room = max_samples - len(sample_df)
-                    # Candidate pool for scoring (random slice; pool is
-                    # already shuffled so this is an unbiased subsample).
-                    pool_take = min(
-                        retry_pool_size, len(remaining_pool) - pool_cursor,
-                    )
-                    candidates = remaining_pool[pool_cursor : pool_cursor + pool_take]
-                    pool_cursor += len(candidates)
-                    if not candidates:
-                        break
-
-                    # Rank candidates with SigLIP (if available); else keep
-                    # them in random order.
-                    scored_order = candidates
-                    if use_scorer:
-                        cand_df = df.loc[candidates]
-                        ranking = self._rank_rows_by_instruction_similarity(
-                            cand_df, clean_instruction, cols,
-                        )
-                        if ranking is not None and len(ranking) == len(candidates):
-                            scored_order = list(ranking)
-
-                    # Take top-K for oracle labelling. Budget-cap aware.
-                    k = min(retry_label_budget, room)
-                    if k <= 0:
-                        break
-                    labels_idxs = scored_order[:k]
-                    total_drawn += len(labels_idxs)
-
-                    batch_df = df.loc[labels_idxs].copy()
-                    batch_docs = _df_to_docs(batch_df, cols)
-                    batch_prompts = [_make_prompt(d) for d in batch_docs]
-                    try:
-                        batch_ans = _robust_oracle_generate(oracle, batch_prompts)
-                    except Exception:
-                        batch_ans = [None] * len(batch_prompts)
-                    batch_bool = [bool(a) if a is not None else False for a in batch_ans]
-                    sample_df = pd.concat([sample_df, batch_df], ignore_index=False)
-                    answers.extend(batch_bool)
-                    current_positives = sum(answers)
-                    logger.info(
-                        "[Oracle] Retry %d/%d: +%d labels (total=%d), "
-                        "positives=%d/%d.",
-                        attempt + 1, retry_max, len(labels_idxs),
-                        len(sample_df), current_positives, target_positives,
-                    )
-
-                if current_positives >= target_positives:
-                    logger.info(
-                        "[Oracle] Fixed-retry expansion: target met "
-                        "(positives=%d) after %d extra rows (total=%d).",
-                        current_positives, total_drawn, len(sample_df),
-                    )
-                else:
-                    logger.info(
-                        "[Oracle] Fixed-retry expansion: exhausted retries — "
-                        "positives=%d/%d after %d extra rows (total=%d).",
-                        current_positives, target_positives,
-                        total_drawn, len(sample_df),
                     )
 
             filtered_df = sample_df[[TRACK_ID_COL] + cols][answers].copy()
@@ -2450,14 +2192,14 @@ class CadenzaOrchestrator:
         used = len(header)
 
         for doc in pos_docs:
-            blk = f"- Row: {doc}\n  -> Decision: PASS (True)\n\n"
+            blk = f"- Row: {_doc_to_text(doc)}\n  -> Decision: PASS (True)\n\n"
             if used + len(blk) > max_chars:
                 break
             examples += blk
             used += len(blk)
 
         for doc in neg_docs:
-            blk = f"- Row: {doc}\n  -> Decision: DROP (False)\n\n"
+            blk = f"- Row: {_doc_to_text(doc)}\n  -> Decision: DROP (False)\n\n"
             if used + len(blk) > max_chars:
                 break
             examples += blk
@@ -2493,7 +2235,7 @@ class CadenzaOrchestrator:
         used = len(header) + len(examples)
 
         for doc, ans in zip(docs, answers):
-            blk = f"- Input: {doc}\n  -> Output: {ans}\n\n"
+            blk = f"- Input: {_doc_to_text(doc)}\n  -> Output: {ans}\n\n"
             if used + len(blk) > max_chars:
                 break
             examples += blk
@@ -2724,6 +2466,33 @@ def _format_row_text(doc: Dict) -> str:
     return "\n".join(f"{k}: {v}" for k, v in doc.items())
 
 
+def _doc_to_text(doc: Dict) -> str:
+    """Serialize a few-shot row dict to readable text.
+
+    Media values (PIL.Image, bytes, image/audio URLs and paths) are
+    stringified as ``<image>`` / ``<audio>`` placeholders rather than
+    the useless Python repr. Used by :meth:`_construct_fewshot_filter_prompt`
+    / :meth:`_construct_fewshot_map_prompt` — the enriched instruction
+    that flows into downstream plan operators is a plain string, so
+    raw PIL objects would otherwise leak as ``<PIL.Image.Image ...>``
+    garbage.
+    """
+    parts: List[str] = []
+    for key, value in doc.items():
+        declared = _looks_like_media_path(value)
+        if declared is not None:
+            parts.append(f"'{key}': <{declared}>")
+            continue
+        if _is_pil_image(value):
+            parts.append(f"'{key}': <image>")
+            continue
+        if isinstance(value, (bytes, bytearray)):
+            parts.append(f"'{key}': <binary {len(value)}B>")
+            continue
+        parts.append(f"'{key}': {value!r}")
+    return "{" + ", ".join(parts) + "}"
+
+
 def _is_permanent_oracle_error(e: Exception) -> bool:
     """Heuristic for errors that won't succeed on retry.
 
@@ -2812,58 +2581,6 @@ def _robust_oracle_generate(
             answers[start + i] = ans
 
     return answers
-
-
-def _stratified_from_ranking(
-    ranking: List[Any], n: int, rng: Any,
-) -> List[Any]:
-    """Pick ``n`` items from a similarity-ranked list in three strata.
-
-    ``ranking`` is ordered best-first. We draw roughly n/2 from the top
-    third (high similarity → likely positives), n/4 from the middle
-    third (borderline), and n/4 from the bottom third (clear
-    negatives). This keeps the oracle sample informative in both
-    directions while still biasing toward rows worth checking. Within
-    each stratum we draw uniformly at random via ``rng`` so two
-    different BO rounds using the same scorer + seed get the same
-    sample (determinism).
-    """
-    if n <= 0 or not ranking:
-        return []
-    if n >= len(ranking):
-        return list(ranking)
-    total = len(ranking)
-    split1 = total // 3
-    split2 = 2 * total // 3
-    top = ranking[:max(split1, 1)]
-    mid = ranking[split1:max(split2, split1 + 1)] or top
-    bot = ranking[split2:] or mid
-
-    n_top = n // 2
-    n_mid = n // 4
-    n_bot = n - n_top - n_mid  # remaining — at least floor(n/4)
-
-    def _pick(pool: List[Any], k: int) -> List[Any]:
-        if k <= 0 or not pool:
-            return []
-        return rng.sample(pool, min(k, len(pool)))
-
-    picked = _pick(top, n_top) + _pick(mid, n_mid) + _pick(bot, n_bot)
-    # Deduplicate while preserving order (strata can overlap when a
-    # total-size < 3·stratum ratio falls through the or-fallbacks).
-    seen: set = set()
-    uniq: List[Any] = []
-    for x in picked:
-        if x in seen:
-            continue
-        seen.add(x)
-        uniq.append(x)
-    # Top up if dedup shrank us below n.
-    if len(uniq) < n:
-        leftover = [x for x in ranking if x not in seen]
-        rng.shuffle(leftover)
-        uniq.extend(leftover[: n - len(uniq)])
-    return uniq[:n]
 
 
 def _parse_filter_answer(output: str) -> bool:

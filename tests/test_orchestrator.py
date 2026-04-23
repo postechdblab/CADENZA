@@ -435,110 +435,6 @@ def test_orch_15_direct_map_not_triggered_above_threshold():
     model.generate.assert_not_called()
 
 
-# ── T-ORCH-15a: _stratified_from_ranking ────────────────────────────────────
-
-def test_stratified_from_ranking_draws_from_three_strata():
-    from cadenza.orchestrator import _stratified_from_ranking
-    import random
-    ranking = list(range(30))  # 0..29, best first
-    picked = _stratified_from_ranking(ranking, n=8, rng=random.Random(0))
-    assert len(picked) == 8
-    assert len(set(picked)) == 8  # no duplicates
-    # At least one pick from the top third (0..9) and one from bottom (20..29).
-    assert any(x < 10 for x in picked), "expected at least one top-stratum pick"
-    assert any(x >= 20 for x in picked), "expected at least one bottom-stratum pick"
-
-
-def test_stratified_from_ranking_returns_all_when_n_exceeds_len():
-    from cadenza.orchestrator import _stratified_from_ranking
-    import random
-    picked = _stratified_from_ranking([1, 2, 3], n=10, rng=random.Random(0))
-    assert sorted(picked) == [1, 2, 3]
-
-
-def test_stratified_from_ranking_empty_inputs():
-    from cadenza.orchestrator import _stratified_from_ranking
-    import random
-    assert _stratified_from_ranking([], n=5, rng=random.Random(0)) == []
-    assert _stratified_from_ranking([1, 2, 3], n=0, rng=random.Random(0)) == []
-
-
-# ── T-ORCH-15c: _rank_rows_by_instruction_similarity ─────────────────────────
-
-def test_rank_rows_returns_none_when_no_rm():
-    orch = _make_orchestrator(pd.DataFrame())
-    orch.rm = None
-    df = pd.DataFrame({"text": ["a", "b", "c"]})
-    assert orch._rank_rows_by_instruction_similarity(df, "hi", ["text"]) is None
-
-
-def test_rank_rows_returns_none_on_wrong_resource_type():
-    orch = _make_orchestrator(pd.DataFrame())
-    rm = MagicMock()
-    rm.get = MagicMock(return_value=MagicMock())  # not an EmbeddingAdapterResource
-    orch.rm = rm
-    df = pd.DataFrame({"text": ["a", "b"]})
-    assert orch._rank_rows_by_instruction_similarity(df, "hi", ["text"]) is None
-
-
-def test_rank_rows_orders_by_cosine_similarity():
-    # Rows 0 and 2 look like 'a fluffy cat'; row 1 like 'jet engine'.
-    df = pd.DataFrame({"text": [
-        "a small cat with fur",
-        "turbine jet engine combustion",
-        "cat purring softly",
-    ]})
-    instruction = "cat"
-
-    def _fake_predict(inputs):
-        # Real resource returns a DataFrame with an ``embedding`` column.
-        vecs = [[1, 0], [1, 0.1], [0, 1], [0.9, 0.1]]
-        return pd.DataFrame({"embedding": vecs})
-
-    from cadenza.resource.bridges import EmbeddingAdapterResource
-    real = EmbeddingAdapterResource.__new__(EmbeddingAdapterResource)
-    real.predict_batch = _fake_predict
-
-    rm = MagicMock()
-    rm.get = MagicMock(return_value=real)
-    orch = _make_orchestrator(pd.DataFrame())
-    orch.rm = rm
-
-    ranking = orch._rank_rows_by_instruction_similarity(df, instruction, ["text"])
-    assert ranking is not None
-    # Jet-engine row should rank last (lowest similarity to 'cat').
-    assert ranking[-1] == 1
-
-
-def test_rank_rows_returns_none_on_embed_exception():
-    from cadenza.resource.bridges import EmbeddingAdapterResource
-    real = EmbeddingAdapterResource.__new__(EmbeddingAdapterResource)
-
-    def _raise(inputs):
-        raise RuntimeError("embed exploded")
-    real.predict_batch = _raise
-    rm = MagicMock()
-    rm.get = MagicMock(return_value=real)
-    orch = _make_orchestrator(pd.DataFrame())
-    orch.rm = rm
-    df = pd.DataFrame({"text": ["a", "b", "c"]})
-    assert orch._rank_rows_by_instruction_similarity(df, "q", ["text"]) is None
-
-
-def test_rank_rows_returns_none_on_length_mismatch():
-    from cadenza.resource.bridges import EmbeddingAdapterResource
-    real = EmbeddingAdapterResource.__new__(EmbeddingAdapterResource)
-    real.predict_batch = lambda inputs: pd.DataFrame(
-        {"embedding": [[1.0]] * (len(inputs) - 1)}
-    )
-    rm = MagicMock()
-    rm.get = MagicMock(return_value=real)
-    orch = _make_orchestrator(pd.DataFrame())
-    orch.rm = rm
-    df = pd.DataFrame({"text": ["a", "b"]})
-    assert orch._rank_rows_by_instruction_similarity(df, "q", ["text"]) is None
-
-
 # ── T-ORCH-15b: _build_direct_content inline image placement ─────────────────
 
 def _make_pil(color: str = "red"):
@@ -976,61 +872,84 @@ def test_orch_18_topk_no_model_raises():
         orch.sem_topk("best", df, k=1, cadenza_config=cfg)
 
 
-# ── T-ORCH-19: _resolve_seed_indices ──────────────────────────────────────────
+# ── T-ORCH-19b: _resolve_join_seed_pairs_df ───────────────────────────────────
 
-def test_resolve_seed_indices_single_key_match():
-    df = pd.DataFrame({"id": [10, 20, 30], "city": ["A", "B", "C"]})
-    resolved = CadenzaOrchestrator._resolve_seed_indices(
-        df, [{"id": 20}, {"id": 30}]
+def _make_cartesian_fixtures():
+    """Minimal l1/l2 + the cartesian_df shape sem_join builds internally."""
+    l1 = pd.DataFrame({"lid": [10, 20, 30]})
+    l2 = pd.DataFrame({"rid": ["a", "b"]})
+    cart_rows = []
+    for li, lrow in l1.iterrows():
+        for rj, rrow in l2.iterrows():
+            cart_rows.append({
+                "left_lid": lrow["lid"],
+                "right_rid": rrow["rid"],
+                "_left_id": li,
+                "_right_id": rj,
+            })
+    return l1, l2, pd.DataFrame(cart_rows)
+
+
+def test_resolve_join_seed_pairs_df_single():
+    l1, l2, cart = _make_cartesian_fixtures()
+    orch = _make_orchestrator(pd.DataFrame())
+    left_seed = l1.loc[[1]]   # lid=20
+    right_seed = l2.loc[[1]]  # rid="b"
+    resolved = orch._resolve_join_seed_pairs_df(
+        (left_seed, right_seed), l1, l2, cart,
     )
-    assert resolved == [1, 2]
+    # (_left_id=1, _right_id=1) → cartesian row index 3
+    assert list(resolved.index) == [3]
 
 
-def test_resolve_seed_indices_multi_key_and_semantics():
-    df = pd.DataFrame({
-        "city": ["A", "A", "B"],
-        "cat": ["x", "y", "x"],
-    })
-    resolved = CadenzaOrchestrator._resolve_seed_indices(
-        df, [{"city": "A", "cat": "y"}]
+def test_resolve_join_seed_pairs_df_multiple_and_order():
+    l1, l2, cart = _make_cartesian_fixtures()
+    orch = _make_orchestrator(pd.DataFrame())
+    left_seed = l1.loc[[0, 2]]
+    right_seed = l2.loc[[0, 1]]
+    resolved = orch._resolve_join_seed_pairs_df(
+        (left_seed, right_seed), l1, l2, cart,
     )
-    assert resolved == [1]
+    assert list(resolved.index) == [0, 5]
 
 
-def test_resolve_seed_indices_no_match_raises():
-    df = pd.DataFrame({"id": [1, 2]})
-    with pytest.raises(ValueError, match="no row matched"):
-        CadenzaOrchestrator._resolve_seed_indices(df, [{"id": 99}])
+def test_resolve_join_seed_pairs_df_none_returns_none():
+    l1, l2, cart = _make_cartesian_fixtures()
+    orch = _make_orchestrator(pd.DataFrame())
+    assert orch._resolve_join_seed_pairs_df(None, l1, l2, cart) is None
+    assert (
+        orch._resolve_join_seed_pairs_df(
+            (l1.iloc[:0], l2.iloc[:0]), l1, l2, cart,
+        )
+        is None
+    )
 
 
-def test_resolve_seed_indices_missing_column_raises():
-    df = pd.DataFrame({"id": [1, 2]})
-    with pytest.raises(ValueError, match="column 'missing' not in df"):
-        CadenzaOrchestrator._resolve_seed_indices(df, [{"missing": 1}])
+def test_resolve_join_seed_pairs_df_length_mismatch_raises():
+    l1, l2, cart = _make_cartesian_fixtures()
+    orch = _make_orchestrator(pd.DataFrame())
+    with pytest.raises(ValueError, match="row mismatch"):
+        orch._resolve_join_seed_pairs_df(
+            (l1.loc[[0, 1]], l2.loc[[0]]), l1, l2, cart,
+        )
 
 
-def test_resolve_seed_indices_empty_dict_raises():
-    df = pd.DataFrame({"id": [1, 2]})
-    with pytest.raises(ValueError, match="is empty"):
-        CadenzaOrchestrator._resolve_seed_indices(df, [{}])
+def test_resolve_join_seed_pairs_df_index_not_in_l1():
+    l1, l2, cart = _make_cartesian_fixtures()
+    orch = _make_orchestrator(pd.DataFrame())
+    left_seed = pd.DataFrame({"lid": [99]}, index=[999])
+    right_seed = l2.loc[[0]]
+    with pytest.raises(ValueError, match="left_seed_df"):
+        orch._resolve_join_seed_pairs_df(
+            (left_seed, right_seed), l1, l2, cart,
+        )
 
 
-def test_resolve_seed_indices_non_dict_raises():
-    df = pd.DataFrame({"id": [1, 2]})
-    with pytest.raises(TypeError, match="must be a dict"):
-        CadenzaOrchestrator._resolve_seed_indices(df, [42])  # type: ignore[list-item]
-
-
-def test_resolve_seed_indices_none_and_empty_return_empty():
-    df = pd.DataFrame({"id": [1]})
-    assert CadenzaOrchestrator._resolve_seed_indices(df, None) == []
-    assert CadenzaOrchestrator._resolve_seed_indices(df, []) == []
-
-
-def test_resolve_seed_indices_multi_match_raises():
-    df = pd.DataFrame({"city": ["A", "A", "B"]})
-    with pytest.raises(ValueError, match="2 rows matched"):
-        CadenzaOrchestrator._resolve_seed_indices(df, [{"city": "A"}])
+def test_resolve_join_seed_pairs_df_malformed_type_raises():
+    l1, l2, cart = _make_cartesian_fixtures()
+    orch = _make_orchestrator(pd.DataFrame())
+    with pytest.raises(TypeError, match="must be a .left_seed_df, right_seed_df. tuple"):
+        orch._resolve_join_seed_pairs_df([l1, l2], l1, l2, cart)  # type: ignore[arg-type]
 
 
 # ── T-ORCH-20: seed injection reaches oracle ─────────────────────────────────
@@ -1038,18 +957,16 @@ def test_resolve_seed_indices_multi_match_raises():
 def test_seed_examples_injected_into_oracle_sample():
     """End-to-end: seed rows must appear in the oracle prompt batch.
 
-    Builds a 20-row df, asks for sample_size=5, injects 2 seed rows. A
-    uniform random sample of 5-from-20 hits a given pair with
-    prob ~3.4%; the seeds exist so we don't rely on that luck.
+    Builds a 20-row df, asks for sample_size=5, injects 2 seed rows
+    (via DataFrame subset). Uniform random 5-from-20 rarely hits the
+    chosen indices; the seeds exist so we don't rely on luck.
     """
     df = pd.DataFrame({
         "id": list(range(20)),
         "text": [f"row_{i}" for i in range(20)],
     })
-    seeds = [{"id": 17}, {"id": 3}]
+    seeds = df.loc[[17, 3]]
 
-    # Mock oracle returns "true" for every prompt so that current_positives
-    # trips early_stop_positives and adaptive expansion is skipped.
     oracle = MagicMock()
 
     def _fake_generate(prompts):
@@ -1066,7 +983,6 @@ def test_seed_examples_injected_into_oracle_sample():
             direct_exec_threshold=0,
             sample_size=5,
             oracle_model=oracle,
-            scorer_guided_oracle=False,
         ),
     )
 
@@ -1094,7 +1010,7 @@ def test_seed_examples_injected_into_oracle_sample():
 def test_seed_examples_oversize_rejected():
     """More seeds than sample_size → ValueError (no silent truncation)."""
     df = pd.DataFrame({"id": list(range(10)), "text": ["x"] * 10})
-    seeds = [{"id": i} for i in range(6)]  # 6 seeds vs sample_size=5
+    seeds = df.loc[list(range(6))]  # 6 seeds vs sample_size=5
 
     oracle = MagicMock()
     oracle.generate.return_value = GenerateResult(
@@ -1104,13 +1020,37 @@ def test_seed_examples_oversize_rejected():
 
     cfg = CadenzaConfig(common=CommonConfig(
         direct_exec_threshold=0, sample_size=5, oracle_model=oracle,
-        scorer_guided_oracle=False,
     ))
     orch = _make_orchestrator(pd.DataFrame({TRACK_ID_COL: [], "id": [], "text": []}))
     df_tracked = df.copy()
     df_tracked[TRACK_ID_COL] = df_tracked.index.tolist()
 
     with pytest.raises(ValueError, match="sample_size=5"):
+        orch._synthesize_filter_validation_data(
+            df=df_tracked, instruction="x", cols=["id"],
+            config=cfg, seed_examples=seeds,
+        )
+
+
+def test_seed_examples_index_not_in_df_rejected():
+    """Seed indices outside df.index → ValueError (strict subset contract)."""
+    df = pd.DataFrame({"id": list(range(10)), "text": ["x"] * 10})
+    seeds = pd.DataFrame({"id": [99], "text": ["bogus"]}, index=[999])
+
+    oracle = MagicMock()
+    oracle.generate.return_value = GenerateResult(
+        outputs=["true"], usage=Usage(), model="m",
+    )
+    oracle.model = "m"
+
+    cfg = CadenzaConfig(common=CommonConfig(
+        direct_exec_threshold=0, sample_size=5, oracle_model=oracle,
+    ))
+    orch = _make_orchestrator(pd.DataFrame({TRACK_ID_COL: [], "id": [], "text": []}))
+    df_tracked = df.copy()
+    df_tracked[TRACK_ID_COL] = df_tracked.index.tolist()
+
+    with pytest.raises(ValueError, match="indices not present in df"):
         orch._synthesize_filter_validation_data(
             df=df_tracked, instruction="x", cols=["id"],
             config=cfg, seed_examples=seeds,
@@ -1130,7 +1070,7 @@ def test_seed_examples_direct_exec_warns(caplog):
     with caplog.at_level(_logging.WARNING, logger="cadenza.orchestrator"):
         orch.sem_filter(
             "keep rows", df, cadenza_config=cfg,
-            seed_examples=[{"id": 1}],
+            seed_examples=df.loc[[0]],
         )
     assert any(
         "direct_exec" in r.getMessage() and "ignored" in r.getMessage()

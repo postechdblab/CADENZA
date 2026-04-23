@@ -453,6 +453,7 @@ class LotusConnector(AbstractConnector):
             oracle_skip_override = kwargs.pop("oracle_skip", None)
             oracle_alias = kwargs.pop("oracle", None)
             direct_exec_override = kwargs.pop("direct_exec", None)
+            seed_examples = kwargs.pop("seed_examples", None)
 
             if isinstance(other, pd.Series):
                 if other.name is None:
@@ -487,6 +488,7 @@ class LotusConnector(AbstractConnector):
                             left_on_map=left_on_map,
                             right_on_map=right_on_map,
                             cadenza_config=config,
+                            seed_examples=seed_examples,
                         )
                         elapsed = time.perf_counter() - t0
                         logger.info("[LotusConnector] sem_join done: %d matched pairs, %.3fs",

@@ -213,6 +213,9 @@ _SAFE_BUILTINS: Dict[str, Any] = {
     "max": max,
     "sum": sum,
     "abs": abs,
+    "round": round,
+    "pow": pow,
+    "divmod": divmod,
     "float": float,
     "int": int,
     "str": str,
@@ -220,20 +223,56 @@ _SAFE_BUILTINS: Dict[str, Any] = {
     "dict": dict,
     "list": list,
     "set": set,
+    "frozenset": frozenset,
     "tuple": tuple,
     "enumerate": enumerate,
     "zip": zip,
+    "map": map,
+    "filter": filter,
+    "reversed": reversed,
     "sorted": sorted,
     "any": any,
     "all": all,
     "print": print,
+    "repr": repr,
+    # predicates the LLM routinely reaches for
+    "isinstance": isinstance,
+    "issubclass": issubclass,
+    "hasattr": hasattr,
+    "getattr": getattr,
+    "setattr": setattr,
+    "callable": callable,
+    "type": type,
     # exceptions
     "Exception": Exception,
     "ValueError": ValueError,
     "KeyError": KeyError,
     "TypeError": TypeError,
     "RuntimeError": RuntimeError,
+    "AttributeError": AttributeError,
+    "IndexError": IndexError,
+    "NameError": NameError,
+    "StopIteration": StopIteration,
 }
+
+
+_IMPORT_LINE_RE = re.compile(
+    r"^[ \t]*(?:from[ \t]+[\w\.]+[ \t]+import[ \t]+.*|import[ \t]+.+)$",
+    flags=re.MULTILINE,
+)
+
+
+def _strip_imports(code: str) -> str:
+    """Strip top-level ``import`` / ``from ... import`` lines.
+
+    The workflow exec environment already provides ``pd``, ``np``,
+    ``math``, ``re`` — so imports the LLM tends to add (``import
+    numpy as np`` etc.) are redundant. Stripping them lets
+    _basic_code_safety_check's ``\\bimport\\b`` guard stop flagging
+    benign LLM output. Non-stdlib imports become NameError at exec
+    time, which MCTS scores as invalid — same as before.
+    """
+    return _IMPORT_LINE_RE.sub("", code)
 
 
 def _compile_workflow(code: str) -> Callable[[pd.DataFrame, Any], pd.DataFrame]:
@@ -243,6 +282,12 @@ def _compile_workflow(code: str) -> Callable[[pd.DataFrame, Any], pd.DataFrame]:
     code = _extract_code(code)
     if not code:
         raise ValueError("Empty workflow code")
+
+    # LLMs frequently ignore the prompt's "No imports" rule. Strip
+    # those lines before the safety scan — the exec env already has
+    # pd/np/math/re loaded, so benign imports become no-ops, and
+    # unknown modules fail at exec as NameError (MCTS scores -1e12).
+    code = _strip_imports(code)
 
     _basic_code_safety_check(code)
 
@@ -959,6 +1004,21 @@ Hard rules:
 - If this is filter-like (input schema == output schema), filter rows and return the same columns.
   Prefer producing boolean column `_keep` then returning df[df["_keep"]].
 
+Tool calling contract (STRICT — mis-use causes immediate crash):
+- When calling ``tool.predict_batch(in_df)`` you MUST pass a DataFrame
+  whose columns are EXACTLY the tool's ``inputs`` list (in TOOL_CATALOG).
+  Missing one of those columns raises ``KeyError`` inside the tool.
+- Example: for a tool with ``inputs: ["text", "labels"]`` you must build
+  ``pd.DataFrame({{"text": ..., "labels": ...}}, index=df.index)`` — do NOT
+  pass the raw user df, and do NOT forget the ``labels`` (or any other)
+  required key. Fabricate the required column from available data.
+- If a tool's input key is missing from the user df, construct it
+  explicitly; never assume the raw df already has the tool's schema.
+- When building a result column, assign a single Series, not a full
+  DataFrame:  ``df["score"] = tool_out["score"]`` is correct,
+  ``df["score"] = tool_out`` is NOT (pandas will raise "Cannot set a
+  DataFrame with multiple columns to the single column").
+
 Efficiency goals (important):
 - Prefer cheaper/specialized tools when possible; avoid unnecessary LLM tools.
 - Minimize the number of per-row LLM calls; try a proxy classifier first, then a small LLM only when needed.
@@ -1079,6 +1139,17 @@ Then include the complete new workflow code in <code>xxx</code> tags.
     def _evaluate_round(self, code: str, round_num: int) -> float:
         """Evaluate code ``validation_rounds`` times, return mean reward."""
         scores: List[float] = []
+        # Free GPU memory between MCTS rounds. AFlow's exploration loads
+        # many heterogeneous resources (SigLIP, DeBERTa, GLiNER, CLIP,
+        # BLIP, etc.); without an explicit cache flush each round piles
+        # new tensors on top of the last, and a 20-round MCTS reliably
+        # OOMs on a single 24GB GPU.
+        try:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
         for run_i in range(self.validation_rounds):
             res = self.runr.run(code, mode="validation")
             v = _reward(
@@ -1328,9 +1399,26 @@ def _resolve_weights(config: Any) -> Tuple[float, float, float]:
         except Exception:
             pass
 
-    wq = float(getattr(physical, "w_quality", 1.0))
-    wc = float(getattr(physical, "w_cost", 0.4))
-    wt = float(getattr(physical, "w_latency", 0.3))
+    # PhysicalConfig.w_* defaults to None (resolved via profile in
+    # effective_weights). Prefer that helper when present; otherwise
+    # fall back to hard-coded defaults and guard against None-valued
+    # attributes (``getattr`` returns None for existing-but-None attrs,
+    # so a raw ``float(None)`` blows up).
+    eff = getattr(physical, "effective_weights", None)
+    if callable(eff):
+        try:
+            wq, wc, wt = eff()
+            return float(wq), float(wc), float(wt)
+        except Exception:
+            pass
+
+    def _coerce(obj: Any, attr: str, default: float) -> float:
+        v = getattr(obj, attr, default)
+        return float(v) if v is not None else default
+
+    wq = _coerce(physical, "w_quality", 1.0)
+    wc = _coerce(physical, "w_cost", 0.4)
+    wt = _coerce(physical, "w_latency", 0.3)
     return wq, wc, wt
 
 
