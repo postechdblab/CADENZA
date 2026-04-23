@@ -38,3 +38,6 @@ Thumbs.db
 # Environment
 .env
 .env.local
+
+# Claude Code runtime
+.claude/scheduled_tasks.lock
