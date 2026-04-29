@@ -9,7 +9,20 @@ model names must appear before general ones.
 from __future__ import annotations
 
 # (model_substring, prompt_$/1M, completion_$/1M)
+#
+# Audio-preview models charge audio tokens at a much higher rate than
+# text. The OpenAI usage object reports a single ``prompt_tokens`` count
+# that includes both audio and text, so without per-token-type splitting
+# we use the audio rate (the dominant component of audio-preview prompts)
+# as a conservative blended estimate. This matches the manual correction
+# the palimpzest runner applies (``_AUDIO_MODEL_RATES``).
+# These audio entries MUST sit above ``gpt-4o-mini`` / ``gpt-4o`` because
+# substring match is first-wins.
 _PRICING_PER_1M: list[tuple[str, float, float]] = [
+    ("gpt-4o-mini-audio-preview", 10.00,  20.00),
+    ("gpt-4o-audio-preview",      40.00,  80.00),
+    ("gpt-audio-mini",            10.00,  20.00),
+    ("gpt-audio",                 40.00,  80.00),
     ("gpt-4.1-mini",  0.40,   1.60),
     ("gpt-4.1-nano",  0.10,   0.40),
     ("gpt-4.1",       2.00,   8.00),

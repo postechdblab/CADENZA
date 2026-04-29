@@ -78,6 +78,13 @@ class OpenAIChatAdapter:
         self.model = model
         self.max_batch_size = max_batch_size
         self._client = client
+        # Cumulative usage across all generate() calls. Per-call usage is
+        # already returned in GenerateResult, but runners aggregate cost
+        # from a single adapter-level counter (mirrors lotus.settings.lm
+        # .stats.physical_usage that the LotusLMAdapter exposes). Without
+        # this, audio direct_exec calls leave ``metric.token_usage = 0``
+        # and ``money_cost = 0`` even when real OpenAI calls were made.
+        self._cumulative_usage = Usage()
 
     def generate(
         self, batch: list[list[Message]], **kwargs
@@ -152,9 +159,25 @@ class OpenAIChatAdapter:
         )
         if latencies:
             usage.estimated_latency_sec = max(latencies)
+        # Roll into the adapter-level cumulative counter for runner-side
+        # aggregation (see GenericCadenzaRunner._update_token_usage).
+        self._cumulative_usage.prompt_tokens     += usage.prompt_tokens
+        self._cumulative_usage.completion_tokens += usage.completion_tokens
+        self._cumulative_usage.total_tokens      += usage.total_tokens
+        self._cumulative_usage.requests          += usage.requests
+        self._cumulative_usage.cost              += usage.cost
         return GenerateResult(
             outputs=outputs,
             usage=usage,
             model=self.model,
             per_request_latencies=latencies,
         )
+
+    @property
+    def cumulative_usage(self) -> Usage:
+        """Adapter-lifetime usage across all ``generate()`` calls."""
+        return self._cumulative_usage
+
+    def reset_usage(self) -> None:
+        """Zero the cumulative counter — used by per-query bookkeeping."""
+        self._cumulative_usage = Usage()
