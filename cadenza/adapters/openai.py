@@ -53,6 +53,14 @@ def openai_common_config(
         "timeout": Timeout(
             connect=30.0, read=timeout_sec, write=timeout_sec, pool=timeout_sec,
         ),
+        # OpenAI's audio-preview models are throttled at a much lower RPM
+        # (~400) than the generic chat models. A single ``generate`` call
+        # with ~1k audio rows trips the 429 limit and the SDK's default
+        # ``max_retries=2`` exhausts before the bucket refills. Bumping
+        # this gives the SDK enough headroom to back off and succeed,
+        # which is essential for cars Q6/Q7 (871 audio rows in one batch)
+        # without falling back to the LOTUS path.
+        "max_retries": 10,
     }
 
 
