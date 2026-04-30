@@ -116,36 +116,60 @@ class RebelRelationExtractionResource(BaseResource[RebelInput, RebelOutput]):
             model = model.to(self.device)
         return {"tokenizer": tokenizer, "model": model}
 
+    # Sub-batch ceiling for ``model.generate``. Empirically, mrebel-large
+    # (~400M params, encoder-decoder, beam=3, max_length=256) at batch
+    # size 32 fits in <8GB GPU memory and processes ~10-20 inputs/sec.
+    # Without this, callers passing tens of thousands of texts (e.g., a
+    # cars Q5 cascade with 69k complaints) lock the GPU on a single
+    # ``generate()`` call for hours and emit zero progress logs.
+    _SUB_BATCH = 32
+
     def _predict_batch_impl(self, inputs: List[RebelInput]) -> List[RebelOutput]:
         tokenizer = self._model["tokenizer"]
         model = self._model["model"]
 
         texts = [inp.text for inp in inputs]
+        outputs: List[RebelOutput] = []
+        n = len(texts)
 
-        encoded = tokenizer(
-            texts,
-            return_tensors="pt",
-            padding=True,
-            truncation=True,
-            max_length=512,
-        )
+        for start in range(0, n, self._SUB_BATCH):
+            chunk_texts = texts[start : start + self._SUB_BATCH]
 
-        if self.device >= 0:
-            encoded = {k: v.to(self.device) for k, v in encoded.items()}
-
-        with torch.no_grad():
-            generated_ids = model.generate(
-                input_ids=encoded["input_ids"],
-                attention_mask=encoded["attention_mask"],
-                num_beams=3,
-                max_length=256,
+            encoded = tokenizer(
+                chunk_texts,
+                return_tensors="pt",
+                padding=True,
+                truncation=True,
+                max_length=512,
             )
 
-        decoded = tokenizer.batch_decode(generated_ids, skip_special_tokens=False)
+            if self.device >= 0:
+                encoded = {k: v.to(self.device) for k, v in encoded.items()}
 
-        outputs: List[RebelOutput] = []
-        for text in decoded:
-            triplets = _parse_rebel_output(text)
-            outputs.append(RebelOutput(triplets=triplets))
+            with torch.no_grad():
+                generated_ids = model.generate(
+                    input_ids=encoded["input_ids"],
+                    attention_mask=encoded["attention_mask"],
+                    num_beams=3,
+                    max_length=256,
+                )
+
+            decoded = tokenizer.batch_decode(generated_ids, skip_special_tokens=False)
+            for text in decoded:
+                triplets = _parse_rebel_output(text)
+                outputs.append(RebelOutput(triplets=triplets))
+
+            # Log roughly every ~10% of total to keep the cascade alive
+            # in operator logs (callers expect periodic heartbeat).
+            if n > self._SUB_BATCH and (
+                (start // self._SUB_BATCH) % max(1, (n // self._SUB_BATCH) // 10) == 0
+            ):
+                logger.info(
+                    "[%s] sub-batch %d/%d (rows %d–%d of %d)",
+                    self.name,
+                    start // self._SUB_BATCH + 1,
+                    (n + self._SUB_BATCH - 1) // self._SUB_BATCH,
+                    start, min(start + self._SUB_BATCH, n) - 1, n,
+                )
 
         return outputs
