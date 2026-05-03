@@ -69,6 +69,15 @@ class BartZeroShotResource(BaseResource[BartZeroShotInput, BartZeroShotOutput]):
             device=self.device
         )
 
+    # HF pipeline ``batch_size`` controls per-call GPU mini-batches.
+    # Passing ``batch_size=len(texts)`` (the original implementation)
+    # effectively asks DeBERTa-v3-large to score ~100k texts × N labels
+    # in a single forward pass — which either OOMs or grinds for hours
+    # without a single progress log (see cars Q10, 96,319 inputs hung
+    # the run before any output rows landed). Cap to 32 so each batch
+    # fits on a single GPU and the pipeline streams steadily.
+    _SUB_BATCH = 32
+
     def _predict_batch_impl(self, inputs: List[BartZeroShotInput]) -> List[BartZeroShotOutput]:
         groups = defaultdict(list)
         for idx, inp in enumerate(inputs):
@@ -85,7 +94,7 @@ class BartZeroShotResource(BaseResource[BartZeroShotInput, BartZeroShotOutput]):
                 texts,
                 candidate_labels=list(labels),
                 multi_label=multi_label,
-                batch_size=len(texts)
+                batch_size=self._SUB_BATCH,
             )
             
             if isinstance(batch_outputs, dict):

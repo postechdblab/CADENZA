@@ -203,7 +203,17 @@ class AlwaysStage(Stage):
     cascadable = False → no cascade_t parameter is generated for this stage.
     Note: 'always accepts' means no quality gate, not that execution cannot fail.
           Any exception propagates and causes execute() to return (None, error).
+
+    If ``optional=True`` and this is the terminal routable stage, a single
+    BO param ``gp_skip`` ∈ [0, 1] is generated. When the BO chooses
+    ``gp_skip >= 0.5``, the dispatcher entirely *bypasses* this stage —
+    rows that would have been routed here are dropped (rejected) instead
+    of incurring the (typically expensive LLM) call. This lets BO explore
+    the "no-LLM-fallback" Pareto endpoint when a cheaper specialized
+    stage's binary verdict is acceptable.
     """
+
+    optional: bool = False
 
     @property
     def cascadable(self) -> bool:
@@ -327,6 +337,10 @@ def build_param_space(stages: list[Stage]) -> dict[str, FloatParamSpec]:
     for i, stage in enumerate(routable[:-1]):  # exclude last routable stage
         if stage.cascadable:
             param_space[f"cascade_t{i}"] = FloatParamSpec(low=0.0, high=1.0)
+
+    # Optional terminal AlwaysStage: BO can decide to skip it entirely.
+    if routable and isinstance(routable[-1], AlwaysStage) and getattr(routable[-1], "optional", False):
+        param_space["gp_skip"] = FloatParamSpec(low=0.0, high=1.0)
 
     return param_space
 
@@ -458,6 +472,25 @@ class PhysicalOperator:
 
                 eligible_df = working_df.iloc[eligible]
                 is_last = (stage_idx == n_routable - 1)
+
+                # Optional terminal AlwaysStage: BO may bypass entirely.
+                # When skipped, eligible rows are dropped (rejected) instead of
+                # incurring the LLM call.
+                if (
+                    is_last
+                    and isinstance(stage, AlwaysStage)
+                    and getattr(stage, "optional", False)
+                    and float(params.get("gp_skip", 0.0)) >= 0.5
+                ):
+                    eligible_set = set(eligible)
+                    remaining = [p for p in remaining if p not in eligible_set]
+                    cascade_stats.append({
+                        "stage_idx": stage_idx, "role": stage.role,
+                        "rows_in": len(eligible), "accepted": 0,
+                        "cascaded": len(eligible), "failed": False,
+                        "skipped": True,
+                    })
+                    continue
 
                 try:
                     out_df, quality = stage.run(eligible_df, params, rm)

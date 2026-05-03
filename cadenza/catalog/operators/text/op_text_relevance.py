@@ -117,12 +117,18 @@ def _gp_post(raw: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
 
 # ── factory ──────────────────────────────────────────────────────────────────
 
-def make_op_text_relevance() -> PhysicalOperator:
+def make_op_text_relevance(*, optional_gp: bool = False) -> PhysicalOperator:
     """Text Relevance: (input, query) → relevant + confidence score.
 
     ScoreStage: NLI DeBERTa — maps input→premise, query→hypothesis.
     ENTAILMENT = relevant, score = entailment confidence.
     Falls back to LLM relevance judgment when confidence is low.
+
+    When ``optional_gp=True``, the AlwaysStage(general_purpose) is marked
+    optional, exposing a BO ``gp_skip`` knob. BO may decide to skip the
+    LLM stage entirely (rows that would cascade to it are rejected),
+    enabling the no-LLM-fallback Pareto endpoint useful for
+    low-density joins where DeBERTa NLI's binary verdict is acceptable.
     """
     return PhysicalOperator(
         stages=[
@@ -139,6 +145,7 @@ def make_op_text_relevance() -> PhysicalOperator:
                 backend=ResourceBackend(spec=TextGeneration.default),
                 prepare_input_fn=_gp_prepare,
                 post_process_fn=_gp_post,
+                optional=optional_gp,
             ),
         ],
         op_type="MAP",

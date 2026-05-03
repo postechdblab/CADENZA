@@ -42,28 +42,95 @@ logger = logging.getLogger(__name__)
 
 
 class GpuRoundRobinAllocator:
-    """Allocates available GPUs in a round-robin fashion."""
+    """Allocates usable GPUs in a round-robin fashion.
+
+    A GPU is "usable" iff (a) it appears in the optional ``CADENZA_GPUS``
+    allowlist (comma-separated device ids; default = all visible devices)
+    and (b) its currently-free memory is at least
+    ``CADENZA_MIN_GPU_FREE_GB`` (default 8.0 GB). This lets cadenza share a
+    node where other users or processes have already claimed some GPUs.
+    """
+
+    _DEFAULT_MIN_FREE_GB = 8.0
 
     def __init__(self) -> None:
-        self.num_gpus: int = 0
-        self.next_device_id: int = 0
+        self.devices: List[int] = []
+        self.next_idx: int = 0
+
+        allowlist = self._parse_allowlist(os.environ.get("CADENZA_GPUS"))
+        try:
+            min_free_gb = float(
+                os.environ.get("CADENZA_MIN_GPU_FREE_GB", self._DEFAULT_MIN_FREE_GB)
+            )
+        except ValueError:
+            logger.warning(
+                "Invalid CADENZA_MIN_GPU_FREE_GB=%r, using default %.1f",
+                os.environ.get("CADENZA_MIN_GPU_FREE_GB"),
+                self._DEFAULT_MIN_FREE_GB,
+            )
+            min_free_gb = self._DEFAULT_MIN_FREE_GB
+
         try:
             import torch  # type: ignore[import-untyped]
-            if torch.cuda.is_available():
-                self.num_gpus = torch.cuda.device_count()
-                logger.info(f"Found {self.num_gpus} available GPU(s).")
-            else:
+            if not torch.cuda.is_available():
                 logger.info("No CUDA GPUs found. Using CPU.")
+                return
+            total = torch.cuda.device_count()
+            for i in range(total):
+                if allowlist is not None and i not in allowlist:
+                    logger.info("GPU %d: excluded by CADENZA_GPUS, skipping.", i)
+                    continue
+                try:
+                    free_bytes, _ = torch.cuda.mem_get_info(i)
+                    free_gb = free_bytes / (1024 ** 3)
+                except Exception as exc:
+                    logger.warning("GPU %d: mem_get_info failed (%s); skipping.", i, exc)
+                    continue
+                if free_gb < min_free_gb:
+                    logger.warning(
+                        "GPU %d: only %.1f GB free (need %.1f); skipping.",
+                        i, free_gb, min_free_gb,
+                    )
+                    continue
+                self.devices.append(i)
+                logger.info("GPU %d: %.1f GB free — usable.", i, free_gb)
+
+            if self.devices:
+                logger.info("GPU allocator will round-robin over: %s", self.devices)
+            else:
+                logger.warning(
+                    "No GPU met %.1f GB free threshold (allowlist=%s); falling back to CPU.",
+                    min_free_gb, allowlist,
+                )
         except ImportError:
             logger.debug("PyTorch not installed. GPU allocation disabled.")
 
+    @staticmethod
+    def _parse_allowlist(raw: Optional[str]) -> Optional[set]:
+        if not raw:
+            return None
+        out = set()
+        for tok in raw.split(","):
+            tok = tok.strip()
+            if not tok:
+                continue
+            try:
+                out.add(int(tok))
+            except ValueError:
+                logger.warning("CADENZA_GPUS: ignoring non-integer token %r", tok)
+        return out or None
+
+    @property
+    def num_gpus(self) -> int:
+        return len(self.devices)
+
     def get_next_device(self) -> int:
-        """Returns the next GPU device ID. Returns -1 (CPU) if no GPUs are available."""
-        if self.num_gpus == 0:
+        """Returns the next usable GPU id, or -1 (CPU) if none."""
+        if not self.devices:
             return -1
-        device_id = self.next_device_id % self.num_gpus
-        self.next_device_id += 1
-        return device_id
+        dev = self.devices[self.next_idx % len(self.devices)]
+        self.next_idx += 1
+        return dev
 
 
 # ---------------------------------------------------------------------------
