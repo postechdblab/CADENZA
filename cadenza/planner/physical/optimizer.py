@@ -339,15 +339,11 @@ class PhysicalPlanOptimizer:
                 return float(score)
 
             n_startup = 0 if warmups else 3
-            try:
-                from optuna.integration import BoTorchSampler
-                sampler = BoTorchSampler(n_startup_trials=n_startup, seed=42)
-            except Exception:
-                logger.warning(
-                    "BoTorchSampler unavailable, falling back to TPESampler. "
-                    "Install botorch for better sample efficiency."
-                )
-                sampler = optuna.samplers.TPESampler(n_startup_trials=n_startup, seed=42)
+            sampler = self._build_sampler(n_startup, space_map)
+            logger.info(
+                "    > Scalar tuner sampler=%s",
+                getattr(self.config, "bo_sampler", "bo"),
+            )
 
             study = optuna.create_study(direction="maximize", sampler=sampler)
             for w in warmups[: max(0, self.config.bo_n_trials)]:
@@ -851,6 +847,70 @@ class PhysicalPlanOptimizer:
         if warmups:
             logger.info("    > Enqueue router warmups: %d", len(warmups))
         return warmups
+
+    # ── Sampler selection (ablation exp 1: BO vs random/Sobol/grid) ───────────
+
+    def _build_sampler(self, n_startup: int, space_map):
+        """Return the Optuna sampler for the scalar objective per
+        ``config.bo_sampler``. All samplers share the same search space and
+        trial budget so the comparison is apples-to-apples.
+        """
+        name = getattr(self.config, "bo_sampler", "bo")
+        seed = 42
+        if name == "random":
+            return optuna.samplers.RandomSampler(seed=seed)
+        if name == "sobol":
+            return optuna.samplers.QMCSampler(
+                qmc_type="sobol", scramble=True, seed=seed,
+            )
+        if name == "grid":
+            search_space = self._build_grid_search_space(
+                space_map, max_dims=3, n_trials=self.config.bo_n_trials,
+            )
+            if search_space:
+                return optuna.samplers.GridSampler(search_space, seed=seed)
+            logger.warning(
+                "    > grid sampler: empty search space, using RandomSampler."
+            )
+            return optuna.samplers.RandomSampler(seed=seed)
+        # default: "bo"
+        try:
+            from optuna.integration import BoTorchSampler
+            return BoTorchSampler(n_startup_trials=n_startup, seed=seed)
+        except Exception:
+            logger.warning(
+                "BoTorchSampler unavailable, falling back to TPESampler. "
+                "Install botorch for better sample efficiency."
+            )
+            return optuna.samplers.TPESampler(n_startup_trials=n_startup, seed=seed)
+
+    def _build_grid_search_space(self, space_map, max_dims: int = 3, n_trials: int = 20):
+        """Coarse grid over the first ``max_dims`` tunable params (rest are
+        sampled randomly by GridSampler). Points-per-dim are chosen so the grid
+        size is on the order of the trial budget.
+        """
+        import numpy as np
+
+        flat = [
+            (f"{nid}__{pname}", spec)
+            for nid, ps in (space_map or {}).items()
+            for pname, spec in ps.items()
+        ]
+        if not flat:
+            return {}
+        dims = flat[:max_dims]
+        k = len(dims)
+        pts = max(2, int(round(n_trials ** (1.0 / k)))) if k else 2
+        space = {}
+        for key, spec in dims:
+            if isinstance(spec, IntParamSpec):
+                lo, hi = int(spec.low), int(spec.high)
+                vals = sorted({int(round(v)) for v in np.linspace(lo, hi, pts)})
+            else:
+                lo, hi = float(spec.low), float(spec.high)
+                vals = [float(v) for v in np.linspace(lo, hi, pts)]
+            space[key] = vals
+        return space
 
     # ── Plan evaluation ───────────────────────────────────────────────────────
 

@@ -28,6 +28,13 @@ class PhysicalConfig:
     # ── Bayesian Optimisation ────────────────────────────────────────────────
     bo_n_trials: int = 5
     objective_term: Literal["scalar", "pareto_hv", "constrained"] = "scalar"
+    # Tuner sampler for the scalar objective (ablation experiment 1: BO vs
+    # baselines under an identical trial budget / search space).
+    #   bo     → BoTorch GP + q-Expected Improvement (default)
+    #   random → uniform random search
+    #   sobol  → scrambled Sobol' quasi-random sequence
+    #   grid   → coarse grid over the most influential dims (rest random)
+    bo_sampler: Literal["bo", "random", "sobol", "grid"] = "bo"
     hv_reference: Tuple[float, float, float] = (0.0, 0.0, 0.0)
 
     # ── Constrained mode ─────────────────────────────────────────────────────

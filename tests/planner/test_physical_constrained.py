@@ -67,6 +67,36 @@ def _make_optimizer(*, latency_max=None, cost_max=None, bo_n_trials=4):
     return PhysicalPlanOptimizer(config=cfg, engine=engine, rm=_mock_rm())
 
 
+# ── T-PPO-SAMPLER: scalar tuner sampler switch (ablation experiment 1) ────────
+
+@pytest.mark.parametrize("sampler", ["bo", "random", "sobol", "grid"])
+def test_scalar_sampler_switch_completes(sampler):
+    """Every tuner sampler runs the full budget on the same space and selects a
+    trial — apples-to-apples BO-vs-baselines (exp 1)."""
+    cfg = PhysicalConfig(bo_n_trials=6, bo_sampler=sampler)
+    engine = MagicMock()
+    engine.execute.return_value = MagicMock(output=pd.DataFrame({"out": ["x"]}))
+    opt = PhysicalPlanOptimizer(config=cfg, engine=engine, rm=_mock_rm())
+
+    counter = {"i": 0}
+
+    def fake_eval(pp, val, gt, *, tables=None):
+        counter["i"] += 1
+        return {
+            "quality": 0.5 + 0.02 * counter["i"], "cost": 0.01, "latency": 1.0,
+            "cost_full": 0.1, "latency_full": 5.0,
+        }
+
+    opt._evaluate_plan = fake_eval
+    val_df = pd.DataFrame({"text": ["a"] * 5})
+    gt_df = pd.DataFrame({"label": [1] * 5})
+    result = opt.optimize(_make_pp_with_tune(), val_df, gt_df)
+
+    assert len(result["history"]) == 6
+    assert result["selected_trial_id"] >= 0
+    assert result["objective_term"] == "scalar"
+
+
 # ── T-PPC-01: extrapolation math ─────────────────────────────────────────────
 
 def test_ppc_01_extrapolate_linear_in_full_size():
