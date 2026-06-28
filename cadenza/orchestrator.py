@@ -1611,6 +1611,16 @@ class CadenzaOrchestrator:
             self._record_compilation(report, planner)
             self._record_optimization(report, physical_plan, config, phys_latency, planner)
 
+        # Validation-only mode (ablation experiments): BO has run and the
+        # per-trial convergence trace is already emitted by planner.plan(), so
+        # skip the expensive full-data execution and return early. Lets a
+        # convergence sweep run at full scale-factor cheaply (everything stays
+        # on the ~50-row validation sample). No-op when CADENZA_SKIP_EXEC unset.
+        import os as _os
+        if _os.environ.get("CADENZA_SKIP_EXEC"):
+            stats["skipped_execution"] = True
+            return df.iloc[:0].copy(), stats
+
         # 4. Execution (with oracle-skip merge).
         #
         # Rows we already asked the oracle about have authoritative labels —
