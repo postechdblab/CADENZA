@@ -15,7 +15,9 @@ from cadenza.catalog.catalog import (
 from cadenza.catalog.physical_operator import (
     AlwaysStage, FnBackend, PhysicalOperator,
 )
-from cadenza.common.logical import CatalogNode, Plan, ScanNode, TuneSpec
+from cadenza.common.logical import (
+    CatalogNode, JoinNode, JoinOn, Plan, ScanNode, TuneSpec,
+)
 from cadenza.common.physical import PhysicalPlan
 from cadenza.planner.physical.config import PhysicalConfig
 from cadenza.planner.physical.optimizer import PhysicalPlanOptimizer
@@ -104,6 +106,56 @@ def test_ppc_01_extrapolate_safety_margin_latency_only():
     )
     assert cost_full == pytest.approx(0.10)   # no margin on cost
     assert lat_full == pytest.approx(15.0)    # margin only on latency
+
+
+# ── T-PPC-01b: join-aware effective full size ────────────────────────────────
+
+def _make_join_pp() -> PhysicalPlan:
+    """SCAN(left) ─┐
+                   JOIN ─→ CATALOG(OpJoin)
+       SCAN(right)─┘
+    """
+    left = ScanNode(id="L", table="left")
+    right = ScanNode(id="R", table="right")
+    join = JoinNode(id="J", left="L", right="R", on=[JoinOn(left="a", right="b")])
+    cat = CatalogNode(id="C", name="OpJoin", input="J", output_prefix="op_")
+    plan = Plan(nodes=[left, right, join, cat], output="C")
+    return PhysicalPlan(plan=plan)
+
+
+def test_ppc_01b_join_effective_full_size_is_multiplicative():
+    """The CATALOG above a JOIN scales with the PRODUCT of the two input
+    tables' growth (cartesian work), not the max-table linear scale."""
+    opt = _make_optimizer()
+    pp = _make_join_pp()
+
+    val_df = pd.DataFrame({"x": range(10)})              # sample = 10
+    tables = {
+        "left": pd.DataFrame({"x": range(50)}),         # 5×
+        "right": pd.DataFrame({"y": range(40)}),        # 4×
+    }
+    # The join CATALOG evaluates the sampled cartesian: rows_in = 10×10 = 100.
+    cascade_stats = {"C": [{"role": "general_purpose", "rows_in": 100}]}
+
+    eff = opt._effective_full_size(pp, val_df, tables, cascade_stats)
+    # node scale(C) = scale(J) = scale(L)·scale(R) = 5·4 = 20
+    # eff_scale = (100·20)/100 = 20 ; eff_full_size = 10·20 = 200
+    assert eff == pytest.approx(200.0)
+    # Sanity: the old linear max-table size would have been 50 — 4× too small.
+    assert opt._full_data_size(val_df, tables) == 50
+
+
+def test_ppc_01b_filter_plan_stays_linear():
+    """A non-join plan collapses back to len(full)/len(val_df) linear scale."""
+    opt = _make_optimizer()
+    pp = _make_pp_with_tune()  # ScanNode(docs) → CATALOG(OpA)
+
+    val_df = pd.DataFrame({"text": range(10)})
+    tables = {"docs": pd.DataFrame({"text": range(70)})}  # 7×
+    cascade_stats = {"n1": [{"role": "general_purpose", "rows_in": 10}]}
+
+    eff = opt._effective_full_size(pp, val_df, tables, cascade_stats)
+    assert eff == pytest.approx(70.0)  # 10 × 7, same as linear
 
 
 # ── T-PPC-02: constrained mode auto-promotion ────────────────────────────────

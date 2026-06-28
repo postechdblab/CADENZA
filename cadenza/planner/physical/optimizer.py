@@ -847,6 +847,114 @@ class PhysicalPlanOptimizer:
                 return max(sizes)
         return max(len(val_df), 1)
 
+    def _node_card_scales(
+        self,
+        pp: PhysicalPlan,
+        val_df: pd.DataFrame,
+        tables: Optional[Dict[str, pd.DataFrame]],
+    ) -> Dict[str, float]:
+        """Per-node cardinality scale factor (full-data card / sample card).
+
+        Every SCAN table is bound to the validation sample during BO, so a
+        scan's scale is ``len(full_table) / len(val_df)``. Scale then
+        propagates through the plan DAG by operator semantics:
+
+        - single-input ops (FILTER / MAP / PROJECT / CATALOG / ...) inherit
+          their input's scale — selectivity is assumed scale-invariant;
+        - JOIN / SEMI_JOIN / ANTI_JOIN take the **product** of their two
+          branch scales — the candidate set is a cartesian product, so its
+          cardinality grows multiplicatively, not linearly;
+        - UNION / other multi-input ops take the max branch scale (additive
+          cardinality is dominated by the largest branch).
+
+        This is what lets a join plan extrapolate quadratically while a pure
+        filter/map plan stays linear. It assumes the join candidate set is the
+        cartesian product (the canonical "oracle scores every pair" plan); a
+        keyed equi-join that never materialises the cross product would make
+        the product scale an over-estimate.
+        """
+        from cadenza.common.logical import node_inputs
+
+        id_map = {n.id: n for n in pp.plan.nodes}
+        n_sample = float(max(len(val_df), 1))
+        scales: Dict[str, float] = {}
+
+        def _scale(nid: str) -> float:
+            if nid in scales:
+                return scales[nid]
+            # Sentinel breaks any accidental cycle (plans are DAGs, so a
+            # well-formed plan never reads this back).
+            scales[nid] = 1.0
+            node = id_map.get(nid)
+            if node is None:
+                scales[nid] = 1.0
+                return 1.0
+            if node.op == "SCAN":
+                table = getattr(node, "table", None)
+                if tables and table in tables and tables[table] is not None:
+                    full = float(len(tables[table]))
+                else:
+                    full = n_sample
+                s = full / n_sample
+            else:
+                parents = [p for p in node_inputs(node) if p in id_map]
+                if not parents:
+                    s = 1.0
+                elif node.op in {"JOIN", "SEMI_JOIN", "ANTI_JOIN"}:
+                    s = 1.0
+                    for p in parents:
+                        s *= _scale(p)
+                else:
+                    s = max(_scale(p) for p in parents)
+            scales[nid] = s
+            return s
+
+        for n in pp.plan.nodes:
+            _scale(n.id)
+        return scales
+
+    def _effective_full_size(
+        self,
+        pp: PhysicalPlan,
+        val_df: pd.DataFrame,
+        tables: Optional[Dict[str, pd.DataFrame]],
+        cascade_stats: Dict[str, Any],
+    ) -> float:
+        """Effective full-data "size" handed to :meth:`_extrapolate`.
+
+        ``_extrapolate`` scales sample cost/latency by ``full_size /
+        sample_size``. To make that ratio reflect the real growth of work
+        (which is super-linear for joins) we weight each work-bearing node's
+        cardinality scale by the rows it actually processed on the sample
+        (``rows_in`` from ``cascade_stats``):
+
+            eff_scale = Σ_node (rows_in_node · node_scale) / Σ_node rows_in_node
+            eff_full_size = len(val_df) · eff_scale
+
+        A join's CATALOG stage carries a huge ``rows_in`` (the sampled
+        cartesian) *and* a product scale, so it dominates the average and the
+        projection becomes quadratic; an all-filter plan keeps every stage
+        linear and the average collapses back to len(full)/len(val_df).
+
+        Falls back to :meth:`_full_data_size` (plain max-table linear scale)
+        when there are no work-bearing stages to weight.
+        """
+        n_sample = max(len(val_df), 1)
+        node_scales = self._node_card_scales(pp, val_df, tables)
+        sample_work = 0.0
+        full_work = 0.0
+        for nid, stage_list in (cascade_stats or {}).items():
+            rows = float(sum(cs.get("rows_in", 0) for cs in stage_list))
+            if rows <= 0:
+                continue
+            s = node_scales.get(nid, float(self._full_data_size(val_df, tables)) / n_sample)
+            sample_work += rows
+            full_work += rows * s
+        if sample_work <= 0:
+            return float(self._full_data_size(val_df, tables))
+        eff_scale = full_work / sample_work
+        return float(n_sample) * eff_scale
+
     def _extrapolate(
         self,
         wall_time: float,
@@ -854,13 +962,21 @@ class PhysicalPlanOptimizer:
         estimated_llm_latency: float,
         cost_sample: float,
         sample_size: int,
-        full_size: int,
+        full_size: float,
     ) -> Tuple[float, float]:
         """Project sample (cost, latency) → full-data (cost, latency).
 
+        ``full_size`` is the *effective* full-data work size from
+        :meth:`_effective_full_size` (already join-aware), so the single
+        ``scale = full_size / sample_size`` here is applied to both cost and
+        latency. This shared scalar assumes per-row work is roughly uniform
+        across the plan's cascade stages; a plan that mixes a linear pre-join
+        stage with a quadratic post-join stage is projected by the rows-in
+        weighted blend, which over-projects the cheaper stage somewhat.
+
         Cost scales linearly (no margin — cost is deterministic in token×rate).
         Latency is split into LLM (RPM-bound) and local (worker-bound) parts;
-        each is scaled by M/N independently. LLM part is further divided by
+        each is scaled independently. LLM part is further divided by
         ``concurrency_factor``. ``safety_margin`` is applied to the latency
         projection only — that's where small-sample noise actually matters.
         """
@@ -946,15 +1062,22 @@ class PhysicalPlanOptimizer:
                 quality = float(self.config.quality_evaluator(result.output, gt_df))
 
             # Collect cascade stats for reporting
+            cascade_stats = getattr(result, "cascade_stats", {}) or {}
             total_rows = len(val_df)
             llm_calls = 0
-            for _nid, stage_list in getattr(result, "cascade_stats", {}).items():
+            for _nid, stage_list in cascade_stats.items():
                 for cs in stage_list:
                     if cs["role"] == "general_purpose":
                         llm_calls += cs["rows_in"]
             llm_ratio = llm_calls / total_rows if total_rows else 0.0
 
-            full_size = self._full_data_size(val_df, tables)
+            # Join-aware projection: weight each work-bearing node's cardinality
+            # scale by the rows it processed on the sample, so join plans
+            # extrapolate super-linearly (cartesian) while filter/map plans
+            # stay linear. Falls back to the linear max-table size otherwise.
+            full_size = self._effective_full_size(
+                pp, val_df, tables, cascade_stats
+            )
             cost_full, latency_full = self._extrapolate(
                 wall_time=wall_time,
                 actual_llm_runtime=actual_llm_runtime,
