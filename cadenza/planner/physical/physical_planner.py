@@ -195,5 +195,38 @@ class PhysicalPlanner:
             best_metrics.get("latency", 0.0),
             winner_ops,
         )
+        self._emit_bo_trace(best_idx)
         assert best_pp is not None  # guaranteed: physical_plans is non-empty (checked above)
         return best_pp
+
+    def _emit_bo_trace(self, best_idx: int) -> None:
+        """Append a per-trial validation-utility trace for this planner run to
+        the JSONL at ``$CADENZA_BO_TRACE`` (no-op when unset). Used by the
+        ablation experiment-1 harness to build BO-vs-baseline convergence
+        curves: each plan's trials are recorded in order so the harness can
+        take a running max over the cumulative trial budget.
+        """
+        import os
+        path = os.environ.get("CADENZA_BO_TRACE")
+        if not path:
+            return
+        try:
+            import json
+            plans = []
+            for r in self.last_plan_results:
+                hist = sorted(
+                    r.get("history", []) or [],
+                    key=lambda h: h.get("trial_id", 0),
+                )
+                plans.append([float(h.get("score", float("nan"))) for h in hist])
+            record = {
+                "sampler": getattr(self.config, "bo_sampler", "bo"),
+                "seed": int(getattr(self.config, "bo_seed", 42)),
+                "bo_n_trials": int(getattr(self.config, "bo_n_trials", 0)),
+                "plans": plans,
+                "winner": int(best_idx),
+            }
+            with open(path, "a") as f:
+                f.write(json.dumps(record) + "\n")
+        except Exception as e:  # never let tracing break a run
+            logger.warning("[PhysicalPlanner] BO trace emit failed: %s", e)

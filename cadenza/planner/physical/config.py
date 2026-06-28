@@ -35,6 +35,8 @@ class PhysicalConfig:
     #   sobol  → scrambled Sobol' quasi-random sequence
     #   grid   → coarse grid over the most influential dims (rest random)
     bo_sampler: Literal["bo", "random", "sobol", "grid"] = "bo"
+    # Sampler RNG seed — vary across repeats to get mean±std convergence curves.
+    bo_seed: int = 42
     hv_reference: Tuple[float, float, float] = (0.0, 0.0, 0.0)
 
     # ── Constrained mode ─────────────────────────────────────────────────────

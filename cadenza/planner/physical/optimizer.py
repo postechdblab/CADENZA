@@ -856,7 +856,7 @@ class PhysicalPlanOptimizer:
         trial budget so the comparison is apples-to-apples.
         """
         name = getattr(self.config, "bo_sampler", "bo")
-        seed = 42
+        seed = int(getattr(self.config, "bo_seed", 42))
         if name == "random":
             return optuna.samplers.RandomSampler(seed=seed)
         if name == "sobol":
