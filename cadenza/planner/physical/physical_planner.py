@@ -105,10 +105,13 @@ class PhysicalPlanner:
             "[PhysicalPlanner] Optimizing %d physical plan(s)...", len(physical_plans)
         )
 
-        best_pp: Optional[PhysicalPlan] = None
-        best_score: float = float("-inf")
-        best_idx: int = 0
         self.last_plan_results: List[Dict] = []
+
+        constrained_mode = (
+            getattr(self.config, "latency_max", None) is not None
+            or getattr(self.config, "cost_max", None) is not None
+            or getattr(self.config, "objective_term", "scalar") == "constrained"
+        )
 
         for i, pp in enumerate(physical_plans):
             ops = " → ".join(
@@ -123,15 +126,34 @@ class PhysicalPlanner:
                 pp, validation_data, ground_truth_data, tables=tables
             )
             score = float(result.get("score", float("-inf")))
-            logger.info("[PhysicalPlanner] Plan %d/%d score=%.4f", i + 1, len(physical_plans), score)
+            feasible = bool(result.get("feasible", True))
+            logger.info(
+                "[PhysicalPlanner] Plan %d/%d score=%.4f feasible=%s",
+                i + 1, len(physical_plans), score, feasible,
+            )
 
             # Store per-plan results for report access
             self.last_plan_results.append(result)
 
-            if best_pp is None or score > best_score:
-                best_pp = result["plan"]
-                best_score = score
-                best_idx = i
+        # Soft-penalty constrained mode: the optimizer already folded the
+        # constraint violation into each plan's score, so plan-level
+        # selection reduces to argmax(score) for both modes. We still log
+        # how many plans were feasible for transparency.
+        if constrained_mode:
+            feasible_idx = [
+                i for i, r in enumerate(self.last_plan_results)
+                if bool(r.get("feasible", False))
+            ]
+            logger.info(
+                "[PhysicalPlanner] Constrained: %d/%d plan(s) feasible.",
+                len(feasible_idx), len(self.last_plan_results),
+            )
+        best_idx = max(
+            range(len(self.last_plan_results)),
+            key=lambda i: float(self.last_plan_results[i].get("score", float("-inf"))),
+        )
+        best_pp = self.last_plan_results[best_idx]["plan"]
+        best_score = float(self.last_plan_results[best_idx].get("score", float("-inf")))
 
         self.last_best_idx = best_idx
         winner_ops = " → ".join(

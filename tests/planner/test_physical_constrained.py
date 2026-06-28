@@ -1,0 +1,282 @@
+"""
+T-PPC-* — Constrained BO mode tests (PhysicalPlanOptimizer + PhysicalPlanner).
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from unittest.mock import MagicMock
+
+import pandas as pd
+import pytest
+
+from cadenza.catalog.catalog import (
+    CadenzaCatalog, ColumnSpec, LogicalOpSpec, PhysicalImplSpec,
+)
+from cadenza.catalog.physical_operator import (
+    AlwaysStage, FnBackend, PhysicalOperator,
+)
+from cadenza.common.logical import CatalogNode, Plan, ScanNode, TuneSpec
+from cadenza.common.physical import PhysicalPlan
+from cadenza.planner.physical.config import PhysicalConfig
+from cadenza.planner.physical.optimizer import PhysicalPlanOptimizer
+from cadenza.planner.physical.physical_planner import PhysicalPlanner
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _identity_fn(df: pd.DataFrame) -> pd.DataFrame:
+    return df.assign(out="x")
+
+
+def _make_pp_with_tune() -> PhysicalPlan:
+    node = CatalogNode(
+        id="n1", name="OpA", input="n0", output_prefix="op_",
+        tune={"cascade_t0": TuneSpec(default=0.5, range=(0.0, 1.0))},
+    )
+    plan = Plan(nodes=[ScanNode(id="n0", table="docs"), node], output="n1")
+    return PhysicalPlan(plan=plan)
+
+
+def _mock_rm():
+    rm = MagicMock()
+    profile = MagicMock()
+    profile.total_cost_usd = 0.001
+
+    @contextmanager
+    def _track():
+        t = MagicMock()
+        t.profile.return_value = profile
+        yield t
+
+    rm.track_cost = _track
+    return rm
+
+
+def _make_optimizer(*, latency_max=None, cost_max=None, bo_n_trials=4):
+    cfg = PhysicalConfig(
+        bo_n_trials=bo_n_trials,
+        latency_max=latency_max,
+        cost_max=cost_max,
+        safety_margin=1.0,    # disable margin for deterministic comparisons
+        concurrency_factor=1.0,
+    )
+    engine = MagicMock()
+    engine.execute.return_value = MagicMock(output=pd.DataFrame({"out": ["x"]}))
+    return PhysicalPlanOptimizer(config=cfg, engine=engine, rm=_mock_rm())
+
+
+# ── T-PPC-01: extrapolation math ─────────────────────────────────────────────
+
+def test_ppc_01_extrapolate_linear_in_full_size():
+    opt = _make_optimizer(latency_max=10.0, cost_max=0.5)
+    # Sample: 1s wall (no LLM), $0.01. M/N = 10.
+    cost_full, lat_full = opt._extrapolate(
+        wall_time=1.0, actual_llm_runtime=0.0,
+        estimated_llm_latency=0.0, cost_sample=0.01,
+        sample_size=10, full_size=100,
+    )
+    assert cost_full == pytest.approx(0.10)
+    assert lat_full == pytest.approx(10.0)
+
+
+def test_ppc_01_extrapolate_llm_concurrency():
+    """LLM portion is divided by concurrency_factor; local portion is not."""
+    opt = _make_optimizer()
+    opt.config.concurrency_factor = 4.0
+    # Sample: wall=2s, LLM actual=1.5s (cached fast), LLM estimated=1.0s, local = 0.5s.
+    cost_full, lat_full = opt._extrapolate(
+        wall_time=2.0, actual_llm_runtime=1.5,
+        estimated_llm_latency=1.0, cost_sample=0.0,
+        sample_size=10, full_size=100,
+    )
+    # local_full = 0.5 * 10 = 5.0; llm_full = 1.0 * 10 / 4 = 2.5
+    assert lat_full == pytest.approx(5.0 + 2.5)
+
+
+def test_ppc_01_extrapolate_safety_margin_latency_only():
+    """safety_margin applies only to latency; cost is deterministic."""
+    opt = _make_optimizer()
+    opt.config.safety_margin = 1.5
+    cost_full, lat_full = opt._extrapolate(
+        wall_time=1.0, actual_llm_runtime=0.0,
+        estimated_llm_latency=0.0, cost_sample=0.01,
+        sample_size=10, full_size=100,
+    )
+    assert cost_full == pytest.approx(0.10)   # no margin on cost
+    assert lat_full == pytest.approx(15.0)    # margin only on latency
+
+
+# ── T-PPC-02: constrained mode auto-promotion ────────────────────────────────
+
+def test_ppc_02_auto_promote_to_constrained():
+    """Setting latency_max or cost_max promotes objective_term internally."""
+    pp = _make_pp_with_tune()
+    opt = _make_optimizer(latency_max=100.0, cost_max=1.0, bo_n_trials=2)
+
+    def fake_eval(trial_pp, val_df, gt_df, *, tables=None):
+        return {
+            "quality": 0.7, "cost": 0.01, "latency": 1.0,
+            "cost_full": 0.5, "latency_full": 50.0,
+        }
+    opt._evaluate_plan = fake_eval
+
+    val_df = pd.DataFrame({"text": ["a"] * 5})
+    gt_df = pd.DataFrame({"label": [1] * 5})
+    result = opt.optimize(pp, val_df, gt_df)
+    assert result["objective_term"] == "constrained"
+    assert result["feasible"] is True
+
+
+# ── T-PPC-03: soft penalty steers selection toward the feasible trial ────────
+
+def test_ppc_03_picks_feasible_trial_over_higher_q_infeasible():
+    """Selection is argmax(score) where score = utility - violation penalty.
+    Here the higher-Q trial is infeasible (latency 20s > 10s limit); its
+    penalty drags its score below the feasible lower-Q trial, so the feasible
+    one wins. NOTE: this is a *soft* pull, not a hard feasibility gate — a
+    sufficiently large Q gap could still let an infeasible trial win.
+    """
+    pp = _make_pp_with_tune()
+    opt = _make_optimizer(latency_max=10.0, cost_max=1.0, bo_n_trials=2)
+
+    seq = iter([
+        # Trial 0: Q=0.9 but latency_full=20s > 10 → infeasible
+        {"quality": 0.9, "cost": 0.01, "latency": 1.0,
+         "cost_full": 0.1, "latency_full": 20.0},
+        # Trial 1: Q=0.6 with latency_full=5s ≤ 10 → feasible
+        {"quality": 0.6, "cost": 0.01, "latency": 1.0,
+         "cost_full": 0.1, "latency_full": 5.0},
+    ])
+
+    def fake_eval(trial_pp, val_df, gt_df, *, tables=None):
+        return next(seq)
+    opt._evaluate_plan = fake_eval
+
+    val_df = pd.DataFrame({"text": ["a"] * 5})
+    gt_df = pd.DataFrame({"label": [1] * 5})
+    result = opt.optimize(pp, val_df, gt_df)
+
+    assert result["feasible"] is True
+    assert result["metrics"]["quality"] == pytest.approx(0.6)
+    assert result["metrics"]["latency_full"] == pytest.approx(5.0)
+
+
+# ── T-PPC-04: no feasible trial — smaller violation gets the smaller penalty ─
+
+def test_ppc_04_no_feasible_falls_back_to_min_violation():
+    """When no trial is feasible, the one with the smaller violation gets the
+    smaller penalty. Here trial 1's lower Q is offset by its far smaller
+    latency overrun, so argmax(score) lands on it (the closest-to-feasible).
+    """
+    pp = _make_pp_with_tune()
+    opt = _make_optimizer(latency_max=10.0, cost_max=1.0, bo_n_trials=2)
+
+    seq = iter([
+        # Trial 0: latency violation = 90
+        {"quality": 0.8, "cost": 0.01, "latency": 1.0,
+         "cost_full": 0.1, "latency_full": 100.0},
+        # Trial 1: latency violation = 5 (closer to feasible)
+        {"quality": 0.3, "cost": 0.01, "latency": 1.0,
+         "cost_full": 0.1, "latency_full": 15.0},
+    ])
+
+    def fake_eval(trial_pp, val_df, gt_df, *, tables=None):
+        return next(seq)
+    opt._evaluate_plan = fake_eval
+
+    val_df = pd.DataFrame({"text": ["a"] * 5})
+    gt_df = pd.DataFrame({"label": [1] * 5})
+    result = opt.optimize(pp, val_df, gt_df)
+
+    assert result["feasible"] is False
+    # Closest-to-feasible == trial 1
+    assert result["metrics"]["latency_full"] == pytest.approx(15.0)
+
+
+# ── T-PPC-05: plan-level uses score (penalty already folded in by optimizer) ─
+
+def _make_catalog() -> CadenzaCatalog:
+    op = PhysicalOperator(stages=[
+        AlwaysStage(role="general_purpose", backend=FnBackend(fn=_identity_fn)),
+    ])
+    cat = CadenzaCatalog()
+    cat.register_logical(LogicalOpSpec(
+        name="OpA", op_type="MAP", modality="text",
+        category="ATTRIBUTIVE", description="test",
+        bindings={"input": "string"},
+        outputs=[ColumnSpec(name="out", dtype="string")],
+    ))
+    cat.register_physical(PhysicalImplSpec(
+        impl_id="OpA_impl", logical_name="OpA",
+        backend="cascade", operator=op,
+    ))
+    return cat
+
+
+def test_ppc_05_plan_level_picks_highest_score():
+    """Plan-level argmax(score). The optimizer already folded the constraint
+    penalty into each plan's score, so the high-Q infeasible plan only wins
+    if its score (after penalty) still beats the low-Q feasible plan.
+    """
+    catalog = _make_catalog()
+    config = PhysicalConfig(
+        bo_n_trials=1, router_strategy="random",
+        latency_max=10.0, cost_max=1.0,
+        safety_margin=1.0, concurrency_factor=1.0,
+    )
+    planner = PhysicalPlanner(catalog=catalog, config=config, rm=MagicMock())
+
+    # Stub optimizer.optimize to return two distinct results in order
+    results = [
+        # Plan 0: high Q but infeasible
+        {
+            "plan": PhysicalPlan(plan=Plan(nodes=[
+                ScanNode(id="n0", table="docs"),
+                CatalogNode(id="p0", name="OpA", input="n0", output_prefix="op_"),
+            ], output="p0")),
+            "score": 0.9,
+            "metrics": {"quality": 0.9, "cost": 0.0, "latency": 0.0,
+                        "cost_full": 0.0, "latency_full": 99.0},
+            "history": [], "pareto_set": [], "hv_curve": [],
+            "selected_trial_id": 0,
+            "feasible": False,
+            "violations": {"latency": 89.0, "cost": 0.0},
+            "objective_term": "constrained",
+        },
+        # Plan 1: lower Q but feasible
+        {
+            "plan": PhysicalPlan(plan=Plan(nodes=[
+                ScanNode(id="n0", table="docs"),
+                CatalogNode(id="p1", name="OpA", input="n0", output_prefix="op_"),
+            ], output="p1")),
+            "score": 0.5,
+            "metrics": {"quality": 0.5, "cost": 0.0, "latency": 0.0,
+                        "cost_full": 0.0, "latency_full": 5.0},
+            "history": [], "pareto_set": [], "hv_curve": [],
+            "selected_trial_id": 0,
+            "feasible": True,
+            "violations": {"latency": -5.0, "cost": 0.0},
+            "objective_term": "constrained",
+        },
+    ]
+
+    # Patch the planner's compiler & optimizer
+    planner.compiler.compile_plans = MagicMock(
+        return_value=[r["plan"] for r in results]
+    )
+    seq = iter(results)
+    planner.optimizer.optimize = MagicMock(side_effect=lambda *a, **k: next(seq))
+
+    val_df = pd.DataFrame({"text": ["a"] * 5})
+    gt_df = pd.DataFrame({"label": [1] * 5})
+    candidates = [r["plan"].plan for r in results]
+    winner = planner.plan(
+        candidates=candidates,
+        validation_data=val_df,
+        ground_truth_data=gt_df,
+    )
+    # Soft-penalty selection: score=0.9 (plan 0, infeasible) beats score=0.5
+    # (plan 1, feasible). In the new semantics, the optimizer's score has
+    # *already* paid the constraint penalty, so plan-level just argmax(score).
+    assert planner.last_best_idx == 0
+    assert winner is results[0]["plan"]

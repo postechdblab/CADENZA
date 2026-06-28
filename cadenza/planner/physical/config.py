@@ -27,8 +27,26 @@ class PhysicalConfig:
 
     # ── Bayesian Optimisation ────────────────────────────────────────────────
     bo_n_trials: int = 5
-    objective_term: Literal["scalar", "pareto_hv"] = "scalar"
+    objective_term: Literal["scalar", "pareto_hv", "constrained"] = "scalar"
     hv_reference: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+
+    # ── Constrained mode ─────────────────────────────────────────────────────
+    # Hard limits expressed in **full-data** units (seconds, USD). BO evaluates
+    # each trial on the validation sample and extrapolates to full data via
+    # M/N scaling before checking feasibility.
+    #
+    # Setting either field auto-promotes objective_term to "constrained" inside
+    # the optimizer. Leave both None for the standard weighted-utility loop.
+    latency_max: Optional[float] = None
+    cost_max: Optional[float] = None
+
+    # LLM concurrency assumed when extrapolating LLM latency to full data.
+    # latency_llm_full ≈ estimated_llm_latency_sample * (M/N) / concurrency_factor
+    concurrency_factor: float = 1.0
+
+    # Multiplier applied to the extrapolated (cost, latency) before comparing
+    # to the user limit — guards against under-estimation on small samples.
+    safety_margin: float = 1.2
 
     # ── Router synthesis ─────────────────────────────────────────────────────
     router_strategy: Literal["generative", "random"] = "generative"

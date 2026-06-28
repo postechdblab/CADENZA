@@ -219,13 +219,40 @@ class PhysicalPlanOptimizer:
             logger.info(
                 "    > Single eval: Q=%.4f, Score=%.4f", q, score,
             )
+            l_max = getattr(self.config, "latency_max", None)
+            c_max = getattr(self.config, "cost_max", None)
+            full_size = self._full_data_size(validation_data, tables)
+            cost_full = float(metrics.get("cost_full", metrics.get("cost", 0.0)))
+            lat_full = float(metrics.get("latency_full", metrics.get("latency", 0.0)))
+            v_lat = (lat_full - float(l_max)) if l_max is not None else 0.0
+            v_cost = (cost_full - float(c_max)) if c_max is not None else 0.0
+            feasible = v_lat <= 0.0 and v_cost <= 0.0
             return {
                 "plan": pp, "score": score, "metrics": metrics,
                 "history": [], "pareto_set": [], "hv_curve": [],
                 "selected_trial_id": -1,
+                "feasible": bool(feasible),
+                "violations": {"latency": v_lat, "cost": v_cost},
+                "objective_term": (
+                    "constrained" if (l_max is not None or c_max is not None)
+                    else self.config.objective_term
+                ),
+                "_full_size": int(full_size),
             }
 
+        # Auto-promote to constrained mode when the user supplied any limit.
+        latency_max = getattr(self.config, "latency_max", None)
+        cost_max = getattr(self.config, "cost_max", None)
+        has_constraints = latency_max is not None or cost_max is not None
+
         objective_term = self.config.objective_term
+        if has_constraints and objective_term != "constrained":
+            logger.info(
+                "    > latency_max/cost_max set → promoting objective_term "
+                "from %r to 'constrained'.", objective_term,
+            )
+            objective_term = "constrained"
+
         logger.info(
             "    > Optimizing Plan (Trials=%d, Objective=%s)",
             self.config.bo_n_trials, objective_term,
@@ -272,16 +299,29 @@ class PhysicalPlanOptimizer:
             )
             q, cost_raw, lat_raw, c_norm, l_norm = compute_norms(metrics)
             hv_pt = to_hv_point(q, c_norm, l_norm)
+            cost_full = float(metrics.get("cost_full", cost_raw))
+            lat_full = float(metrics.get("latency_full", lat_raw))
             trial.set_user_attr("metrics", {
                 "quality": q, "cost": cost_raw, "latency": lat_raw,
+                "cost_full": cost_full, "latency_full": lat_full,
                 "llm_calls": metrics.get("llm_calls", 0),
                 "llm_ratio": metrics.get("llm_ratio", 0.0),
             })
             trial.set_user_attr("normalized_metrics", {"q": q, "c": c_norm, "l": l_norm})
             trial.set_user_attr("hv_point", {"q": hv_pt[0], "l_u": hv_pt[1], "c_u": hv_pt[2]})
+            # Constraint violation (≤0 means feasible). Stored even in non-
+            # constrained modes so reports can flag budget overruns.
+            v_lat = (lat_full - float(latency_max)) if latency_max is not None else 0.0
+            v_cost = (cost_full - float(cost_max)) if cost_max is not None else 0.0
+            trial.set_user_attr("violations", {"latency": v_lat, "cost": v_cost})
+            trial.set_user_attr(
+                "feasible", bool(v_lat <= 0.0 and v_cost <= 0.0),
+            )
             return {
                 "q": q, "cost_raw": cost_raw, "lat_raw": lat_raw,
                 "c_norm": c_norm, "l_norm": l_norm, "hv_pt": hv_pt,
+                "cost_full": cost_full, "lat_full": lat_full,
+                "v_lat": v_lat, "v_cost": v_cost,
             }
 
         default_map = self._collect_default_param_values(pp)
@@ -320,6 +360,108 @@ class PhysicalPlanOptimizer:
 
             selected_trial = study.best_trial
             selected_score = float(selected_trial.value)
+
+        elif objective_term == "constrained":
+            # Soft-penalty constrained BO. We learned the hard way that
+            # extrapolation from a 50-row validation sample to full data is
+            # too noisy (cache + cascade-routing differences) to power
+            # *hard* feasibility filtering: trials end up either all
+            # infeasible (closest-fallback lottery) or with a single
+            # feasibility outlier that dominates plan-level selection.
+            #
+            # Soft penalty adds the violation as a smooth, capped term in
+            # the weighted-utility score. BO still ranks trials cleanly,
+            # the constraint pulls (not gates) the search toward budget,
+            # and selection reduces to plain argmax(score) — no separate
+            # feasibility/closest-fallback branches.
+            l_max = float(latency_max) if latency_max is not None else float("inf")
+            c_max = float(cost_max) if cost_max is not None else float("inf")
+
+            # Log-scale penalty so the gradient remains informative even
+            # when extrapolated violations span orders of magnitude (Q7-style
+            # cartesian sample → full scaling routinely makes some trials
+            # 10-100× over the limit; a relu-with-cap would saturate and
+            # treat all of them identically). With log1p, a 1× violation
+            # costs ≈0.7×weight, a 10× violation ≈2.4×weight, a 100× violation
+            # ≈4.6×weight — keeps trials separable across the BO search space.
+            #
+            # Base score keeps weighted_utility so that, when the constraint
+            # is loose enough to never bind, behaviour collapses back to the
+            # scalar/balanced loop (Q traded off against cost/latency). A
+            # pure-Q base degenerates to "always pick 100% LLM" in the
+            # unconstrained limit, blowing past the implicit operating point
+            # the user already has from optimize_for. The penalty is in
+            # *user-budget units* and the weighted_utility norms are in
+            # *log1p(sample) / log1p(baseline_max)* units — different
+            # quantities, so no double counting.
+            penalty_weight = 0.5 * max(float(self.config.safety_margin), 1.0)
+
+            def _rel_viol(value: float, limit: float) -> float:
+                if not math.isfinite(limit) or limit <= 0:
+                    return 0.0
+                return max(0.0, (value - limit) / limit)
+
+            def objective_constrained(trial: optuna.Trial) -> float:
+                out = run_trial(trial)
+                base = weighted_utility(out["q"], out["c_norm"], out["l_norm"])
+                v_lat_rel = _rel_viol(out["lat_full"], l_max)
+                v_cost_rel = _rel_viol(out["cost_full"], c_max)
+                penalty = penalty_weight * (
+                    math.log1p(v_lat_rel) + math.log1p(v_cost_rel)
+                )
+                score = base - penalty
+                feasible = (out["v_lat"] <= 0.0) and (out["v_cost"] <= 0.0)
+                trial.set_user_attr("scalar_score", float(score))
+                trial.set_user_attr("constraint_penalty", float(penalty))
+                logger.info(
+                    "      Trial %d: Q=%.4f base=%.4f pen=%.4f score=%.4f | "
+                    "lat_full=%.1fs (≤%s) | cost_full=$%.4f (≤%s) | %s",
+                    trial.number, out["q"], base, penalty, score,
+                    out["lat_full"], f"{l_max:.1f}" if math.isfinite(l_max) else "∞",
+                    out["cost_full"], f"{c_max:.4f}" if math.isfinite(c_max) else "∞",
+                    "FEASIBLE" if feasible else "infeasible",
+                )
+                return float(score)
+
+            n_startup = 0 if warmups else 3
+            try:
+                from optuna.integration import BoTorchSampler
+                sampler = BoTorchSampler(n_startup_trials=n_startup, seed=42)
+            except Exception:
+                logger.warning(
+                    "BoTorchSampler (constrained) unavailable, falling back to "
+                    "TPESampler."
+                )
+                sampler = optuna.samplers.TPESampler(
+                    n_startup_trials=n_startup, seed=42,
+                )
+
+            study = optuna.create_study(direction="maximize", sampler=sampler)
+            for w in warmups[: max(0, self.config.bo_n_trials)]:
+                study.enqueue_trial(w)
+
+            study.optimize(
+                objective_constrained,
+                n_trials=self.config.bo_n_trials,
+            )
+
+            # Plain argmax(score). No feasibility branching — the penalty
+            # already weighs violations into the score.
+            selected_trial = study.best_trial
+            selected_score = float(selected_trial.value)
+            n_feasible = sum(
+                1 for t in study.trials
+                if t.state == optuna.trial.TrialState.COMPLETE
+                and (t.user_attrs or {}).get("feasible") is True
+            )
+            logger.info(
+                "    > Constrained (soft): %d feasible trial(s); "
+                "selected trial %d (Q=%.4f, score=%.4f, feasible=%s).",
+                n_feasible, selected_trial.number,
+                float((selected_trial.user_attrs or {}).get("metrics", {}).get("quality", 0.0)),
+                selected_score,
+                (selected_trial.user_attrs or {}).get("feasible", False),
+            )
 
         else:  # pareto_hv
             try:
@@ -421,11 +563,17 @@ class PhysicalPlanOptimizer:
                     "scalar_score", weighted_utility(q, c_norm, l_norm)
                 )
             )
+            viol = (t.user_attrs or {}).get("violations", {}) or {}
             records.append({
                 "trial_id": t.number, "Q": q, "Latency(s)": lat_raw,
                 "Cost($)": cost_raw, "L_norm": l_norm, "C_norm": c_norm,
                 "L_u": hv_pt[1], "C_u": hv_pt[2], "Score": score,
                 "HV@T": hv_t, "Selected": (t.number == selected_trial.number),
+                "Lat_full(s)": float(m.get("latency_full", lat_raw)),
+                "Cost_full($)": float(m.get("cost_full", cost_raw)),
+                "V_lat": float(viol.get("latency", 0.0)),
+                "V_cost": float(viol.get("cost", 0.0)),
+                "Feasible": bool((t.user_attrs or {}).get("feasible", True)),
             })
 
         all_pts = [(float(r["Q"]), float(r["L_u"]), float(r["C_u"])) for r in records]
@@ -461,11 +609,13 @@ class PhysicalPlanOptimizer:
                 "trial_id": t.number,
                 "score": float(
                     (t.user_attrs or {}).get("scalar_score", 0.0)
-                ) if objective_term == "scalar" else float("nan"),
+                ) if objective_term in ("scalar", "constrained") else float("nan"),
                 "params": self._unflatten_params(t.params),
                 "metrics": (t.user_attrs or {}).get("metrics", {}),
                 "normalized": (t.user_attrs or {}).get("normalized_metrics", {}),
                 "hv_point": (t.user_attrs or {}).get("hv_point", {}),
+                "violations": (t.user_attrs or {}).get("violations", {}),
+                "feasible": bool((t.user_attrs or {}).get("feasible", True)),
                 "is_pareto": t.number in {r["trial_id"] for r in pareto_set},
                 "hv_at_T": hv_curve[idx] if idx < len(hv_curve) else 0.0,
                 "duration_sec": (
@@ -491,6 +641,11 @@ class PhysicalPlanOptimizer:
             "pareto_set": pareto_set,
             "hv_curve": hv_curve,
             "selected_trial_id": selected_trial.number,
+            "feasible": bool(
+                (selected_trial.user_attrs or {}).get("feasible", True)
+            ),
+            "violations": (selected_trial.user_attrs or {}).get("violations", {}),
+            "objective_term": objective_term,
         }
 
     # ── Param space helpers ───────────────────────────────────────────────────
@@ -678,6 +833,52 @@ class PhysicalPlanOptimizer:
 
     # ── Plan evaluation ───────────────────────────────────────────────────────
 
+    def _full_data_size(
+        self,
+        val_df: pd.DataFrame,
+        tables: Optional[Dict[str, pd.DataFrame]],
+    ) -> int:
+        """Largest table in ``tables`` (the production input). Falls back to
+        the validation sample size when no tables are passed.
+        """
+        if tables:
+            sizes = [len(v) for v in tables.values() if v is not None]
+            if sizes:
+                return max(sizes)
+        return max(len(val_df), 1)
+
+    def _extrapolate(
+        self,
+        wall_time: float,
+        actual_llm_runtime: float,
+        estimated_llm_latency: float,
+        cost_sample: float,
+        sample_size: int,
+        full_size: int,
+    ) -> Tuple[float, float]:
+        """Project sample (cost, latency) → full-data (cost, latency).
+
+        Cost scales linearly (no margin — cost is deterministic in token×rate).
+        Latency is split into LLM (RPM-bound) and local (worker-bound) parts;
+        each is scaled by M/N independently. LLM part is further divided by
+        ``concurrency_factor``. ``safety_margin`` is applied to the latency
+        projection only — that's where small-sample noise actually matters.
+        """
+        if sample_size <= 0:
+            return float("inf"), float("inf")
+        scale = float(full_size) / float(sample_size)
+
+        cost_full = cost_sample * scale
+
+        local_lat_sample = max(wall_time - actual_llm_runtime, 0.0)
+        local_lat_full = local_lat_sample * scale
+        conc = max(float(self.config.concurrency_factor), 1.0)
+        llm_lat_full = estimated_llm_latency * scale / conc
+        latency_full = local_lat_full + llm_lat_full
+
+        margin = max(float(self.config.safety_margin), 1.0)
+        return cost_full, latency_full * margin
+
     def _evaluate_plan(
         self,
         pp: PhysicalPlan,
@@ -753,8 +954,20 @@ class PhysicalPlanOptimizer:
                         llm_calls += cs["rows_in"]
             llm_ratio = llm_calls / total_rows if total_rows else 0.0
 
+            full_size = self._full_data_size(val_df, tables)
+            cost_full, latency_full = self._extrapolate(
+                wall_time=wall_time,
+                actual_llm_runtime=actual_llm_runtime,
+                estimated_llm_latency=estimated_llm_latency,
+                cost_sample=cost,
+                sample_size=len(val_df),
+                full_size=full_size,
+            )
+
             return {
                 "quality": quality, "cost": cost, "latency": latency,
+                "cost_full": cost_full, "latency_full": latency_full,
+                "full_size": int(full_size), "sample_size": int(len(val_df)),
                 "llm_calls": llm_calls, "llm_ratio": llm_ratio,
             }
 
@@ -762,4 +975,8 @@ class PhysicalPlanOptimizer:
             logger.warning("      [Fail] Plan execution failed: %s", e)
             # Return worst-case metrics so failed plans are never selected.
             # latency=inf ensures they rank last on the Pareto front.
-            return {"quality": 0.0, "cost": float("inf"), "latency": float("inf")}
+            return {
+                "quality": 0.0,
+                "cost": float("inf"), "latency": float("inf"),
+                "cost_full": float("inf"), "latency_full": float("inf"),
+            }
