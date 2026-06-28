@@ -339,7 +339,7 @@ class PhysicalPlanOptimizer:
                 return float(score)
 
             n_startup = 0 if warmups else 3
-            sampler = self._build_sampler(n_startup, space_map)
+            sampler = self._build_sampler(n_startup, space_map, default_map)
             logger.info(
                 "    > Scalar tuner sampler=%s",
                 getattr(self.config, "bo_sampler", "bo"),
@@ -850,7 +850,7 @@ class PhysicalPlanOptimizer:
 
     # ── Sampler selection (ablation exp 1: BO vs random/Sobol/grid) ───────────
 
-    def _build_sampler(self, n_startup: int, space_map):
+    def _build_sampler(self, n_startup: int, space_map, default_map=None):
         """Return the Optuna sampler for the scalar objective per
         ``config.bo_sampler``. All samplers share the same search space and
         trial budget so the comparison is apples-to-apples.
@@ -865,7 +865,8 @@ class PhysicalPlanOptimizer:
             )
         if name == "grid":
             search_space = self._build_grid_search_space(
-                space_map, max_dims=3, n_trials=self.config.bo_n_trials,
+                space_map, default_map or {}, max_dims=3,
+                n_trials=self.config.bo_n_trials,
             )
             if search_space:
                 return optuna.samplers.GridSampler(search_space, seed=seed)
@@ -884,31 +885,41 @@ class PhysicalPlanOptimizer:
             )
             return optuna.samplers.TPESampler(n_startup_trials=n_startup, seed=seed)
 
-    def _build_grid_search_space(self, space_map, max_dims: int = 3, n_trials: int = 20):
-        """Coarse grid over the first ``max_dims`` tunable params (rest are
-        sampled randomly by GridSampler). Points-per-dim are chosen so the grid
-        size is on the order of the trial budget.
+    def _build_grid_search_space(self, space_map, default_map, max_dims: int = 3, n_trials: int = 20):
+        """Coarse grid for GridSampler. GridSampler requires EVERY suggested
+        param to be in the search space, so we include all of them: the first
+        ``max_dims`` (sorted by key for determinism) get a multi-point grid;
+        the rest are pinned to a single value (their warm-start default), i.e.
+        "grid over the top dims, hold the others fixed". Points-per-dim are
+        chosen so the grid size is on the order of the trial budget.
         """
         import numpy as np
 
-        flat = [
-            (f"{nid}__{pname}", spec)
-            for nid, ps in (space_map or {}).items()
-            for pname, spec in ps.items()
-        ]
+        flat = sorted(
+            (
+                (f"{nid}__{pname}", spec, (default_map.get(nid, {}) or {}).get(pname))
+                for nid, ps in (space_map or {}).items()
+                for pname, spec in ps.items()
+            ),
+            key=lambda t: t[0],
+        )
         if not flat:
             return {}
-        dims = flat[:max_dims]
-        k = len(dims)
+        k = min(max_dims, len(flat))
         pts = max(2, int(round(n_trials ** (1.0 / k)))) if k else 2
         space = {}
-        for key, spec in dims:
-            if isinstance(spec, IntParamSpec):
-                lo, hi = int(spec.low), int(spec.high)
-                vals = sorted({int(round(v)) for v in np.linspace(lo, hi, pts)})
+        for i, (key, spec, dflt) in enumerate(flat):
+            if i < max_dims:
+                if isinstance(spec, IntParamSpec):
+                    lo, hi = int(spec.low), int(spec.high)
+                    vals = sorted({int(round(v)) for v in np.linspace(lo, hi, pts)})
+                else:
+                    lo, hi = float(spec.low), float(spec.high)
+                    vals = [float(v) for v in np.linspace(lo, hi, pts)]
             else:
-                lo, hi = float(spec.low), float(spec.high)
-                vals = [float(v) for v in np.linspace(lo, hi, pts)]
+                # pinned to the warm-start default (mid-range if unknown)
+                d = dflt if dflt is not None else (float(spec.low) + float(spec.high)) / 2.0
+                vals = [float(d)]
             space[key] = vals
         return space
 
