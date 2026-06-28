@@ -26,6 +26,17 @@ from cadenza.planner.physical.optimizer import PhysicalPlanOptimizer
 
 logger = logging.getLogger(__name__)
 
+# In-process cache of compiled physical plans keyed by instruction, used only
+# when CADENZA_FREEZE_PLANS is set (ablation experiments). Lets a single-process
+# sweep reuse one fixed candidate-plan set across samplers/seeds. Clear with
+# clear_frozen_plans().
+_FROZEN_PLANS: Dict[str, List] = {}
+
+
+def clear_frozen_plans() -> None:
+    """Drop the in-process frozen-plan cache (call between queries)."""
+    _FROZEN_PLANS.clear()
+
 
 class PhysicalPlanner:
     """End-to-end physical planner: compile + optimize candidate logical plans.
@@ -92,14 +103,35 @@ class PhysicalPlanner:
         if not candidates:
             raise ValueError("candidates must be non-empty.")
 
-        logger.info("[PhysicalPlanner] Compiling %d candidate plan(s)...", len(candidates))
-        physical_plans = self.compiler.compile_plans(candidates)
-
-        if not physical_plans:
-            raise RuntimeError(
-                "PhysicalPlanCompiler returned no plans. "
-                "Check that all CATALOG nodes have registered physical operators."
+        # Plan-freeze (ablation experiments): when CADENZA_FREEZE_PLANS is set,
+        # compile the candidate plans (logical→physical incl. generative router
+        # synthesis) ONCE per instruction and reuse the compiled set across
+        # later runs. This (a) fixes the candidate plans so a BO-vs-baseline
+        # sampler comparison is apples-to-apples, and (b) skips the expensive
+        # router synthesis on every repeat. No-op (default) when unset.
+        import os as _os
+        _freeze = bool(_os.environ.get("CADENZA_FREEZE_PLANS"))
+        _key = getattr(self.compiler, "instruction", "") or "" if _freeze else ""
+        if _key and _key in _FROZEN_PLANS:
+            physical_plans = _FROZEN_PLANS[_key]
+            logger.info(
+                "[PhysicalPlanner] Reusing %d FROZEN physical plan(s).",
+                len(physical_plans),
             )
+        else:
+            logger.info(
+                "[PhysicalPlanner] Compiling %d candidate plan(s)...",
+                len(candidates),
+            )
+            physical_plans = self.compiler.compile_plans(candidates)
+            if not physical_plans:
+                raise RuntimeError(
+                    "PhysicalPlanCompiler returned no plans. "
+                    "Check that all CATALOG nodes have registered physical operators."
+                )
+            if _key:
+                _FROZEN_PLANS[_key] = physical_plans
+        self.last_physical_plans = physical_plans
 
         logger.info(
             "[PhysicalPlanner] Optimizing %d physical plan(s)...", len(physical_plans)
