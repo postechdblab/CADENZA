@@ -135,11 +135,16 @@ class PhysicalPlanner:
             # Store per-plan results for report access
             self.last_plan_results.append(result)
 
-        # Soft-penalty constrained mode: the optimizer already folded the
-        # constraint violation into each plan's score, so plan-level
-        # selection reduces to argmax(score) for both modes. We still log
-        # how many plans were feasible for transparency.
+        def _score(i: int) -> float:
+            return float(self.last_plan_results[i].get("score", float("-inf")))
+
         if constrained_mode:
+            # Feasibility-first across plans, mirroring the optimizer's
+            # per-plan trial selection: pick the highest-score plan among the
+            # feasible ones. If no plan is feasible, fall back to the
+            # closest-to-feasible plan (smallest total relative violation).
+            # The per-plan score is the plain weighted utility (no penalty),
+            # so feasibility must be enforced here, not via the score.
             feasible_idx = [
                 i for i, r in enumerate(self.last_plan_results)
                 if bool(r.get("feasible", False))
@@ -148,12 +153,33 @@ class PhysicalPlanner:
                 "[PhysicalPlanner] Constrained: %d/%d plan(s) feasible.",
                 len(feasible_idx), len(self.last_plan_results),
             )
-        best_idx = max(
-            range(len(self.last_plan_results)),
-            key=lambda i: float(self.last_plan_results[i].get("score", float("-inf"))),
-        )
+            if feasible_idx:
+                best_idx = max(feasible_idx, key=_score)
+            else:
+                l_max = getattr(self.config, "latency_max", None)
+                c_max = getattr(self.config, "cost_max", None)
+
+                def _plan_rel_viol(i: int) -> float:
+                    m = self.last_plan_results[i].get("metrics", {}) or {}
+                    tot = 0.0
+                    if l_max is not None and l_max > 0:
+                        tot += max(0.0, (m.get("latency_full", 0.0) - l_max) / l_max)
+                    if c_max is not None and c_max > 0:
+                        tot += max(0.0, (m.get("cost_full", 0.0) - c_max) / c_max)
+                    return tot
+
+                best_idx = min(
+                    range(len(self.last_plan_results)), key=_plan_rel_viol
+                )
+                logger.warning(
+                    "[PhysicalPlanner] Constrained: no feasible plan; picking "
+                    "closest-to-feasible plan %d.", best_idx + 1,
+                )
+        else:
+            best_idx = max(range(len(self.last_plan_results)), key=_score)
+
         best_pp = self.last_plan_results[best_idx]["plan"]
-        best_score = float(self.last_plan_results[best_idx].get("score", float("-inf")))
+        best_score = _score(best_idx)
 
         self.last_best_idx = best_idx
         winner_ops = " → ".join(

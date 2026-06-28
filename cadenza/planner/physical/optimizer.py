@@ -362,61 +362,56 @@ class PhysicalPlanOptimizer:
             selected_score = float(selected_trial.value)
 
         elif objective_term == "constrained":
-            # Soft-penalty constrained BO. We learned the hard way that
-            # extrapolation from a 50-row validation sample to full data is
-            # too noisy (cache + cascade-routing differences) to power
-            # *hard* feasibility filtering: trials end up either all
-            # infeasible (closest-fallback lottery) or with a single
-            # feasibility outlier that dominates plan-level selection.
+            # Native constrained BO via Optuna's ``constraints_func``. The
+            # objective is the plain weighted utility; feasibility is handled
+            # as a *first-class constraint* (a separate GP per constraint
+            # under BoTorch, feasibility-weighted acquisition) rather than
+            # folded into the score with a hand-tuned penalty weight. This
+            # removes the only magic constant the old soft-penalty path had
+            # and makes selection genuinely feasibility-first.
             #
-            # Soft penalty adds the violation as a smooth, capped term in
-            # the weighted-utility score. BO still ranks trials cleanly,
-            # the constraint pulls (not gates) the search toward budget,
-            # and selection reduces to plain argmax(score) — no separate
-            # feasibility/closest-fallback branches.
+            # The constraint values are *relative* full-data violations
+            # ((full - limit) / limit, ≤0 feasible) derived below from each
+            # trial's extrapolated metrics. The join-aware extrapolation
+            # (_extrapolate / _effective_full_size) is what makes those values
+            # trustworthy enough to gate on — earlier linear extrapolation was
+            # too noisy, which is why the previous implementation fell back to
+            # a soft penalty instead.
             l_max = float(latency_max) if latency_max is not None else float("inf")
             c_max = float(cost_max) if cost_max is not None else float("inf")
 
-            # Log-scale penalty so the gradient remains informative even
-            # when extrapolated violations span orders of magnitude (Q7-style
-            # cartesian sample → full scaling routinely makes some trials
-            # 10-100× over the limit; a relu-with-cap would saturate and
-            # treat all of them identically). With log1p, a 1× violation
-            # costs ≈0.7×weight, a 10× violation ≈2.4×weight, a 100× violation
-            # ≈4.6×weight — keeps trials separable across the BO search space.
-            #
-            # Base score keeps weighted_utility so that, when the constraint
-            # is loose enough to never bind, behaviour collapses back to the
-            # scalar/balanced loop (Q traded off against cost/latency). A
-            # pure-Q base degenerates to "always pick 100% LLM" in the
-            # unconstrained limit, blowing past the implicit operating point
-            # the user already has from optimize_for. The penalty is in
-            # *user-budget units* and the weighted_utility norms are in
-            # *log1p(sample) / log1p(baseline_max)* units — different
-            # quantities, so no double counting.
-            penalty_weight = 0.5 * max(float(self.config.safety_margin), 1.0)
+            # Constraint values are *relative* violations ((full-limit)/limit),
+            # so latency-seconds and cost-dollars share an O(1) scale and the
+            # constraint GP isn't dominated by raw magnitudes. Capped to a
+            # finite band so a failed trial (inf metrics) or a wildly-over plan
+            # cannot blow up GP fitting; ≤0 means feasible.
+            _VIOL_CAP = 10.0
 
-            def _rel_viol(value: float, limit: float) -> float:
+            def _rel_constraint(full: float, limit: float) -> float:
                 if not math.isfinite(limit) or limit <= 0:
-                    return 0.0
-                return max(0.0, (value - limit) / limit)
+                    return -1.0  # no active limit → trivially feasible
+                if not math.isfinite(full):
+                    return _VIOL_CAP  # failed trial → strongly infeasible
+                rel = (float(full) - limit) / limit
+                return max(-1.0, min(rel, _VIOL_CAP))
+
+            def constraints_func(trial: optuna.trial.FrozenTrial):
+                m = (trial.user_attrs or {}).get("metrics", {}) or {}
+                # Always two constraints (latency, cost) for a stable signature.
+                return (
+                    _rel_constraint(m.get("latency_full", 0.0), l_max),
+                    _rel_constraint(m.get("cost_full", 0.0), c_max),
+                )
 
             def objective_constrained(trial: optuna.Trial) -> float:
                 out = run_trial(trial)
-                base = weighted_utility(out["q"], out["c_norm"], out["l_norm"])
-                v_lat_rel = _rel_viol(out["lat_full"], l_max)
-                v_cost_rel = _rel_viol(out["cost_full"], c_max)
-                penalty = penalty_weight * (
-                    math.log1p(v_lat_rel) + math.log1p(v_cost_rel)
-                )
-                score = base - penalty
+                score = weighted_utility(out["q"], out["c_norm"], out["l_norm"])
                 feasible = (out["v_lat"] <= 0.0) and (out["v_cost"] <= 0.0)
                 trial.set_user_attr("scalar_score", float(score))
-                trial.set_user_attr("constraint_penalty", float(penalty))
                 logger.info(
-                    "      Trial %d: Q=%.4f base=%.4f pen=%.4f score=%.4f | "
-                    "lat_full=%.1fs (≤%s) | cost_full=$%.4f (≤%s) | %s",
-                    trial.number, out["q"], base, penalty, score,
+                    "      Trial %d: Q=%.4f score=%.4f | lat_full=%.1fs (≤%s) | "
+                    "cost_full=$%.4f (≤%s) | %s",
+                    trial.number, out["q"], score,
                     out["lat_full"], f"{l_max:.1f}" if math.isfinite(l_max) else "∞",
                     out["cost_full"], f"{c_max:.4f}" if math.isfinite(c_max) else "∞",
                     "FEASIBLE" if feasible else "infeasible",
@@ -426,13 +421,17 @@ class PhysicalPlanOptimizer:
             n_startup = 0 if warmups else 3
             try:
                 from optuna.integration import BoTorchSampler
-                sampler = BoTorchSampler(n_startup_trials=n_startup, seed=42)
+                sampler = BoTorchSampler(
+                    constraints_func=constraints_func,
+                    n_startup_trials=n_startup, seed=42,
+                )
             except Exception:
                 logger.warning(
                     "BoTorchSampler (constrained) unavailable, falling back to "
                     "TPESampler."
                 )
                 sampler = optuna.samplers.TPESampler(
+                    constraints_func=constraints_func,
                     n_startup_trials=n_startup, seed=42,
                 )
 
@@ -445,19 +444,41 @@ class PhysicalPlanOptimizer:
                 n_trials=self.config.bo_n_trials,
             )
 
-            # Plain argmax(score). No feasibility branching — the penalty
-            # already weighs violations into the score.
-            selected_trial = study.best_trial
-            selected_score = float(selected_trial.value)
-            n_feasible = sum(
-                1 for t in study.trials
+            completed = [
+                t for t in study.trials
                 if t.state == optuna.trial.TrialState.COMPLETE
-                and (t.user_attrs or {}).get("feasible") is True
+            ]
+            n_feasible = sum(
+                1 for t in completed
+                if (t.user_attrs or {}).get("feasible") is True
+            )
+            # Optuna's best_trial is feasibility-first: best objective among
+            # feasible trials. When *no* trial is feasible it raises, so we
+            # fall back to the closest-to-feasible trial (smallest total
+            # relative violation — relative so seconds and dollars compare).
+            try:
+                selected_trial = study.best_trial
+            except ValueError:
+                def _total_rel_viol(t: optuna.trial.FrozenTrial) -> float:
+                    m = (t.user_attrs or {}).get("metrics", {}) or {}
+                    tot = 0.0
+                    if latency_max is not None and l_max > 0:
+                        tot += max(0.0, (m.get("latency_full", 0.0) - l_max) / l_max)
+                    if cost_max is not None and c_max > 0:
+                        tot += max(0.0, (m.get("cost_full", 0.0) - c_max) / c_max)
+                    return tot
+                selected_trial = min(completed, key=_total_rel_viol)
+                logger.warning(
+                    "    > Constrained: no feasible trial; falling back to "
+                    "closest-to-feasible trial %d.", selected_trial.number,
+                )
+            selected_score = float(
+                (selected_trial.user_attrs or {}).get("scalar_score", 0.0)
             )
             logger.info(
-                "    > Constrained (soft): %d feasible trial(s); "
+                "    > Constrained (native): %d/%d feasible trial(s); "
                 "selected trial %d (Q=%.4f, score=%.4f, feasible=%s).",
-                n_feasible, selected_trial.number,
+                n_feasible, len(completed), selected_trial.number,
                 float((selected_trial.user_attrs or {}).get("metrics", {}).get("quality", 0.0)),
                 selected_score,
                 (selected_trial.user_attrs or {}).get("feasible", False),

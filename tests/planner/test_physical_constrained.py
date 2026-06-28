@@ -179,14 +179,12 @@ def test_ppc_02_auto_promote_to_constrained():
     assert result["feasible"] is True
 
 
-# ── T-PPC-03: soft penalty steers selection toward the feasible trial ────────
+# ── T-PPC-03: feasibility-first trial selection ──────────────────────────────
 
 def test_ppc_03_picks_feasible_trial_over_higher_q_infeasible():
-    """Selection is argmax(score) where score = utility - violation penalty.
-    Here the higher-Q trial is infeasible (latency 20s > 10s limit); its
-    penalty drags its score below the feasible lower-Q trial, so the feasible
-    one wins. NOTE: this is a *soft* pull, not a hard feasibility gate — a
-    sufficiently large Q gap could still let an infeasible trial win.
+    """Native constrained selection is feasibility-first: the feasible trial
+    wins over a higher-Q infeasible one (latency 20s > 10s limit), regardless
+    of the Q gap — Optuna's best_trial only ranks among feasible trials.
     """
     pp = _make_pp_with_tune()
     opt = _make_optimizer(latency_max=10.0, cost_max=1.0, bo_n_trials=2)
@@ -213,12 +211,13 @@ def test_ppc_03_picks_feasible_trial_over_higher_q_infeasible():
     assert result["metrics"]["latency_full"] == pytest.approx(5.0)
 
 
-# ── T-PPC-04: no feasible trial — smaller violation gets the smaller penalty ─
+# ── T-PPC-04: no feasible trial — fall back to closest-to-feasible ───────────
 
 def test_ppc_04_no_feasible_falls_back_to_min_violation():
-    """When no trial is feasible, the one with the smaller violation gets the
-    smaller penalty. Here trial 1's lower Q is offset by its far smaller
-    latency overrun, so argmax(score) lands on it (the closest-to-feasible).
+    """When no trial is feasible, Optuna's best_trial raises, so we fall back
+    to the trial with the smallest total relative violation (closest to
+    feasible) — here trial 1 (15s overrun) over trial 0 (100s overrun),
+    even though trial 0 has higher Q.
     """
     pp = _make_pp_with_tune()
     opt = _make_optimizer(latency_max=10.0, cost_max=1.0, bo_n_trials=2)
@@ -245,7 +244,7 @@ def test_ppc_04_no_feasible_falls_back_to_min_violation():
     assert result["metrics"]["latency_full"] == pytest.approx(15.0)
 
 
-# ── T-PPC-05: plan-level uses score (penalty already folded in by optimizer) ─
+# ── T-PPC-05: plan-level selection is feasibility-first ──────────────────────
 
 def _make_catalog() -> CadenzaCatalog:
     op = PhysicalOperator(stages=[
@@ -266,9 +265,10 @@ def _make_catalog() -> CadenzaCatalog:
 
 
 def test_ppc_05_plan_level_picks_highest_score():
-    """Plan-level argmax(score). The optimizer already folded the constraint
-    penalty into each plan's score, so the high-Q infeasible plan only wins
-    if its score (after penalty) still beats the low-Q feasible plan.
+    """Plan-level selection is feasibility-first: the low-Q *feasible* plan
+    wins over the high-Q *infeasible* one, even though the latter has the
+    higher (penalty-free) score. Feasibility is enforced at the plan level,
+    not folded into the score.
     """
     catalog = _make_catalog()
     config = PhysicalConfig(
@@ -327,8 +327,7 @@ def test_ppc_05_plan_level_picks_highest_score():
         validation_data=val_df,
         ground_truth_data=gt_df,
     )
-    # Soft-penalty selection: score=0.9 (plan 0, infeasible) beats score=0.5
-    # (plan 1, feasible). In the new semantics, the optimizer's score has
-    # *already* paid the constraint penalty, so plan-level just argmax(score).
-    assert planner.last_best_idx == 0
-    assert winner is results[0]["plan"]
+    # Feasibility-first: plan 1 (feasible, score=0.5) wins over plan 0
+    # (infeasible, score=0.9). The higher score does not override feasibility.
+    assert planner.last_best_idx == 1
+    assert winner is results[1]["plan"]

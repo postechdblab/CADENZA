@@ -33,7 +33,9 @@ class PhysicalConfig:
     # ── Constrained mode ─────────────────────────────────────────────────────
     # Hard limits expressed in **full-data** units (seconds, USD). BO evaluates
     # each trial on the validation sample and extrapolates to full data via
-    # M/N scaling before checking feasibility.
+    # join-aware M/N scaling, then feeds the violation to Optuna as a native
+    # constraint (BoTorch feasibility-weighted acquisition); selection is
+    # feasibility-first, falling back to the closest-to-feasible trial.
     #
     # Setting either field auto-promotes objective_term to "constrained" inside
     # the optimizer. Leave both None for the standard weighted-utility loop.
@@ -44,8 +46,9 @@ class PhysicalConfig:
     # latency_llm_full ≈ estimated_llm_latency_sample * (M/N) / concurrency_factor
     concurrency_factor: float = 1.0
 
-    # Multiplier applied to the extrapolated (cost, latency) before comparing
-    # to the user limit — guards against under-estimation on small samples.
+    # Multiplier applied to the extrapolated **latency** before comparing to
+    # the user limit — guards against under-estimation on small samples. Cost
+    # is deterministic (token×rate) so no margin is applied to it.
     safety_margin: float = 1.2
 
     # ── Router synthesis ─────────────────────────────────────────────────────
