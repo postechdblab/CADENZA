@@ -61,13 +61,15 @@ When tuning cadenza's operators, prompts, or pipeline logic:
 - **Example (bad)**: "Add 'primary product being sold' to oracle prompt" — e-commerce specific.
 - **Example (good)**: "Strip `{col_name}` placeholders from oracle instruction since data is provided via multimodal message" — applies to any column-reference-based instruction.
 
-## Codex Critique Loop (Mandatory for non-trivial changes)
+## Sub-Agent Critique Loop (Mandatory for non-trivial changes)
 After finishing any non-trivial piece of work — a code change, a planner-rule
 tweak, an oracle-sampling heuristic, a new operator, a benchmark result, a
-design decision — **get Codex's critique before declaring it done**. Codex
-runs in the tmux session `codex`; use the `/codex` skill to talk to it.
+design decision — **get a critique from a review sub-agent before declaring
+it done**. Spawn a sub-agent with the Agent tool (e.g. `general-purpose`),
+point it at the changed files / `git diff`, and have it answer the four
+checks below. Do NOT use Codex for this — it is too slow.
 
-What to ask Codex (in one message, tailored to the change):
+What to ask the sub-agent (in one prompt, tailored to the change):
 
 1. **Overfitting check.** "Does this fix rely on the specific query/dataset
    I tested on (Q10/ecomm/...)? Would it generalize to medical images,
@@ -81,13 +83,13 @@ What to ask Codex (in one message, tailored to the change):
 4. **Redundancy check.** "Does cadenza already have a utility that does
    this? Am I duplicating code?"
 
-**How to apply Codex's reply**:
-- Treat Codex's feedback as a **peer review**, not as orders. Integrate the
+**How to apply the sub-agent's reply**:
+- Treat the feedback as a **peer review**, not as orders. Integrate the
   points you agree with, push back (or ignore) on ones you don't — and note
   why.
-- If Codex flags overfitting, try to restate the fix as a general rule
+- If it flags overfitting, try to restate the fix as a general rule
   (per the anti-overfitting section above). If you can't, revert.
-- If Codex proposes a better idea that would take substantial extra work,
+- If it proposes a better idea that would take substantial extra work,
   surface it to the user rather than silently expanding scope.
 
 **When to skip**: trivial mechanical edits (rename, comment, obvious typo
@@ -97,6 +99,3 @@ fast. Never skip for:
 - changes to oracle/BO/sample-exec logic,
 - new public orchestrator API,
 - benchmark-result claims.
-
-Keep the Codex conversation in the shared `codex` tmux pane so the user can
-audit the review trail.
