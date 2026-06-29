@@ -111,7 +111,16 @@ class PhysicalPlanner:
         # router synthesis on every repeat. No-op (default) when unset.
         import os as _os
         _freeze = bool(_os.environ.get("CADENZA_FREEZE_PLANS"))
-        _key = getattr(self.compiler, "instruction", "") or "" if _freeze else ""
+        # Freeze key defaults to the (enriched) instruction, but can be pinned
+        # via CADENZA_FREEZE_KEY so plans are reused even when the instruction
+        # varies run-to-run (e.g. exp-4 resamples the validation set, which
+        # changes the few-shot-enriched instruction but should NOT re-synthesize
+        # the candidate plans).
+        _key = (
+            (_os.environ.get("CADENZA_FREEZE_KEY")
+             or getattr(self.compiler, "instruction", "") or "")
+            if _freeze else ""
+        )
         if _key and _key in _FROZEN_PLANS:
             physical_plans = _FROZEN_PLANS[_key]
             logger.info(
