@@ -346,8 +346,12 @@ class PhysicalPlanOptimizer:
             )
 
             study = optuna.create_study(direction="maximize", sampler=sampler)
-            for w in warmups[: max(0, self.config.bo_n_trials)]:
-                study.enqueue_trial(w)
+            # GridSampler is incompatible with enqueue_trial unless every grid
+            # param is specified, so skip warm-starting for grid (it walks its
+            # own deterministic grid anyway).
+            if getattr(self.config, "bo_sampler", "bo") != "grid":
+                for w in warmups[: max(0, self.config.bo_n_trials)]:
+                    study.enqueue_trial(w)
 
             study.optimize(
                 objective_scalar,

@@ -154,9 +154,27 @@ class PhysicalPlanner:
                 "[PhysicalPlanner] Plan %d/%d: %s",
                 i + 1, len(physical_plans), ops,
             )
-            result = self.optimizer.optimize(
-                pp, validation_data, ground_truth_data, tables=tables
-            )
+            try:
+                result = self.optimizer.optimize(
+                    pp, validation_data, ground_truth_data, tables=tables
+                )
+            except Exception as e:
+                # A plan that blows up during optimisation (e.g. an
+                # incompatible sampler/param combo) gets a worst-case score so
+                # it is never selected, and we move on to the next plan —
+                # rather than letting the exception propagate and trigger an
+                # (expensive) full-data LOTUS fallback.
+                logger.warning(
+                    "[PhysicalPlanner] Plan %d/%d optimisation failed (%s) — "
+                    "scoring worst-case and skipping.", i + 1, len(physical_plans), e,
+                )
+                result = {
+                    "plan": pp, "score": float("-inf"), "metrics": {},
+                    "history": [], "pareto_set": [], "hv_curve": [],
+                    "selected_trial_id": -1, "feasible": False,
+                    "violations": {}, "objective_term": getattr(
+                        self.config, "objective_term", "scalar"),
+                }
             score = float(result.get("score", float("-inf")))
             feasible = bool(result.get("feasible", True))
             logger.info(
