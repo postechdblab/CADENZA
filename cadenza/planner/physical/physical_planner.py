@@ -262,6 +262,7 @@ class PhysicalPlanner:
             return
         try:
             import json
+            import hashlib
             plans = []
             for r in self.last_plan_results:
                 hist = sorted(
@@ -269,6 +270,17 @@ class PhysicalPlanner:
                     key=lambda h: h.get("trial_id", 0),
                 )
                 plans.append([float(h.get("score", float("nan"))) for h in hist])
+            # Structural fingerprint of the selected plan (operator DAG +
+            # CATALOG operator names) — used by the stability experiment to
+            # measure selected-plan entropy across independent runs.
+            try:
+                win_plan = self.last_plan_results[best_idx]["plan"]
+                fp_str = "|".join(
+                    f"{n.op}:{getattr(n, 'name', '')}" for n in win_plan.plan.nodes
+                )
+                winner_fp = hashlib.md5(fp_str.encode()).hexdigest()[:12]
+            except Exception:
+                fp_str, winner_fp = "", ""
             record = {
                 "sampler": getattr(self.config, "bo_sampler", "bo"),
                 "seed": int(getattr(self.config, "bo_seed", 42)),
@@ -276,6 +288,8 @@ class PhysicalPlanner:
                 "bo_n_trials": int(getattr(self.config, "bo_n_trials", 0)),
                 "plans": plans,
                 "winner": int(best_idx),
+                "winner_fingerprint": winner_fp,
+                "winner_ops": fp_str,
             }
             with open(path, "a") as f:
                 f.write(json.dumps(record) + "\n")

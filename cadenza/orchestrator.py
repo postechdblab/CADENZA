@@ -2010,7 +2010,9 @@ class CadenzaOrchestrator:
         # Some rows may fail (e.g. Azure content filter on specific images).
         # Draw replacements from the remaining pool until we reach n successes.
         all_indices = list(df.index)
-        rng = __import__("random").Random(42)
+        rng = __import__("random").Random(
+            int(__import__("os").environ.get("CADENZA_ORACLE_SEED", "42"))
+        )
 
         # DEBUG HOOK (not for production): force-include rows with these
         # product ids as oracle positives, bypassing the oracle LLM call.
@@ -2159,7 +2161,10 @@ class CadenzaOrchestrator:
         if n == 0:
             return None, None
 
-        sample_df = df.sample(n=n, random_state=42).copy()
+        sample_df = df.sample(
+            n=n,
+            random_state=int(__import__("os").environ.get("CADENZA_ORACLE_SEED", "42")),
+        ).copy()
         docs = _df_to_docs(sample_df, cols)
 
         map_instruction = (
