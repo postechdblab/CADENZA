@@ -255,20 +255,34 @@ class EnrichmentStage(Stage):
 
 # ── Routing helpers ───────────────────────────────────────────────────────────
 
-def _score_to_stage(scores: np.ndarray, logits: list[float]) -> np.ndarray:
-    """Assign each row a start-stage index via percentile bucketing.
+# Routing parameterization (ablation experiment 2). One of:
+#   pct_softmax (default) | pct_ordered | raw_softmax | raw_ordered
+#   scale:    pct  → score → percentile rank (validation CDF)
+#             raw  → score used directly (backend raw confidence)
+#   cutpoint: softmax → cumsum(softmax(logits))   (mass-parameterised)
+#             ordered → sort(sigmoid(logits))      (independent sorted cutpoints)
+# The BO param space is identical across encodings (router_p* logits in
+# [-5, 5]); only the interpretation below changes — so a single set of frozen
+# candidate plans can be reused across all four variants.
+_ACTIVE_ENCODING = "pct_softmax"
 
-    Follows the LatentScalarRouter convention:
-      1. scores → percentile rank in [0, 1]  (rank / n, with tie-breaking jitter)
-      2. logits + [0.0] → softmax → per-stage allocation proportions
-      3. cumsum(probs)[:-1] → monotonically increasing thresholds (no ordering needed)
-      4. np.digitize(percentile, thresholds) → stage index
+
+def set_active_encoding(encoding: str) -> None:
+    """Set the routing parameterization used by _score_to_stage."""
+    global _ACTIVE_ENCODING
+    _ACTIVE_ENCODING = encoding or "pct_softmax"
+
+
+def _score_to_stage(scores: np.ndarray, logits: list[float]) -> np.ndarray:
+    """Assign each row a start-stage index. The scale (pct/raw) and cutpoint
+    parameterization (softmax/ordered) follow ``_ACTIVE_ENCODING``; the default
+    pct_softmax reproduces the original percentile-bucketing + softmax-mass
+    convention.
 
     Args:
         scores: float[] in [0, 1], length = n_rows. Higher score → row is
                 "easier" → routed to an earlier (faster/specialized) stage.
         logits: length = n_routable_stages - 1. BO params router_p0 … router_p{n-2}.
-                Last stage logit is always 0.0 (not a BO param).
 
     Returns:
         int[] of length n_rows, values in [0, n_routable_stages-1].
@@ -278,28 +292,36 @@ def _score_to_stage(scores: np.ndarray, logits: list[float]) -> np.ndarray:
         return np.array([], dtype=int)
 
     n_stages = len(logits) + 1
-
     if n_stages == 1:
         return np.zeros(n, dtype=int)
 
-    # Step 1: percentile with small deterministic jitter to break ties
+    enc = _ACTIVE_ENCODING
+    use_percentile = not enc.startswith("raw")
+    ordered = enc.endswith("ordered")
+
+    # Step 1: scale — percentile rank (with tie-break jitter) or raw score.
     scores_s = pd.Series(scores, dtype=float).clip(0.0, 1.0)
-    jitter = (np.arange(n, dtype="float64") % 1_000_000) * 1e-12
-    scores_adj = scores_s + jitter
-    score_pct = scores_adj.rank(method="average", pct=True).fillna(0.0).to_numpy()
+    if use_percentile:
+        jitter = (np.arange(n, dtype="float64") % 1_000_000) * 1e-12
+        x = (scores_s + jitter).rank(method="average", pct=True).fillna(0.0).to_numpy()
+    else:
+        x = scores_s.to_numpy()
 
-    # Step 2: numerically stable softmax
-    all_logits = np.array(logits + [0.0], dtype=float)
-    all_logits = np.clip(all_logits, -5.0, 5.0)
-    exp_l = np.exp(all_logits - np.max(all_logits))
-    probs = exp_l / np.sum(exp_l)
-
-    # Step 3: cumulative thresholds — always monotonically increasing by construction
-    thresholds = np.cumsum(probs)[:-1]
+    # Step 2: cutpoints in [0, 1].
+    cut = np.clip(np.array(logits, dtype=float), -5.0, 5.0)
+    if ordered:
+        # Independent cutpoints, sorted to enforce monotonicity.
+        thresholds = np.sort(1.0 / (1.0 + np.exp(-cut)))
+    else:
+        # Softmax-mass: cumulative sum of stage allocation proportions.
+        all_logits = np.append(cut, 0.0)
+        exp_l = np.exp(all_logits - np.max(all_logits))
+        probs = exp_l / np.sum(exp_l)
+        thresholds = np.cumsum(probs)[:-1]
     thresholds = np.clip(thresholds, 0.0, 1.0 - 1e-12)
 
-    # Step 4: assign stage index
-    return np.digitize(score_pct, thresholds).astype(int)
+    # Step 3: assign stage index.
+    return np.digitize(x, thresholds).astype(int)
 
 
 def _constant_router(df: pd.DataFrame) -> np.ndarray:

@@ -37,6 +37,11 @@ class PhysicalConfig:
     bo_sampler: Literal["bo", "random", "sobol", "grid"] = "bo"
     # Sampler RNG seed — vary across repeats to get mean±std convergence curves.
     bo_seed: int = 42
+    # Routing parameterization (ablation experiment 2): how cascade-router
+    # scores map to stage cutpoints. pct_softmax is the paper default.
+    param_encoding: Literal[
+        "pct_softmax", "pct_ordered", "raw_softmax", "raw_ordered"
+    ] = "pct_softmax"
     hv_reference: Tuple[float, float, float] = (0.0, 0.0, 0.0)
 
     # ── Constrained mode ─────────────────────────────────────────────────────

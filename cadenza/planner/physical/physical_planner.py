@@ -272,6 +272,7 @@ class PhysicalPlanner:
             record = {
                 "sampler": getattr(self.config, "bo_sampler", "bo"),
                 "seed": int(getattr(self.config, "bo_seed", 42)),
+                "param_encoding": getattr(self.config, "param_encoding", "pct_softmax"),
                 "bo_n_trials": int(getattr(self.config, "bo_n_trials", 0)),
                 "plans": plans,
                 "winner": int(best_idx),

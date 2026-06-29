@@ -122,6 +122,11 @@ class PhysicalPlanOptimizer:
               "hv_curve"         : running HV after each completed trial
               "selected_trial_id": trial number of the selected trial
         """
+        # Apply the routing parameterization (ablation experiment 2) so every
+        # plan evaluation in this optimisation uses it.
+        from cadenza.catalog.physical_operator import set_active_encoding
+        set_active_encoding(getattr(self.config, "param_encoding", "pct_softmax"))
+
         def clamp01(x: float) -> float:
             return 0.0 if x < 0.0 else (1.0 if x > 1.0 else x)
 
