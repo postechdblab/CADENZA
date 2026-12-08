@@ -4,6 +4,10 @@ Cadenza is a semantic DataFrame operation engine. It exposes six operations — 
 
 Cadenza runs standalone or plugs into external DataFrame systems (e.g. LOTUS) via its **connector** layer — no source modification of the host system required.
 
+## SemBench query code
+
+The [CADENZA-only SemBench workload](benchmarks/sembench/README.md) contains 55 queries across Movie, Wildlife, MMQA, E-Commerce, and Cars. It includes query/seed code and a thin dispatcher, not datasets, other systems, or benchmark measurements. See its README for the required LOTUS fork, prepared data, model setup, seed protocol, and current runtime/publication limitations.
+
 ## Installation
 
 ```bash

@@ -1,0 +1,350 @@
+{
+  "repository": "https://github.com/githajae/SemBench-CADENZA",
+  "commit": "b6bd4375f63bef405772658c16cf2d975ab31a28",
+  "files": [
+    {
+      "source_path": "src/scenario/movie/runner/cadenza_runner/cadenza_runner.py",
+      "path": "queries/movie.py",
+      "source_sha256": "a12f4e3932aa5b93bb89f6febac603a4a45c9f08b41fd9b3b073819785b218d0",
+      "query_ast_sha256": {
+        "_execute_q1": "d2ac5fab430b13deebff4e1f37d269733f2524288380cbd4f958f3bd4f97e474",
+        "_execute_q2": "ca1cae2855cbe5fffaa8d1e9c1ee226c47a621604412b710ce7b2dfe1709c90e",
+        "_execute_q3": "5c9258b062e5b90179fad92644e50796ca78988d5167f2ea92da151afe7884c7",
+        "_execute_q4": "2ba82b2a2095710cec41f523dba3f1ed03fa3af6d14ef70db4052fb3cdfb3c4a",
+        "_execute_q5": "ed6d92af3a3674e26bef58ddd131d5513c21114551f1ef624e7db2aa90ff3f39",
+        "_execute_q6": "dca6d1f8f11a6ec039b312f790d0fcc56e24fcf57db081188f6829bf08ac0192",
+        "_execute_q7": "6f120927434f7e27dcc9af79a17fed887b99fd5c0f4aacf63d8a9f2f20c39355",
+        "_execute_q8": "7d1e63d815458a5697ed39701d0948e814a9212a8ee6993571c9de5a306ebbf2",
+        "_execute_q9": "06e6775c6dd64549315a78479b941e5e80f84dbedbd8cc74e4e2d7719c20efb6",
+        "_execute_q10": "3dec6d1db30dfeed0ab948b47ef8e16081a77c640228e8685fbea2a27341d1a7"
+      }
+    },
+    {
+      "source_path": "src/scenario/animals/runner/cadenza_runner/cadenza_runner.py",
+      "path": "queries/animals.py",
+      "source_sha256": "f65362f6df74668d7d893a22124d482cd883d4881a16428b887ea46f7784e7e3",
+      "query_ast_sha256": {
+        "_execute_q1": "9839d513b31cf9affe637296589b8999830346a173ac803fb39f35c26e711db4",
+        "_execute_q3": "5fb538ab684acef5bc0d239d5c13d5513dc91b752d8591a4a8b0cc0e503b3b44",
+        "_execute_q7": "0cdebc7241208f1ac549534b6b95be91226a4da65a15e7f0707e7658980a9000",
+        "_execute_q10": "550f6c694afcbf5798bb7bb605c6515cea20aa743a822c2a3e38dd6c952c171a",
+        "_execute_q2": "38e3c0ee725c6e6be719f29bf17438a8d1d1806440ede2bee52e5049f66f0e72",
+        "_execute_q4": "fe1e8a3d78de06e988ce5199db05a6b0cb693fb0a7b432ce53a874003f1cf51b",
+        "_execute_q5": "4ef70e7b0901fba914dfeec603a284d1b1eb9069080d538515650b9e3241fac0",
+        "_execute_q6": "34ba17782ef53332daf78ce7284cf17d5558360205144569017c88fc9f30efe7",
+        "_execute_q8": "10498eef9ffe399e6562b2c347b52692a0abdd0b350a92874e030fa26aecd06f",
+        "_execute_q9": "e3f4756c88a0b986fe7db06c14f07d010be560c674e575fc37a35b61dffd3900"
+      }
+    },
+    {
+      "source_path": "src/scenario/mmqa/runner/cadenza_runner/cadenza_runner.py",
+      "path": "queries/mmqa.py",
+      "source_sha256": "ee1427c8914628d03a6305a32e275fa6c440451d868f5d361445664649d0f5ea",
+      "query_ast_sha256": {
+        "_execute_q1": "f46e2dfaab9e879114c2039307b230799b802f622394b371996a42393898aab1",
+        "_execute_q2a": "09909809b86d842ce41c8605949b9cd15c7889abdb84328db3d56fd0c4ee7c72",
+        "_execute_q2b": "60dd6ecc7798696d959f1d973daaecef0137426803d208789c4b8bed2733ef58",
+        "_execute_q3a": "3929610acaf5ff86103ad0cfd855e0d4356ef735efdb0efe371ac02ba831c545",
+        "_execute_q3f": "cc42a3416f37e3b0227f30332e526d8847e95b179e4e4f8b34e181da1fe3c6e2",
+        "_execute_q4": "72068618542b1964ad9444120c9bf01eb85559948567b6459399ab6d2daf2cf9",
+        "_execute_q5": "52e8661f2785e42e96a208853598cc2da15488ac3804c842de87298cc77a3f86",
+        "_execute_q6a": "f7a2e8700a6d20644021f1a35b301e0e75773fa50262de4870df10a7c1714414",
+        "_execute_q6b": "e6c3fd9c42489f1ed9d66b1f1d966296eb50d1f1ad095dcca30c354dfc54157f",
+        "_execute_q6c": "d76f1802b5ea62906ebf756c53766227323f6ab275d09a1a16dc13d2f977c337",
+        "_execute_q7": "bee4bf80a133a5b4b86558ea98bb69241c5b7358496706b4d4de448062bb0b44"
+      }
+    },
+    {
+      "source_path": "files/cars/query/cadenza/Q1.py",
+      "path": "queries/cars/q1.py",
+      "source_sha256": "fdf32b908d843e3ac439699461b0bdb191d3e5ef129a3634bda8ca02545c141d",
+      "query_ast_sha256": {
+        "run": "118cce280a8b09505255487cf9c20ec05e34661aef798a183acae1272fbf9ce4"
+      }
+    },
+    {
+      "source_path": "files/cars/query/cadenza/Q2.py",
+      "path": "queries/cars/q2.py",
+      "source_sha256": "b16fa769c2a0ffd3b7773c41bcb4184df8cc137407bfd80c65dd056ddfeeb58f",
+      "query_ast_sha256": {
+        "run": "7a590e2561f81f28ac9bb00eb01153600f7fe8f70025e3bcf12d1a8891b04720"
+      }
+    },
+    {
+      "source_path": "files/cars/query/cadenza/Q3.py",
+      "path": "queries/cars/q3.py",
+      "source_sha256": "b7dfe2823b6d19142914ffb886be448368d60d33000d63e5d8fe9e2d13c279a4",
+      "query_ast_sha256": {
+        "run": "555c7925e1500fe66868a1facd05d886c202c96cef0ef9553ebcd0a4dc41bd46"
+      }
+    },
+    {
+      "source_path": "files/cars/query/cadenza/Q4.py",
+      "path": "queries/cars/q4.py",
+      "source_sha256": "8b70199057767eaa421fe88961fee37674f969d66b16158a29f5846c699f042a",
+      "query_ast_sha256": {
+        "run": "72ba74d62a49177a4ee7606c7040cce8aa84f90ee613251d8a678b72ab337e35"
+      }
+    },
+    {
+      "source_path": "files/cars/query/cadenza/Q5.py",
+      "path": "queries/cars/q5.py",
+      "source_sha256": "9fdf18336587c8198a3bc86515bb0256457d83828ddcb34ddfa6a59268c24abb",
+      "query_ast_sha256": {
+        "run": "064571caab0a92824d898365278c735c926566004746185c3536e88e9a4304f2"
+      }
+    },
+    {
+      "source_path": "files/cars/query/cadenza/Q6.py",
+      "path": "queries/cars/q6.py",
+      "source_sha256": "1a3a37e305610c5b1dd6bee73dff89beecd39a0069c12242e5e4eb4ec7ad0af3",
+      "query_ast_sha256": {
+        "run": "182290b3d9beea84edf04e82ebf103ef5bd39100ea5f44e38ad8e88285f632aa"
+      }
+    },
+    {
+      "source_path": "files/cars/query/cadenza/Q7.py",
+      "path": "queries/cars/q7.py",
+      "source_sha256": "514f223f71fe4fca887d6c11e19c2249aaf1248068148a150bc9d57afc88c190",
+      "query_ast_sha256": {
+        "run": "afb0e414df2b261c7b479735fa895f0c47757e89e30d9a7cd3f08b2c53f39557"
+      }
+    },
+    {
+      "source_path": "files/cars/query/cadenza/Q8.py",
+      "path": "queries/cars/q8.py",
+      "source_sha256": "9853549182ec484127e338fac92c66873775de780049e1e7f387328613dfd035",
+      "query_ast_sha256": {
+        "run": "d1571a6c9190d747b11aeed4b437fe774102c158f7ddff4f2b967e8aba9fc705"
+      }
+    },
+    {
+      "source_path": "files/cars/query/cadenza/Q9.py",
+      "path": "queries/cars/q9.py",
+      "source_sha256": "14e491f02474e5fb48945b699c519336468d1c697ec018766bf0ab33ea3b25c0",
+      "query_ast_sha256": {
+        "run": "0055b26310f68ed9b8f177fd7ea7b6414c17662531cbe6b9e5451755bea70f16"
+      }
+    },
+    {
+      "source_path": "files/cars/query/cadenza/Q10.py",
+      "path": "queries/cars/q10.py",
+      "source_sha256": "d634caa5e2dc1386da681bb0e4e85c55dff79a51b18d6c9c908a965c5a67ba42",
+      "query_ast_sha256": {
+        "run": "d3b294e7c58453d741c4b8891c26f6e3c0cd3a152ef9ced6f66f2b07a5f8b014"
+      }
+    },
+    {
+      "source_path": "files/ecomm/queries/dialects/cadenza/q1.py",
+      "path": "queries/ecomm/q1.py",
+      "source_sha256": "e2a2bc205a21f07e7498e682b84d490e4f4cd1b1a8da93028bfe902fd5d65a5e",
+      "query_ast_sha256": {
+        "run": "4f63e436855a384c27b4e0e641b48a72d2b1a8a8d288f616abae649e76f90a2e"
+      }
+    },
+    {
+      "source_path": "files/ecomm/queries/dialects/cadenza/q2.py",
+      "path": "queries/ecomm/q2.py",
+      "source_sha256": "95fcfe44514ea841e7fd59c46dbcf50a6cbea2064bc97b309927d36e0faa3b15",
+      "query_ast_sha256": {
+        "run": "1ee0973865f501ca98dacd1567804383a98ffe88a95c702960db311bb94be0b2"
+      }
+    },
+    {
+      "source_path": "files/ecomm/queries/dialects/cadenza/q3.py",
+      "path": "queries/ecomm/q3.py",
+      "source_sha256": "935774c5b2bf19a221827c2e7bc12cbd956431bbce8ffc4c7a8fad47f6b50aae",
+      "query_ast_sha256": {
+        "run": "e4f285c420818f335e7e81f65c013a988f510a3ea219825d71ed8c96b5f15502"
+      }
+    },
+    {
+      "source_path": "files/ecomm/queries/dialects/cadenza/q4.py",
+      "path": "queries/ecomm/q4.py",
+      "source_sha256": "4ba283fcc6a260964b0eecb97d72b627702de965ec516ded4684b83f4546340e",
+      "query_ast_sha256": {
+        "run": "6291815cdf6114a6dcb1450463f1562c2db1c410cece9feff703423024b7c7bf"
+      }
+    },
+    {
+      "source_path": "files/ecomm/queries/dialects/cadenza/q5.py",
+      "path": "queries/ecomm/q5.py",
+      "source_sha256": "a9c1139fde2acf9c13789aa3fd4b963a48c370cfd5ec46371affab9d4834ea1a",
+      "query_ast_sha256": {
+        "run": "733dab5c777691ed77035aa07d944b7408c629ccb1b674845fe1b5907e4ef2ab"
+      }
+    },
+    {
+      "source_path": "files/ecomm/queries/dialects/cadenza/q6.py",
+      "path": "queries/ecomm/q6.py",
+      "source_sha256": "651f1a313804daf3e0931b9365677be2a15944b743ad763f739a1b3e1e8449ac",
+      "query_ast_sha256": {
+        "run": "b2cbe2a9c015403e2e35fde68e1cc2684b07a3a4eb9f3806d443333d9a6e13a0"
+      }
+    },
+    {
+      "source_path": "files/ecomm/queries/dialects/cadenza/q7.py",
+      "path": "queries/ecomm/q7.py",
+      "source_sha256": "323b85d72f0b313a7a5f96946f69f8ff387793cfcf965b05b4aece58194a6620",
+      "query_ast_sha256": {
+        "run": "4ea7f3dc7a7ff372a40833261513a1d783a6874de195bbb71c95233034af3fc9"
+      }
+    },
+    {
+      "source_path": "files/ecomm/queries/dialects/cadenza/q8.py",
+      "path": "queries/ecomm/q8.py",
+      "source_sha256": "6c89ea2a30eee82cb7b13ef506385d295876032f86c592901f6b5af48c550747",
+      "query_ast_sha256": {
+        "run": "11f9e0b0c362b067cf776a825ae85e12a877b1b1dfd8e1748487787ae3d36882"
+      }
+    },
+    {
+      "source_path": "files/ecomm/queries/dialects/cadenza/q9.py",
+      "path": "queries/ecomm/q9.py",
+      "source_sha256": "f2a7d771621f08251a4922570a1011bb575db6c82666ab8d26e8ebc5c10e12f5",
+      "query_ast_sha256": {
+        "run": "e98c8c067271250b3b22d972d6c3df808e29f32dc0dc125facd00178574f9825"
+      }
+    },
+    {
+      "source_path": "files/ecomm/queries/dialects/cadenza/q10.py",
+      "path": "queries/ecomm/q10.py",
+      "source_sha256": "af3566228689b79a4e59149288f4d3122670744f301d23aef91007902e276f55",
+      "query_ast_sha256": {
+        "run": "b8c06b7d42f757cdc64a3315fc87bb9aeca12f6afafdb3bf0b1bac242ce2025d"
+      }
+    },
+    {
+      "source_path": "files/ecomm/queries/dialects/cadenza/q11.py",
+      "path": "queries/ecomm/q11.py",
+      "source_sha256": "e51930dc26b3e7ec5745a3ec3d04b633902fdf828da1c3ff83539819b4a24e9b",
+      "query_ast_sha256": {
+        "run": "bfcaa296a1097d5e64431d4a77c9b9f6acfc70be09e039639741283757508a01"
+      }
+    },
+    {
+      "source_path": "files/ecomm/queries/dialects/cadenza/q12.py",
+      "path": "queries/ecomm/q12.py",
+      "source_sha256": "21e9f9afa6169917687e688534b8a13ddf99589b54202e59bf87081be802ae03",
+      "query_ast_sha256": {
+        "run": "fac92349715b8ee57ddab71b6a299aed5cede9c67e14f71dfb6df575b950cb0e"
+      }
+    },
+    {
+      "source_path": "files/ecomm/queries/dialects/cadenza/q13.py",
+      "path": "queries/ecomm/q13.py",
+      "source_sha256": "b0c0c43eee04c392b9fdbc3d7428a215a3b939a4fc3af56ce7d454fe7d2e62b8",
+      "query_ast_sha256": {
+        "run": "256925adaeb0b4a4350df42d090e403240b27c1555792b78febdd8df440ec265"
+      }
+    },
+    {
+      "source_path": "files/ecomm/queries/dialects/cadenza/q14.py",
+      "path": "queries/ecomm/q14.py",
+      "source_sha256": "451f6a76c994fc14a0bff49397e40a55cd1d8a855f4d419856f022df3a922546",
+      "query_ast_sha256": {
+        "run": "576fbfd5743e704c56cb91e8a6ce05311623c1e6155494effafd6019c200d843"
+      }
+    },
+    {
+      "source_path": "src/scenario/ecomm/runner/cadenza_runner/common.py",
+      "path": "queries/ecomm/common.py",
+      "source_sha256": "d503a21b89fb9478f48e9f670be6167204a5cd8a41383d0932ae3fa1392cf21d"
+    },
+    {
+      "source_path": "src/scenario/ecomm/runner/cadenza_runner/operator_seeds.py",
+      "path": "queries/ecomm/operator_seeds.py",
+      "source_sha256": "9c161dc16495db86418c3933e18a63b735a71dec72a630c4c86c34713973f5c0"
+    },
+    {
+      "source_path": "src/scenario/mmqa/runner/cadenza_runner/operator_seeds.py",
+      "path": "queries/mmqa_seeds.py",
+      "source_sha256": "58ae4323c2a101539e478ad495a77563d30bf1e8f69a3fcad16bc36c4de704eb"
+    },
+    {
+      "source_path": "files/ecomm/queries/q1.toml",
+      "path": "specs/ecomm/q1.toml",
+      "source_sha256": "3ab5e9c238feb32592dd236e1cc9f0e97a4733e9ef2d6d2ffe239c043aac715a"
+    },
+    {
+      "source_path": "files/ecomm/queries/q2.toml",
+      "path": "specs/ecomm/q2.toml",
+      "source_sha256": "6a0b94babac343cf64a6cabf801b150b8364a5880dba46f080ae746bb9f5ec5d"
+    },
+    {
+      "source_path": "files/ecomm/queries/q3.toml",
+      "path": "specs/ecomm/q3.toml",
+      "source_sha256": "d4a699242d950713ac85e454f93dbe193b2f6dcedc156ca4ea0848c6d7fcb42e"
+    },
+    {
+      "source_path": "files/ecomm/queries/q4.toml",
+      "path": "specs/ecomm/q4.toml",
+      "source_sha256": "c3f3b4fd64a4826b25c90cdd43fb2fd78df524842781eebf22abf1aae3ea8e68"
+    },
+    {
+      "source_path": "files/ecomm/queries/q5.toml",
+      "path": "specs/ecomm/q5.toml",
+      "source_sha256": "1e8ef76635dceafb736112491d14f7d5f8cf352ff34fb8c3d93ee952546fabb0"
+    },
+    {
+      "source_path": "files/ecomm/queries/q6.toml",
+      "path": "specs/ecomm/q6.toml",
+      "source_sha256": "e82833761516987ae5ae694ded646b78e32ec64a72befde9f13d1e11d8fbd4c6"
+    },
+    {
+      "source_path": "files/ecomm/queries/q7.toml",
+      "path": "specs/ecomm/q7.toml",
+      "source_sha256": "f5c9ad8193104bdc3b3d03728f8661f2ab79ae99088766aa6c4fc9ee96f4454f"
+    },
+    {
+      "source_path": "files/ecomm/queries/q8.toml",
+      "path": "specs/ecomm/q8.toml",
+      "source_sha256": "bb1a6a15b1cefca9043e1babbe71fc1acfa3657eec5084d4a5322b1dcc9dd23a"
+    },
+    {
+      "source_path": "files/ecomm/queries/q9.toml",
+      "path": "specs/ecomm/q9.toml",
+      "source_sha256": "1290f98ccd90f11895ae09ce2a8ed9a0695036c1c229fd85788fe94a1e7e9392"
+    },
+    {
+      "source_path": "files/ecomm/queries/q10.toml",
+      "path": "specs/ecomm/q10.toml",
+      "source_sha256": "32bd160ce64c2326981d0e61fb38872ed57876ee2db0c247fab6876431ce71e0"
+    },
+    {
+      "source_path": "files/ecomm/queries/q11.toml",
+      "path": "specs/ecomm/q11.toml",
+      "source_sha256": "6dadf0c0507e28255d67147b8357bb854546b13b97f746e3982284ef1f96c8e7"
+    },
+    {
+      "source_path": "files/ecomm/queries/q12.toml",
+      "path": "specs/ecomm/q12.toml",
+      "source_sha256": "9ce13bde374fa9117207f62eb9e6b33ed6019b6bf413b817a78f159929a43ea3"
+    },
+    {
+      "source_path": "files/ecomm/queries/q13.toml",
+      "path": "specs/ecomm/q13.toml",
+      "source_sha256": "d35462079765266d3202589a56a0541994e375f02a3f268851914338e93d4e75"
+    },
+    {
+      "source_path": "files/ecomm/queries/q14.toml",
+      "path": "specs/ecomm/q14.toml",
+      "source_sha256": "a1ff3e5d216821336d62137e5ae53fb1d5dd6b9eb399449c71da41224d2c48b0"
+    },
+    {
+      "source_path": "files/mmqa/query/natural_language/q2a.json",
+      "path": "specs/mmqa/q2a.json",
+      "source_sha256": "939de4973cf4d16e6c7bd779ee4d87779b18f9635dc7883761cfb87b9ce4e517"
+    },
+    {
+      "source_path": "files/mmqa/query/natural_language/q2b.json",
+      "path": "specs/mmqa/q2b.json",
+      "source_sha256": "f78f8bfa1d00ea2d0bbbf1b6408ffd9eb6a01cb6c81beefcc52fe65c453776ef"
+    },
+    {
+      "source_path": "files/mmqa/query/natural_language/q7.json",
+      "path": "specs/mmqa/q7.json",
+      "source_sha256": "f441de7e15674b89e222338b50faf69ca8bc9d1baa679d8cc8a260d65a7e6295"
+    }
+  ]
+}

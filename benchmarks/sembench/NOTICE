@@ -1,0 +1,17 @@
+SemBench query workload for CADENZA
+
+Contains adaptations of SemBench: A Benchmark for Semantic Query Processing Engines.
+Upstream: https://github.com/SemBench/SemBench
+Copyright (c) 2025 SemBench Team
+
+Upstream offers MIT OR Apache-2.0 at the recipient's option. This distribution
+uses the upstream MIT option and preserves its copyright and permission notice
+in licenses/SemBench-MIT.txt. The upstream Apache-2.0 text is also retained for
+reference. No upstream NOTICE file was present at the reviewed revision.
+
+CADENZA-specific query adaptations originate from Jaehyun Ha's SemBench-CADENZA
+repository and are published at his express request as part of CADENZA.
+New CADENZA integration code follows the project's declared MIT license.
+Source revisions, file hashes, and modifications are recorded in SOURCE.md
+and source_manifest.json. This notice grants no rights to external datasets,
+models, services, or the separately required LOTUS runtime.
